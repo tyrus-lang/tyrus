@@ -132,9 +132,12 @@ mod tests {
 
     fn temp_directory(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "tyrus-dev-https-{name}-{}-{:?}",
+            "tyrus-dev-https-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the system clock should be after the Unix epoch")
+                .as_nanos()
         ))
     }
 

@@ -773,7 +773,7 @@ fn main() -> ExitCode {
     let mut drifted = false;
     for (path, desired) in artifacts {
         let current = fs::read_to_string(&path).unwrap_or_default();
-        if current == desired {
+        if current.replace("\r\n", "\n") == desired {
             continue;
         }
         drifted = true;
@@ -865,7 +865,7 @@ mod tests {
         for (path, desired) in artifacts().unwrap() {
             let current = fs::read_to_string(&path).unwrap_or_default();
             assert_eq!(
-                current,
+                current.replace("\r\n", "\n"),
                 desired,
                 "{} drifted from tyrus_core::keywords; run `cargo run -p xtask`",
                 path.display()

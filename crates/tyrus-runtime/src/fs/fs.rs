@@ -1881,11 +1881,15 @@ fn glob_to_regex(pattern: &str) -> Result<regex::Regex, regex::Error> {
 }
 
 fn split_glob_pattern(pattern: &str) -> (String, String) {
-    let Some(slash) = pattern.rfind('/') else {
+    #[cfg(windows)]
+    let slash = pattern.rfind(['/', '\\']);
+    #[cfg(not(windows))]
+    let slash = pattern.rfind('/');
+    let Some(slash) = slash else {
         return (".".to_string(), pattern.to_string());
     };
-    let base_dir = if slash == 0 {
-        "/".to_string()
+    let base_dir = if slash == 0 || cfg!(windows) && slash == 2 && pattern.as_bytes()[1] == b':' {
+        pattern[..=slash].to_string()
     } else {
         pattern[..slash].to_string()
     };
@@ -2275,7 +2279,7 @@ fn collect_string_array(vec: Vec<String>) -> crate::abi::TyrusStringArray {
     let arr = crate::abi::TyrusStringArray {
         data,
         length: len,
-        capacity: len,
+        capacity: ptrs.capacity(),
     };
     std::mem::forget(ptrs);
     arr

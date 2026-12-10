@@ -452,8 +452,8 @@ mod sync_result_tests {
         assert_eq!(
             matches,
             [
-                root.join("a.txt").to_string_lossy().into_owned(),
-                root.join("z.txt").to_string_lossy().into_owned()
+                root.join("a.txt").to_string_lossy().replace('\\', "/"),
+                root.join("z.txt").to_string_lossy().replace('\\', "/")
             ]
         );
 
@@ -491,14 +491,25 @@ mod sync_result_tests {
         assert_eq!(
             names,
             [
-                root.join("a.txt").to_string_lossy().into_owned(),
-                root.join("b.txt").to_string_lossy().into_owned()
+                root.join("a.txt").to_string_lossy().replace('\\', "/"),
+                root.join("b.txt").to_string_lossy().replace('\\', "/")
             ]
         );
         for value in values {
             unsafe { value.release() };
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn search_pattern_segments_accept_windows_separators() {
+        let (base, pattern) = split_glob_pattern(r"C:\work\*.txt");
+        assert_eq!(base, r"C:\work");
+        assert_eq!(pattern, "*.txt");
+        let (base, pattern) = split_glob_pattern(r"C:\*.txt");
+        assert_eq!(base, r"C:\");
+        assert_eq!(pattern, "*.txt");
     }
 
     #[cfg(windows)]

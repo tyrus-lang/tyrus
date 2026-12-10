@@ -461,6 +461,7 @@ fn diagnostic_ranges_match_the_snapshot() {
             path.display()
         )
     });
+    let expected = expected.replace("\r\n", "\n");
     if rendered != expected {
         let mut report = String::from(
             "the published diagnostic ranges changed; review the diff and, if intended, regenerate with `TYRUS_UPDATE_SNAPSHOT=1 cargo test -p tyrus-core --test diagnostic_ranges`\n\n",

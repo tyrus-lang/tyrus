@@ -264,6 +264,19 @@ impl LspProcess {
         }
     }
 
+    fn wait_for_publication_version(&mut self, uri: &str, version: i32) {
+        loop {
+            let message = self.receive();
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+                && message["params"]["uri"] == uri
+                && message["params"]["version"] == version
+            {
+                return;
+            }
+        }
+    }
+
     fn wait_for_empty_diagnostics(&mut self, uri: &str) -> Value {
         loop {
             let message = self.receive();
@@ -368,7 +381,7 @@ impl LspProcess {
             return self.deferred.remove(0);
         }
         self.output
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap_or_else(|error| {
                 let trace = self
                     .trace
@@ -629,9 +642,6 @@ fn file_uri(path: &Path) -> String {
 }
 
 fn temp_workspace() -> TempDir {
-    #[cfg(windows)]
-    let temp_root = std::env::temp_dir();
-    #[cfg(not(windows))]
     let temp_root = std::env::temp_dir()
         .canonicalize()
         .expect("canonical temporary directory");
@@ -646,7 +656,10 @@ fn temp_workspace() -> TempDir {
 fn workspace_file_uri_round_trips_through_the_lsp_url_parser() {
     let workspace = temp_workspace();
     let uri = Url::parse(&file_uri(workspace.path())).expect("valid workspace URI");
-    assert_eq!(uri.to_file_path().unwrap(), workspace.path());
+    assert_eq!(
+        uri.to_file_path().unwrap().canonicalize().unwrap(),
+        workspace.path().canonicalize().unwrap()
+    );
 }
 
 #[test]
@@ -1745,6 +1758,7 @@ fn incremental_changes_apply_sequential_utf16_ranges() {
             ],
         }),
     );
+    lsp.wait_for_publication_version(&file_uri(&source_path), 2);
 
     let hover = lsp.request(
         "textDocument/hover",

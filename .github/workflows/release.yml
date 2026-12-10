@@ -395,6 +395,7 @@ jobs:
           path: ${{ runner.temp }}/tyrus-cargo-test-workspace.log
           if-no-files-found: warn
       - name: Validate the Windows WASM developer script
+        if: runner.os == 'Windows'
         id: windows_wasm_suite
         continue-on-error: true
         shell: pwsh

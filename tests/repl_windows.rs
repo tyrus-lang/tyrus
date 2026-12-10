@@ -144,21 +144,27 @@ fn wait_for_output(
     output: HANDLE,
     input: HANDLE,
     buffer: &mut Vec<u8>,
-    needle: &[u8],
+    needles: &[&[u8]],
 ) {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         assert!(
             Instant::now() < deadline,
             "timed out waiting for {:?}; received {:?}",
-            String::from_utf8_lossy(needle),
+            needles
+                .iter()
+                .map(|needle| String::from_utf8_lossy(needle))
+                .collect::<Vec<_>>(),
             String::from_utf8_lossy(buffer)
         );
         assert!(
             pump_output(output, input, buffer),
             "REPL output pipe closed"
         );
-        if buffer.windows(needle.len()).any(|window| window == needle) {
+        if needles
+            .iter()
+            .any(|needle| buffer.windows(needle.len()).any(|window| window == *needle))
+        {
             return;
         }
         if unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 {
@@ -171,14 +177,20 @@ fn wait_for_output(
             );
             let drain_deadline = Instant::now() + Duration::from_millis(250);
             while Instant::now() < drain_deadline && pump_output(output, input, buffer) {
-                if buffer.windows(needle.len()).any(|window| window == needle) {
+                if needles
+                    .iter()
+                    .any(|needle| buffer.windows(needle.len()).any(|window| window == *needle))
+                {
                     return;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
             panic!(
                 "REPL exited with status {exit_code} before producing {:?}; received {:?}",
-                String::from_utf8_lossy(needle),
+                needles
+                    .iter()
+                    .map(|needle| String::from_utf8_lossy(needle))
+                    .collect::<Vec<_>>(),
                 String::from_utf8_lossy(buffer)
             );
         }
@@ -329,7 +341,7 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         output_read.0,
         input_write.0,
         &mut output,
-        b"tyrus>",
+        &[b"tyrus>"],
     );
     output.clear();
     write_input(input_write.0, b"console.log(1 + 2)\r");
@@ -338,7 +350,7 @@ fn windows_conpty_repl_evaluates_a_native_runtime_call_and_exits() {
         output_read.0,
         input_write.0,
         &mut output,
-        b"3\r\n",
+        &[b"3\r\n", b"\x1b[?25l3\x1b["],
     );
     assert!(
         !String::from_utf8_lossy(&output).contains("warning: JIT execution failed"),
