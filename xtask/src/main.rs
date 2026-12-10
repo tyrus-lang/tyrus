@@ -181,6 +181,9 @@ fn reserved_keyword_match() -> String {
 }
 
 fn render_grammar(content: &str) -> Result<String, String> {
+    // Git may check out this file with CRLF on Windows. Keep the generated
+    // content canonical so the next --check compares the same bytes.
+    let content = content.replace("\r\n", "\n");
     let anchor = r#""name": "keyword.other.reserved.tyr", "match": ""#;
     let anchor_pos = content
         .find(anchor)
@@ -871,6 +874,18 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn grammar_generation_is_independent_of_checkout_line_endings() {
+        let grammar =
+            fs::read_to_string(editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json"))
+                .unwrap()
+                .replace("\r\n", "\n");
+        assert_eq!(
+            render_grammar(&grammar).unwrap(),
+            render_grammar(&grammar.replace('\n', "\r\n")).unwrap()
+        );
     }
 
     #[test]

@@ -328,7 +328,7 @@ jobs:
           cargo build --release --bin tyrus --keep-going
           ./target/release/tyrus --version
       - name: Smoke-test release JIT runtime symbols on Unix
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.unix_build.outcome == 'success'
         id: unix_jit_smoke
         continue-on-error: true
         shell: bash
@@ -361,6 +361,7 @@ jobs:
         shell: pwsh
         run: Write-Host 'Skipping the release JIT smoke tests because this is a workflow rerun; continuing with the Windows developer script.'
       - name: Test Windows drive and UNC path normalization
+        if: runner.os == 'Windows'
         id: windows_path_tests
         continue-on-error: true
         shell: pwsh
@@ -368,6 +369,7 @@ jobs:
           cargo test -p tyrus-runtime path::tests::windows_
           if ($LASTEXITCODE -ne 0) { throw 'Windows drive or UNC path normalization tests failed.' }
       - name: Free release artifacts before the Windows workspace suite
+        if: runner.os == 'Windows'
         id: windows_release_clean
         continue-on-error: true
         shell: pwsh
@@ -432,7 +434,7 @@ jobs:
             cargo test --workspace --no-fail-fast
           fi
       - name: Verify native CLI and relative filesystem paths on Unix
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.unix_build.outcome == 'success'
         id: unix_cli_smoke
         continue-on-error: true
         shell: bash
@@ -630,7 +632,7 @@ jobs:
           Write-Host 'Exit status smoke passed: tyrus run and the generated binary returned 23.'
           $global:LASTEXITCODE = 0
       - name: Package Unix release
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.unix_build.outcome == 'success'
         id: unix_package
         continue-on-error: true
         shell: bash

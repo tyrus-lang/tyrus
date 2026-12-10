@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
 
 struct FilesystemPathProject {
     root: PathBuf,
@@ -14,7 +17,10 @@ impl FilesystemPathProject {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let name = format!("tyrus-fs-paths-{suffix}");
+        // Some filesystems expose a coarse clock. Parallel tests still need
+        // distinct project roots so one test cannot overwrite another's files.
+        let id = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
+        let name = format!("tyrus-fs-paths-{}-{suffix}-{id}", std::process::id());
         let root = std::env::temp_dir().join(format!("{name}-東京 space"));
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("working/nested")).unwrap();
