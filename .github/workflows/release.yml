@@ -99,6 +99,7 @@ jobs:
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
       - name: Detect Windows symbolic link permission
+        if: runner.os == 'Windows'
         id: windows_symlink_probe
         continue-on-error: true
         shell: pwsh
@@ -518,6 +519,7 @@ jobs:
           test "$binary_status" -eq 23
           test ! -s binary.stdout
       - name: Verify native CLI and relative filesystem paths on Windows
+        if: runner.os == 'Windows' && steps.windows_developer_suite.outcome == 'success'
         id: windows_cli_smoke
         continue-on-error: true
         shell: pwsh
@@ -729,7 +731,7 @@ jobs:
           test "$(cat "$package_stderr")" = 'native release stderr'
       - name: Package Windows release
         id: windows_package
-        if: needs.plan.outputs.release_ready == 'true'
+        if: runner.os == 'Windows' && needs.plan.outputs.release_ready == 'true' && steps.windows_cli_smoke.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         run: |

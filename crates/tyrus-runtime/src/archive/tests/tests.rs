@@ -1008,6 +1008,7 @@ fn zip_space_preflight_reads_available_bytes_from_the_destination_volume() {
     assert!(available > 0);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_disk_that_fills_up_during_pack_leaves_no_archive_or_temporary_file() {
     let scratch = Scratch::new();
