@@ -480,17 +480,29 @@ fn write_tar<W: Write>(
     let mut summary = Summary::default();
     for entry in entries {
         settings.deadline.check_at(&entry.name)?;
+        let archive_name = if entry.is_dir {
+            format!("{}/", entry.name)
+        } else {
+            entry.name.clone()
+        };
         let mut header = tar::Header::new_gnu();
         header.set_mode(entry_mode(entry, reproducible));
         header.set_uid(0);
         header.set_gid(0);
         header.set_mtime(tar_mtime(entry.modified, reproducible));
         let failed = |error: std::io::Error| io_failure_at(&error, &entry.name);
+        if !archive_name.is_ascii() {
+            // GNU tar headers do not declare their filename encoding. A PAX
+            // path lets extractors on Windows read the UTF-8 name correctly.
+            builder
+                .append_pax_extensions([("path", archive_name.as_bytes())])
+                .map_err(failed)?;
+        }
         if entry.is_dir {
             header.set_entry_type(tar::EntryType::Directory);
             header.set_size(0);
             builder
-                .append_data(&mut header, format!("{}/", entry.name), std::io::empty())
+                .append_data(&mut header, &archive_name, std::io::empty())
                 .map_err(failed)?;
         } else {
             header.set_entry_type(tar::EntryType::Regular);
@@ -501,7 +513,7 @@ fn write_tar<W: Write>(
                 remaining: entry.size,
             };
             builder
-                .append_data(&mut header, &entry.name, &mut exact)
+                .append_data(&mut header, &archive_name, &mut exact)
                 .map_err(failed)?;
             summary.bytes += entry.size;
         }

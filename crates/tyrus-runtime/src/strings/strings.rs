@@ -655,13 +655,7 @@ pub unsafe extern "C" fn tyrus_regex_has_flag(pattern: TyrusString, flag_byte: i
 }
 
 fn alloc_raw(size: usize) -> *mut u8 {
-    unsafe {
-        let ptr = std::alloc::alloc(std::alloc::Layout::from_size_align(size, 1).unwrap());
-        if ptr.is_null() {
-            std::alloc::handle_alloc_error(std::alloc::Layout::from_size_align(size, 1).unwrap());
-        }
-        ptr
-    }
+    unsafe { malloc(size) }.cast()
 }
 
 #[unsafe(no_mangle)]
@@ -1298,19 +1292,11 @@ mod tests {
                     std::mem::replace(&mut *slots.add(slot_index), TyrusString::null()).release();
                 }
                 if !inner.data.is_null() {
-                    let size = inner.length * std::mem::size_of::<TyrusString>();
-                    std::alloc::dealloc(
-                        inner.data,
-                        std::alloc::Layout::from_size_align(size, 1).unwrap(),
-                    );
+                    libc::free(inner.data.cast());
                 }
             }
             if !out.data.is_null() {
-                let size = out.length * std::mem::size_of::<TyrusArray>();
-                std::alloc::dealloc(
-                    out.data,
-                    std::alloc::Layout::from_size_align(size, 1).unwrap(),
-                );
+                libc::free(out.data.cast());
             }
         }
     }
@@ -1550,11 +1536,10 @@ mod tests {
             assert_eq!(s1, "world");
             let s2 = (*ptrs.add(2)).as_str();
             assert_eq!(s2, "foo");
-            let reclaimed: Vec<TyrusString> =
-                Vec::from_raw_parts(out.data as *mut TyrusString, out.length, out.capacity);
-            for slot in reclaimed {
-                slot.release();
+            for index in 0..out.length {
+                std::ptr::read(out.data.cast::<TyrusString>().add(index)).release();
             }
+            libc::free(out.data.cast());
         }
     }
 

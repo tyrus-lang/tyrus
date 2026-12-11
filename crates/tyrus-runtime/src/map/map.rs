@@ -191,6 +191,10 @@ pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> 
             if element_size == 0 || bytes.len() % element_size != 0 {
                 return ptr::null_mut();
             }
+            let output = malloc(std::mem::size_of::<TyrusArray>()).cast::<TyrusArray>();
+            if output.is_null() {
+                return ptr::null_mut();
+            }
             let data_bytes = bytes.len();
             let data = if data_bytes == 0 {
                 ptr::null_mut()
@@ -198,17 +202,21 @@ pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> 
                 malloc(data_bytes).cast::<u8>()
             };
             if data_bytes != 0 && data.is_null() {
+                libc::free(output.cast());
                 return ptr::null_mut();
             }
             if data_bytes != 0 {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, data_bytes);
             }
-            let output = Box::new(TyrusArray {
-                data,
-                length: bytes.len() / element_size,
-                capacity: bytes.len() / element_size,
-            });
-            return Box::into_raw(output).cast::<u8>();
+            std::ptr::write(
+                output,
+                TyrusArray {
+                    data,
+                    length: bytes.len() / element_size,
+                    capacity: bytes.len() / element_size,
+                },
+            );
+            return output.cast::<u8>();
         }
         let storage = malloc(map.value_size.max(1)).cast::<u8>();
         if storage.is_null() {

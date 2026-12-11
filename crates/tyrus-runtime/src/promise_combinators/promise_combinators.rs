@@ -640,6 +640,19 @@ mod tests {
         tyrus_promise_resolve(Box::into_raw(Box::new(value)).cast(), Some(drop_i32))
     }
 
+    unsafe extern "C" fn drop_malloc_i32(value: *mut c_void) {
+        unsafe { free(value) };
+    }
+
+    fn resolved_malloc(value: i32) -> *mut TyrusPromise {
+        unsafe {
+            let storage = malloc(std::mem::size_of::<i32>()).cast::<i32>();
+            assert!(!storage.is_null(), "test integer allocation must succeed");
+            storage.write(value);
+            tyrus_promise_resolve(storage.cast(), Some(drop_malloc_i32))
+        }
+    }
+
     unsafe extern "C" fn drop_test_array(value: *mut c_void) {
         unsafe {
             let array = ptr::read(value.cast::<TyrusArray>());
@@ -651,7 +664,7 @@ mod tests {
     #[test]
     fn typed_combinators_materialize_language_array_layouts() {
         unsafe {
-            let inputs = [resolved(20), resolved(22)];
+            let inputs = [resolved_malloc(20), resolved_malloc(22)];
             let output = tyrus_promise_all_typed(
                 inputs.as_ptr(),
                 inputs.len(),
@@ -673,7 +686,7 @@ mod tests {
             }
 
             let settled_inputs = [
-                resolved(42),
+                resolved_malloc(42),
                 crate::tyrus_promise_reject(TyrusString::literal("expected")),
             ];
             const RESULT_SIZE: usize = 56;

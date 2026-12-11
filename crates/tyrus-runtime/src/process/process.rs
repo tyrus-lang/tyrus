@@ -769,12 +769,16 @@ mod tests {
     fn owned_byte_payload(length: usize) -> *mut std::ffi::c_void {
         let data = unsafe { libc::calloc(length, 1) }.cast::<u8>();
         assert!(!data.is_null(), "test byte allocation must succeed");
-        Box::into_raw(Box::new(TyrusArray {
-            data,
-            length,
-            capacity: length,
-        }))
-        .cast()
+        let array = unsafe { libc::malloc(std::mem::size_of::<TyrusArray>()) }.cast::<TyrusArray>();
+        assert!(!array.is_null(), "test array allocation must succeed");
+        unsafe {
+            array.write(TyrusArray {
+                data,
+                length,
+                capacity: length,
+            });
+        }
+        array.cast()
     }
 
     unsafe fn settled_wait_code(promise: *mut crate::TyrusPromise) -> i32 {
@@ -892,10 +896,8 @@ mod tests {
             unsafe { TyrusString::lend("/D") }.expect("static argument is valid"),
             unsafe { TyrusString::lend("/S") }.expect("static argument is valid"),
             unsafe { TyrusString::lend("/C") }.expect("static argument is valid"),
-            unsafe {
-                TyrusString::lend("echo tyrus-output & echo tyrus-diagnostic 1>&2 & exit /B 7")
-            }
-            .expect("static argument is valid"),
+            unsafe { TyrusString::lend("echo(tyrus-output&echo(tyrus-diagnostic>&2&exit /B 7") }
+                .expect("static argument is valid"),
         ];
         let child = unsafe {
             tyrus_process_exec(
@@ -1264,7 +1266,7 @@ mod tests {
             unsafe { TyrusString::lend("/D") }.expect("static argument is valid"),
             unsafe { TyrusString::lend("/S") }.expect("static argument is valid"),
             unsafe { TyrusString::lend("/C") }.expect("static argument is valid"),
-            unsafe { TyrusString::lend("echo output & echo diagnostic 1>&2") }
+            unsafe { TyrusString::lend("echo(output&echo(diagnostic>&2") }
                 .expect("static argument is valid"),
         ];
         let child = unsafe {
@@ -1579,18 +1581,21 @@ mod tests {
         assert!(!child.is_null());
         let stdin = unsafe { tyrus_child_process_stdin(child) };
         let full_chunk = vec![0; PROCESS_STREAM_CAPACITY_BYTES];
-        tokio::time::timeout(std::time::Duration::from_secs(1), unsafe {
-            crate::stream::write_byte_stream(stdin, full_chunk.clone())
-        })
-        .await
-        .expect("the first stdin chunk must enter the stream")
-        .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(1), unsafe {
-            crate::stream::write_byte_stream(stdin, full_chunk)
-        })
-        .await
-        .expect("the adapter must dequeue the first stdin chunk")
-        .unwrap();
+        let mut saturated = false;
+        for _ in 0..64 {
+            match tokio::time::timeout(std::time::Duration::from_millis(100), unsafe {
+                crate::stream::write_byte_stream(stdin, full_chunk.clone())
+            })
+            .await
+            {
+                Ok(result) => result.unwrap(),
+                Err(_) => {
+                    saturated = true;
+                    break;
+                }
+            }
+        }
+        assert!(saturated, "the child stdin queue did not fill");
 
         let blocked = unsafe {
             crate::stream::tyrus_writable_stream_write(
@@ -1600,6 +1605,13 @@ mod tests {
                 Some(drop_cancelled_stdin_payload),
             )
         };
+        // Let the executor poll the write before cancelling it. Cancelling
+        // immediately can win before the write attempts to enter the full queue.
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert_eq!(
+            unsafe { crate::tyrus_promise_state(blocked) },
+            crate::TYRUS_PROMISE_PENDING
+        );
         assert_eq!(
             unsafe {
                 crate::tyrus_promise_request_cancel(

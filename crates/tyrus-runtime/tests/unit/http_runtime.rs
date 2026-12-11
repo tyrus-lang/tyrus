@@ -10,6 +10,20 @@ static HEALTH_BODY_TEXT: &str = "{ \"status\": \"ok\" }";
 static NOT_FOUND_BODY_TEXT: &str = "{ \"error\": \"not found\" }";
 static RESPONSE_HOOK_CALLS: AtomicUsize = AtomicUsize::new(0);
 static SLOW_RESPONSE_ADDRESS: AtomicUsize = AtomicUsize::new(0);
+static CONCURRENCY_HANDLER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn owned_byte_array(data: *mut u8, length: usize) -> *mut std::ffi::c_void {
+    let array = unsafe { libc::malloc(std::mem::size_of::<TyrusArray>()) }.cast::<TyrusArray>();
+    assert!(!array.is_null(), "test array allocation must succeed");
+    unsafe {
+        array.write(TyrusArray {
+            data,
+            length,
+            capacity: length,
+        });
+    }
+    array.cast()
+}
 
 unsafe extern "C" fn record_response(access: *const HttpAccessLog) {
     unsafe {
@@ -492,12 +506,7 @@ unsafe extern "C" fn delayed_writable_reply_handler(
             let data = { libc::malloc(bytes.len()) }.cast::<u8>();
             assert!(!data.is_null());
             ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
-            let payload = Box::into_raw(Box::new(TyrusArray {
-                data,
-                length: bytes.len(),
-                capacity: bytes.len(),
-            }))
-            .cast();
+            let payload = owned_byte_array(data, bytes.len());
             let writer = writer_address as *const crate::stream::TyrusWritableStream;
             let write = {
                 crate::stream::tyrus_writable_stream_write(
@@ -538,12 +547,7 @@ async fn a_writable_reply_stream_transfers_bytes_without_buffering_the_response(
     let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
     assert!(!data.is_null());
     unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
-    let payload = Box::into_raw(Box::new(TyrusArray {
-        data,
-        length: bytes.len(),
-        capacity: bytes.len(),
-    }))
-    .cast();
+    let payload = owned_byte_array(data, bytes.len());
     let write = unsafe {
         crate::stream::tyrus_writable_stream_write(
             writer,
@@ -631,12 +635,7 @@ async fn dropping_a_writable_http_response_rejects_a_blocked_writer() {
     let data = unsafe { libc::malloc(full_buffer.len()) }.cast::<u8>();
     assert!(!data.is_null());
     unsafe { ptr::copy_nonoverlapping(full_buffer.as_ptr(), data, full_buffer.len()) };
-    let payload = Box::into_raw(Box::new(TyrusArray {
-        data,
-        length: full_buffer.len(),
-        capacity: full_buffer.len(),
-    }))
-    .cast();
+    let payload = owned_byte_array(data, full_buffer.len());
     let first = unsafe {
         crate::stream::tyrus_writable_stream_write(
             writer,
@@ -651,12 +650,7 @@ async fn dropping_a_writable_http_response_rejects_a_blocked_writer() {
     let one_byte = unsafe { libc::malloc(1) }.cast::<u8>();
     assert!(!one_byte.is_null());
     unsafe { *one_byte = 9 };
-    let blocked_payload = Box::into_raw(Box::new(TyrusArray {
-        data: one_byte,
-        length: 1,
-        capacity: 1,
-    }))
-    .cast();
+    let blocked_payload = owned_byte_array(one_byte, 1);
     let blocked = unsafe {
         crate::stream::tyrus_writable_stream_write(
             writer,
@@ -802,13 +796,32 @@ unsafe extern "C" fn delayed_health_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
+    health_handler_after_delay(response, 10)
+}
+
+unsafe extern "C" fn slow_health_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    health_handler_after_delay(response, 100)
+}
+
+unsafe extern "C" fn concurrency_health_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    CONCURRENCY_HANDLER_STARTED.store(true, Ordering::Release);
+    health_handler_after_delay(response, 100)
+}
+
+fn health_handler_after_delay(response: *mut HttpResponse, delay_millis: u64) -> *mut TyrusPromise {
     unsafe {
         let promise = tyrus_promise_pending();
         tyrus_promise_retain(promise);
         let promise_address = promise as usize;
         let response_address = response as usize;
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(std::time::Duration::from_millis(delay_millis));
             let response = response_address as *mut HttpResponse;
             let promise = promise_address as *mut TyrusPromise;
             {
@@ -2922,7 +2935,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
             tyrus_http_router_get(
                 router,
                 slow.borrow(),
-                Some(delayed_health_handler),
+                Some(slow_health_handler),
                 -1,
                 -1,
                 -1,
@@ -2962,7 +2975,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    let tight = server_options(1, -1);
+    let tight = server_options(20, -1);
     unsafe { assert_eq!(crate::http::apply_server_options(&*router, &tight), 0) };
     let response = app
         .clone()
@@ -2973,7 +2986,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
 
     let relaxed = server_options(-1, -1);
     unsafe { assert_eq!(crate::http::apply_server_options(&*router, &relaxed), 0) };
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     let response = app
         .oneshot(Request::builder().uri("/fast").body(Body::empty()).unwrap())
         .await
@@ -2987,14 +3000,15 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
 async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever() {
     let router = tyrus_http_router_new();
     let slow = TyrusString::literal("/slow");
-    let options = server_options(5, 1);
+    CONCURRENCY_HANDLER_STARTED.store(false, Ordering::Release);
+    let options = server_options(-1, 1);
     unsafe {
         assert_eq!(crate::http::apply_server_options(&*router, &options), 0);
         assert_eq!(
             tyrus_http_router_get(
                 router,
                 slow.borrow(),
-                Some(delayed_health_handler),
+                Some(concurrency_health_handler),
                 -1,
                 -1,
                 -1,
@@ -3019,7 +3033,17 @@ async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever()
                 .status()
         }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !CONCURRENCY_HANDLER_STARTED.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the first handler must start");
+    unsafe {
+        (*router).config.write().unwrap().request_timeout =
+            Some(std::time::Duration::from_millis(20));
+    }
     let second = app
         .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
         .await
@@ -3593,12 +3617,7 @@ async fn gzip_compresses_a_writable_reply_stream_with_one_continuous_encoder() {
         let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
         assert!(!data.is_null());
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
-        let payload = Box::into_raw(Box::new(TyrusArray {
-            data,
-            length: bytes.len(),
-            capacity: bytes.len(),
-        }))
-        .cast();
+        let payload = owned_byte_array(data, bytes.len());
         let write = unsafe {
             crate::stream::tyrus_writable_stream_write(
                 writer,
