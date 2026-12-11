@@ -1674,19 +1674,16 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn closing_stdout_releases_the_owned_process_descriptor() {
-        let command =
-            unsafe { TyrusString::lend("powershell.exe") }.expect("static command is valid");
+        let command = unsafe { TyrusString::lend("python") }.expect("static command is valid");
         let arguments = [
-            unsafe { TyrusString::lend("-NoLogo") }.expect("static argument is valid"),
-            unsafe { TyrusString::lend("-NoProfile") }.expect("static argument is valid"),
-            unsafe { TyrusString::lend("-NonInteractive") }.expect("static argument is valid"),
-            unsafe { TyrusString::lend("-Command") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-u") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("-c") }.expect("static argument is valid"),
             unsafe {
                 TyrusString::lend(
-                    "$stream = [Console]::OpenStandardOutput(); $buffer = [byte[]]::new(4096); while ($true) { $stream.Write($buffer, 0, $buffer.Length) }",
+                    "import os, sys\ntry:\n    while True:\n        os.write(1, b'x' * 4096)\nexcept OSError:\n    sys.exit(1)",
                 )
             }
-            .expect("the PowerShell script is valid"),
+            .expect("the Python script is valid"),
         ];
         let child = unsafe {
             tyrus_process_exec(
@@ -1707,6 +1704,23 @@ mod tests {
         }
 
         let wait = unsafe { tyrus_child_process_wait(child) };
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while unsafe { crate::tyrus_promise_state(wait) } == crate::TYRUS_PROMISE_PENDING {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        if completed.is_err() {
+            let kill = unsafe { tyrus_child_process_kill(child) };
+            unsafe {
+                crate::promise::wait_until_settled(kill);
+                crate::tyrus_promise_free(kill);
+                crate::tyrus_promise_free(wait);
+                crate::stream::tyrus_readable_stream_free(stdout);
+                tyrus_child_process_free(child);
+            }
+            panic!("closing stdout did not release the child process pipe");
+        }
         unsafe {
             assert_ne!(settled_wait_code(wait), 0);
             crate::tyrus_promise_free(wait);
