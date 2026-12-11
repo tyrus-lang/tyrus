@@ -13,6 +13,7 @@ use tyrus_string::TyrusString;
 
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
 }
 
 pub struct TyrusMap {
@@ -202,7 +203,7 @@ pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> 
                 malloc(data_bytes).cast::<u8>()
             };
             if data_bytes != 0 && data.is_null() {
-                libc::free(output.cast());
+                free(output.cast());
                 return ptr::null_mut();
             }
             if data_bytes != 0 {

@@ -535,7 +535,8 @@ fn unpack_rejects_case_and_normalization_collisions() {
 fn unpack_rejects_names_that_are_not_portable() {
     let scratch = Scratch::new();
     let tar = tar_with(|builder| tar_raw_file(builder, "dir/CON", b"x"));
-    let failure = unpack_bytes(&scratch, "con.tar", &tar, &unpack_defaults()).unwrap_err();
+    let failure =
+        unpack_bytes(&scratch, "reserved-entry.tar", &tar, &unpack_defaults()).unwrap_err();
     assert_eq!(failure.code, ERR_INVALID_ENTRY_NAME);
     assert_eq!(failure.entry.as_deref(), Some("dir/CON"));
 }

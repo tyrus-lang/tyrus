@@ -304,13 +304,17 @@ const main = async (): Promise<void> => {{
 /// passing the gate says nothing about the second, so every hop is checked.
 #[test]
 fn a_redirect_into_a_refused_destination_is_stopped() {
-    let Some(port) = test_port() else {
-        return;
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!("SKIP: loopback HTTP testing requires permission to bind: {error}");
+            return;
+        }
+        Err(error) => panic!("could not bind redirect test listener: {error}"),
     };
-    let Some(target) = test_port() else {
-        return;
-    };
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // The policy rejects this address before connecting, so no listener is needed.
+    let target = 9;
     let redirector = std::thread::spawn(move || {
         // Exactly one connection: the client asks this host once, and the
         // address it is redirected to is refused before anything connects

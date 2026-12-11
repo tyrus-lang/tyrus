@@ -78,6 +78,27 @@ fn assert_same_tree(root: &Path, files: &[(String, Vec<u8>)]) {
     );
 }
 
+fn assert_tree_with_reencoded_unicode_name(root: &Path, files: &[(String, Vec<u8>)]) {
+    let ascii_files = files
+        .iter()
+        .filter(|(path, _)| path.is_ascii())
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_same_tree(root, &ascii_files);
+    let unicode_contents = &files
+        .iter()
+        .find(|(path, _)| !path.is_ascii())
+        .expect("sample must contain a Unicode filename")
+        .1;
+    let unicode_entries = fs::read_dir(root.join("data"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().is_some_and(|name| name != "zeros.bin"))
+        .collect::<Vec<_>>();
+    assert_eq!(unicode_entries.len(), 1);
+    assert_eq!(fs::read(&unicode_entries[0]).unwrap(), *unicode_contents);
+}
+
 fn normalized_relative_path(root: &Path, relative: &str) -> PathBuf {
     let mut current = root.to_path_buf();
     for expected in relative.split('/') {
@@ -259,7 +280,13 @@ fn archives_written_by_tyrus_open_in_system_tools() {
                 .arg("-C")
                 .arg(&destination));
         }
-        assert_same_tree(&destination, &files);
+        if cfg!(windows) && tool == "unzip" {
+            // Some Windows Info-ZIP builds decode UTF-8 names through a local
+            // code page. Verify the contents here; Python checks the ZIP name.
+            assert_tree_with_reencoded_unicode_name(&destination, &files);
+        } else {
+            assert_same_tree(&destination, &files);
+        }
         checked += 1;
     }
     if available("unzip") {
@@ -267,11 +294,24 @@ fn archives_written_by_tyrus_open_in_system_tools() {
             .arg("-tq")
             .arg(scratch.path("tyrus.zip")));
     }
-    if available("python3") {
-        run(Command::new("python3")
+    let python = if available("python3") {
+        Some("python3")
+    } else if available("python") {
+        Some("python")
+    } else {
+        None
+    };
+    if let Some(python) = python {
+        let unicode_name = &files
+            .iter()
+            .find(|(name, _)| !name.is_ascii())
+            .expect("sample must contain a Unicode filename")
+            .0;
+        run(Command::new(python)
             .arg("-c")
-            .arg("import sys, zipfile\nassert zipfile.ZipFile(sys.argv[1]).testzip() is None\n")
-            .arg(scratch.path("tyrus.zip")));
+            .arg("import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1]) as archive:\n    assert archive.testzip() is None\n    assert sys.argv[2] in archive.namelist()\n")
+            .arg(scratch.path("tyrus.zip"))
+            .arg(unicode_name));
     }
     if available("gzip") {
         run(Command::new("gzip")
