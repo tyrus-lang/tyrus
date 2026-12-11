@@ -31,3 +31,11 @@ threads-required = 'num-test-threads'
 # default 60-second slow warning would fire on a healthy run and train the eye
 # to ignore it.
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+[profile.macos-ci]
+test-threads = 4
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 5, grace-period = "10s" }
+
+[profile.macos-ci.junit]
+path = "junit.xml"
