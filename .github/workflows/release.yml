@@ -576,7 +576,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'tyrus check failed.' }
             $runStderr = Join-Path $env:RUNNER_TEMP 'tyrus-run-stderr.txt'
             $runOutput = & "$env:GITHUB_WORKSPACE/target/release/tyrus.exe" run 2> $runStderr
-            if ($LASTEXITCODE -ne 0) { throw 'tyrus run failed.' }
+            $runStatus = $LASTEXITCODE
+            if ($runStatus -ne 0) {
+              Write-Host "tyrus run exited with code $runStatus"
+              Write-Host 'tyrus run stdout:'
+              $runOutput | ForEach-Object { Write-Host $_ }
+              Write-Host 'tyrus run stderr:'
+              Get-Content -LiteralPath $runStderr | ForEach-Object { Write-Host $_ }
+              Write-Host "Generated binary exists: $(Test-Path -LiteralPath (Join-Path $project 'target/debug/tyrus-release-smoke.exe'))"
+              throw "tyrus run failed with exit code $runStatus."
+            }
             if (($runOutput -join "`n").Trim() -ne "native release smoke`nnative release smoke`nroot path`n1`n1`ndisk usage ok") { throw "Unexpected tyrus run output: $runOutput" }
             if ((Get-Content $runStderr | Select-Object -Last 1).Trim() -ne 'native release stderr') { throw 'tyrus run did not preserve stderr separately.' }
             & "$env:GITHUB_WORKSPACE/target/release/tyrus.exe" build
@@ -800,7 +809,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Packaged tyrus check failed.' }
             $packageRunStderr = Join-Path $env:RUNNER_TEMP 'tyrus-package-run-stderr.txt'
             $runOutput = & (Join-Path $installed 'bin/tyrus.exe') run 2> $packageRunStderr
-            if ($LASTEXITCODE -ne 0) { throw 'Packaged tyrus run failed.' }
+            $runStatus = $LASTEXITCODE
+            if ($runStatus -ne 0) {
+              Write-Host "Packaged tyrus run exited with code $runStatus"
+              Write-Host 'Packaged tyrus run stdout:'
+              $runOutput | ForEach-Object { Write-Host $_ }
+              Write-Host 'Packaged tyrus run stderr:'
+              Get-Content -LiteralPath $packageRunStderr | ForEach-Object { Write-Host $_ }
+              Write-Host "Generated binary exists: $(Test-Path -LiteralPath (Join-Path $packageProject 'target/debug/tyrus-release-smoke.exe'))"
+              throw "Packaged tyrus run failed with exit code $runStatus."
+            }
             if (($runOutput -join "`n").Trim() -ne "native release smoke`nnative release smoke`nroot path`n1`n1`ndisk usage ok") { throw "Unexpected packaged tyrus run output: $runOutput" }
             if ((Get-Content $packageRunStderr | Select-Object -Last 1).Trim() -ne 'native release stderr') { throw 'Packaged tyrus run did not preserve stderr separately.' }
             & (Join-Path $installed 'bin/tyrus.exe') build
