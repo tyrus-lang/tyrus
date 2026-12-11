@@ -2274,15 +2274,22 @@ fn collect_string_array(vec: Vec<String>) -> crate::abi::TyrusStringArray {
             capacity: 0,
         };
     }
-    let ptrs: Vec<TyrusString> = vec.iter().map(|s| alloc_string(s)).collect();
-    let data = ptrs.as_ptr();
-    let arr = crate::abi::TyrusStringArray {
+    let layout = std::alloc::Layout::array::<TyrusString>(len).unwrap();
+    // Generated code grows and releases this buffer with C realloc/free.
+    // A Rust Vec uses a different allocator on Windows with static mimalloc.
+    let data = unsafe { libc::malloc(layout.size()) }.cast::<TyrusString>();
+    if data.is_null() {
+        std::alloc::handle_alloc_error(layout);
+    }
+    for (index, value) in vec.iter().enumerate() {
+        // SAFETY: malloc reserves `len` aligned slots, each initialized once.
+        unsafe { data.add(index).write(alloc_string(value)) };
+    }
+    crate::abi::TyrusStringArray {
         data,
         length: len,
-        capacity: ptrs.capacity(),
-    };
-    std::mem::forget(ptrs);
-    arr
+        capacity: len,
+    }
 }
 
 fn read_diff_entries(path: &Path, metadata: &fs::Metadata) -> std::io::Result<Vec<String>> {

@@ -463,7 +463,7 @@ mod sync_result_tests {
     }
 
     #[test]
-    fn glob_result_returns_owned_matches() {
+    fn glob_result_returns_owned_matches_compatible_with_c_realloc_and_free() {
         let root =
             std::env::temp_dir().join(format!("tyrus-fs-glob-result-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
@@ -477,13 +477,16 @@ mod sync_result_tests {
         let array = unsafe { std::ptr::read(&result.payload.array) };
         let array = std::mem::ManuallyDrop::into_inner(array);
         assert_eq!(array.length, 2);
-        let values = unsafe {
-            Vec::from_raw_parts(
-                array.data.cast::<TyrusString>(),
-                array.length,
-                array.capacity,
+        assert_eq!(array.capacity, array.length);
+        let data = unsafe {
+            libc::realloc(
+                array.data.cast(),
+                (array.capacity + 1) * std::mem::size_of::<TyrusString>(),
             )
+            .cast::<TyrusString>()
         };
+        assert!(!data.is_null());
+        let values = unsafe { std::slice::from_raw_parts(data, array.length) };
         let names: Vec<String> = values
             .iter()
             .map(|value| unsafe { value.as_str().to_owned() })
@@ -495,10 +498,23 @@ mod sync_result_tests {
                 root.join("b.txt").to_string_lossy().replace('\\', "/")
             ]
         );
-        for value in values {
-            unsafe { value.release() };
+        unsafe {
+            data.add(array.length).write(alloc_string("extra.txt"));
+            assert_eq!((*data.add(array.length)).as_str(), "extra.txt");
+            for index in 0..=array.length {
+                data.add(index).read().release();
+            }
+            libc::free(data.cast());
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn empty_filesystem_string_array_can_be_freed_by_c() {
+        let array = collect_string_array(Vec::new());
+        assert!(array.data.is_null());
+        assert_eq!((array.length, array.capacity), (0, 0));
+        unsafe { libc::free(array.data.cast_mut().cast()) };
     }
 
     #[cfg(windows)]
