@@ -14,7 +14,8 @@ if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)
     throw 'GitHub returned an invalid Tyrus release tag.'
 }
 
-$archive = "tyrus-$tag-windows-x86_64.zip"
+$version = $tag.TrimStart('v')
+$archive = "tyrus-$version-windows-x86_64.zip"
 $releaseUrl = "https://github.com/$repository/releases/download/$tag"
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $installRoot = Join-Path $env:LOCALAPPDATA 'Tyrus'
@@ -36,7 +37,7 @@ try {
         throw 'Release package checksum verification failed.'
     }
 
-    $destination = Join-Path $installRoot "tyrus-$tag-windows-x86_64"
+    $destination = Join-Path $installRoot "tyrus-$version-windows-x86_64"
     if (Test-Path $destination) { Remove-Item -Recurse -Force $destination }
     Expand-Archive -Path $archivePath -DestinationPath $installRoot -Force
 

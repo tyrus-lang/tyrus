@@ -28,7 +28,8 @@ fi
 tag="$(curl -fsSL -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPOSITORY/releases/latest" | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 [ -n "$tag" ] || fail 'Could not determine the latest Tyrus release.'
 printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' || fail 'GitHub returned an invalid Tyrus release tag.'
-archive="tyrus-$tag-$suffix.tar.gz"
+version="${tag#v}"
+archive="tyrus-$version-$suffix.tar.gz"
 release_url="https://github.com/$REPOSITORY/releases/download/$tag"
 temporary="$(mktemp -d)"
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
@@ -40,9 +41,9 @@ curl -fsSL --retry 3 "$release_url/$archive.sha256" -o "$temporary/$archive.sha2
 install_root="${XDG_DATA_HOME:-$HOME/.local/share}/tyrus"
 bin_dir="${HOME}/.local/bin"
 mkdir -p "$install_root" "$bin_dir"
-rm -rf "$install_root/$tag"
-tar -xzf "$temporary/$archive" -C "$install_root"
-ln -sfn "$install_root/tyrus-$tag-$suffix/bin/tyrus" "$bin_dir/tyrus"
+rm -rf "$install_root/tyrus-$version-$suffix"
+tar --no-same-owner -xzf "$temporary/$archive" -C "$install_root"
+ln -sfn "$install_root/tyrus-$version-$suffix/bin/tyrus" "$bin_dir/tyrus"
 
 printf 'Installed Tyrus %s.\n' "$tag"
 case ":${PATH}:" in
