@@ -11,7 +11,9 @@ const main = (): void => {
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {
         clipboardWrite("tyrus leak test");
-        const value: string? = clipboardRead();
+        const value = clipboardRead() onfail {
+            continue;
+        };
         if (value) {
             total += value.length;
         }

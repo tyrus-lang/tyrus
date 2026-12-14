@@ -7304,3 +7304,58 @@ async function main(): Promise<void> {
         "6\nsky\nleaf\nAA\nBB\nsun bb\n"
     );
 }
+
+/// `udpBind` had a codegen type hint of its own that still named the bare
+/// socket after the module moved to `Result`, so a failure branch returning a
+/// value left a block with two terminators and the program did not build.
+#[test]
+fn udp_bind_hands_back_its_socket_or_its_error_through_onfail() {
+    if loopback_bind_is_denied() {
+        return;
+    }
+    let project = AsyncProject::new(
+        r#"import { NetError, UdpPacket, UdpSocket, udpBind } from "tyrus:net";
+
+async function exchange(address: string): Promise<i32> {
+    const receiver: UdpSocket = await udpBind(address) onfail {
+        console.log("bind failed", receiver.code);
+        return -1;
+    };
+    const sender: UdpSocket = await udpBind("127.0.0.1:0") onfail {
+        return -2;
+    };
+    const sent = await sender.sendTo([104, 105, 33], receiver.localAddress(), 5000) onfail {
+        return -3;
+    };
+    const packet = await receiver.receiveFrom(32, 5000) onfail {
+        return -4;
+    };
+    console.log("sent", sent, "received", packet.data.length);
+    sender.close();
+    receiver.close();
+    return packet.data[2] as i32;
+}
+
+const main = async (): Promise<void> => {
+    console.log("result", await exchange("127.0.0.1:0"));
+    console.log("result", await exchange("not an address"));
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "sent 3 received 3\nresult 33\nbind failed ERR_NET_INVALID_ADDRESS\nresult -1\n"
+    );
+}

@@ -625,6 +625,7 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
                     "\n",
                     "    const server: HttpServer = app.listen(3000) onfail {\n",
                     "        printError(`${server.code}: ${server.message}`);\n",
+                    "        process.exit(1);\n",
                     "    };\n",
                     "\n",
                     "    print(`Server listening on port ${server.port()}`);\n",

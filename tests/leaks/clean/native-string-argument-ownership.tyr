@@ -56,17 +56,21 @@ async function fetchFromBinding(base: string): Promise<i32> {
 }
 
 async function netInline(host: string): Promise<i32> {
-    try {
-        const addresses: string[] = await resolve(`${host}`);
-        const listener: TcpListener = await tcpListen(`${host}:0`);
-        listener.close();
-        const socket: UdpSocket = await udpBind(`${host}:0`);
-        socket.close();
-        return addresses.length as i32 > 0 ? 1 : 0;
-    } catch (error: NetError) {
-        console.log("a net call failed");
+    const addresses: string[] = await resolve(`${host}`) onfail {
+        console.log("the address did not resolve");
         return 0;
-    }
+    };
+    const listener: TcpListener = await tcpListen(`${host}:0`) onfail {
+        console.log("the TCP listener did not bind");
+        return 0;
+    };
+    listener.close();
+    const socket: UdpSocket = await udpBind(`${host}:0`) onfail {
+        console.log("the UDP socket did not bind");
+        return 0;
+    };
+    socket.close();
+    return addresses.length as i32 > 0 ? 1 : 0;
 }
 
 /// A loop of its own, because a loop that awaits cannot sit inside a `try`.

@@ -469,12 +469,6 @@ impl Codegen<'_> {
                         }],
                     })
                 })
-                .or_else(|| {
-                    (callee == "__tyrus_net_udpBind").then_some(Type::Apply {
-                        name: "Promise".to_string(),
-                        args: vec![Type::Named("UdpSocket".to_string())],
-                    })
-                })
                 .or_else(|| tyrus_core::module_loader::native_target_return_type(callee))
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {

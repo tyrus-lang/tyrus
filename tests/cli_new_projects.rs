@@ -337,6 +337,16 @@ fn the_api_project_builds_as_generated() {
         response.contains("Ada Lovelace"),
         "unexpected response body:\n{response}"
     );
+
+    // A second instance cannot bind the same port. It must fail with a status
+    // a supervisor can act on, not print the error and report success.
+    let conflicting = Command::new(&binary)
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&conflicting.stderr);
+    assert_eq!(conflicting.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("ERR_HTTP_LISTEN"), "stderr: {stderr}");
 }
 
 #[test]
