@@ -465,17 +465,19 @@ impl<'ctx> Codegen<'ctx> {
         depth: usize,
         exclude: Option<&str>,
     ) -> Result<(), String> {
-        // Scope 0 is the module-global scope: the `main` function owns and
-        // releases the module globals there (via `finish_main`). Any other
-        // function must only release what its own scopes hold, unwinding to
-        // scope 0 from a helper would free module globals it does not own,
-        // leaving them dangling for `main` (double-free), and in the REPL
-        // that also frees globals the persistent session still needs.
-        let floor = if self.current_emitting_function_is_main() {
-            depth
-        } else {
-            depth.max(1)
-        };
+        // Scope 0 is the module-global scope, and only the exit block built by
+        // `finish_main` releases it, after the runtime has shut down. No exit
+        // path may do it earlier, not even a `return` in `main`: a server
+        // started by `main` still runs handlers that read those globals, and
+        // `finish_main` would then free them a second time.
+        self.emit_owned_value_cleanups_from_scope(depth.max(1), exclude)
+    }
+
+    fn emit_owned_value_cleanups_from_scope(
+        &mut self,
+        floor: usize,
+        exclude: Option<&str>,
+    ) -> Result<(), String> {
         for scope_index in (floor..self.owned_closure_vars.len()).rev() {
             self.emit_owned_closure_cleanups_in_scope(scope_index, exclude)?;
         }
@@ -510,11 +512,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Whether `emit_owned_value_cleanups_to_depth(depth, None)` would release
     /// anything, with the same floor.
     pub(crate) fn has_owned_value_cleanups_to_depth(&self, depth: usize) -> bool {
-        let floor = if self.current_emitting_function_is_main() {
-            depth
-        } else {
-            depth.max(1)
-        };
+        let floor = depth.max(1);
         self.owned_closure_vars
             .iter()
             .skip(floor)
@@ -3880,7 +3878,7 @@ impl<'ctx> Codegen<'ctx> {
         if self.module.get_function("main").is_none() {
             self.ensure_main_block()?;
         }
-        self.finish_main();
+        self.finish_main()?;
 
         if let Some(cleanup_name) = cleanup_name {
             self.emit_repl_cleanup(cleanup_name, cleanup_globals)?;
@@ -5484,7 +5482,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn emit_runtime_shutdown(&mut self) {
+    fn emit_runtime_shutdown(&mut self) {
         let shutdown = self.declare_libc_fn("tyrus_runtime_shutdown", &[], None);
         self.builder.build_call(shutdown, &[], "").unwrap();
     }
@@ -5646,36 +5644,74 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn finish_main(&mut self) {
+    /// Funnels every `return` of `main` through one exit block that waits for
+    /// the runtime and then releases the module globals.
+    ///
+    /// The order matters: `tyrus_runtime_shutdown` blocks while an HTTP server
+    /// is listening, and its handlers may read the globals until it returns.
+    pub(super) fn finish_main(&mut self) -> Result<(), String> {
         let Some(main) = self.module.get_function("main") else {
-            return;
+            return Ok(());
         };
-        let block = self
+        let continuation = self
             .builder
             .get_insert_block()
             .filter(|block| block.get_parent() == Some(main))
             .or_else(|| self.main_continuation(main));
-        let Some(block) = block else {
-            return;
-        };
-        let terminator = block.get_terminator();
-        if terminator.is_some_and(|instruction| {
-            instruction.get_opcode() != inkwell::values::InstructionOpcode::Return
-        }) {
-            return;
-        }
-        if let Some(terminator) = terminator {
-            self.builder.position_before(&terminator);
-        } else {
+        if let Some(block) = continuation.filter(|block| block.get_terminator().is_none()) {
             self.builder.position_at_end(block);
-        }
-        self.emit_owned_native_cleanups_in_scope(0, None);
-        self.emit_runtime_shutdown();
-        if terminator.is_none() {
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
-                .unwrap();
+                .map_err(|error| error.to_string())?;
         }
+
+        let mut returns = Vec::new();
+        for block in main.get_basic_blocks() {
+            let Some(terminator) = block.get_terminator() else {
+                continue;
+            };
+            if terminator.get_opcode() != inkwell::values::InstructionOpcode::Return {
+                continue;
+            }
+            let status = terminator
+                .get_operand(0)
+                .and_then(inkwell::values::Operand::value)
+                .ok_or("internal: `main` returns without a status")?;
+            terminator.erase_from_basic_block();
+            returns.push((block, status));
+        }
+
+        let status = match returns.as_slice() {
+            [] => return Ok(()),
+            [(block, status)] => {
+                self.builder.position_at_end(*block);
+                *status
+            }
+            [(_, first), ..] => {
+                let exit = self.context.append_basic_block(main, "main.exit");
+                self.builder.position_at_end(exit);
+                let merged = self
+                    .builder
+                    .build_phi(first.get_type(), "main.status")
+                    .map_err(|error| error.to_string())?;
+                for (block, status) in &returns {
+                    self.builder.position_at_end(*block);
+                    self.builder
+                        .build_unconditional_branch(exit)
+                        .map_err(|error| error.to_string())?;
+                    merged.add_incoming(&[(status, *block)]);
+                }
+                self.builder.position_at_end(exit);
+                merged.as_basic_value()
+            }
+        };
+
+        self.emit_runtime_shutdown();
+        self.emit_owned_value_cleanups_from_scope(0, None)?;
+        self.builder
+            .build_return(Some(&status))
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 }
 

@@ -10,10 +10,10 @@
 // separate scope-cleanup path (the throw path) is worth exercising too even
 // though it is not what triggered this specific corruption.
 //
-// Fixed by `emit_owned_value_cleanups_to_depth`'s `current_emitting_function_
-// is_main` guard: any function other than `main` floors its own cleanup at
-// scope 1, never touching scope 0, since only `main` owns and releases
-// module globals (see `crates/tyrus-codegen/src/core.rs`). Was tracked in
+// Fixed by the floor in `emit_owned_value_cleanups_to_depth`: every exit path
+// stops its own cleanup at scope 1, never touching scope 0, since only the exit
+// block of `main` releases module globals (see
+// `crates/tyrus-codegen/src/core/core.rs`). Was tracked in
 // `tests/leaks/CORRUPTION-KNOWN-ISSUES.md` before that fix landed; this file
 // replaces that entry now that the fix is confirmed and locked in.
 interface SignupInput {

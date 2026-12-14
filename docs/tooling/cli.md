@@ -70,7 +70,7 @@ Generated projects include `fmt`, `lint`, and `test` entries under `scripts` in 
 
 `tyrus watch` observes `src/` (and `tests/` with `--test`) and waits `--debounce` milliseconds, 300 by default, so a save that touches several files starts one cycle. A failed build prints its diagnostics and keeps watching. With `--run`, the program from the previous cycle is stopped before the next build, so a server releases its port. `target/` and `.git` are always ignored; list further paths in a `.tyrusignore` file at the project root, one per line, where `src/generated` ignores that directory and a bare name such as `fixtures` ignores any directory with that name. Status lines go to stderr, so the output of the program or command stays on stdout.
 
-`tyrus dev` is the focused development shortcut for `tyrus watch --run`: it accepts only `--debounce` and `--clear`, rebuilds after changes under `src/` or `tyrus.json`, stops the previous program before starting the replacement, clears the terminal before each rebuild, and keeps watcher status on stderr.
+`tyrus dev` is the focused development shortcut for `tyrus watch --run`: it accepts only `--debounce` and `--clear`, rebuilds after changes under `src/` or `tyrus.json`, stops the previous program before starting the replacement, clears the terminal before each rebuild, and keeps watcher status on stderr. When the program ends on its own, the watcher prints an `[Exited]` line with its exit code or signal and keeps waiting for changes. It adds a warning when the program failed, or when the project target is `api`, because a server that has exited no longer answers requests. `tyrus watch --run` reports exits the same way.
 
 ## Database Schema Commands
 

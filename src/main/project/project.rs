@@ -618,15 +618,16 @@ pub(super) fn write_target_sources(root: &Path, target: Target, tailwind: bool) 
             fs::write(
                 root.join("src/main.tyr"),
                 concat!(
-                    "import { createRouter, HttpError, HttpRouter } from \"tyrus:http\";\n",
+                    "import { createRouter, HttpRouter, HttpServer } from \"tyrus:http\";\n",
                     "\n",
-                    "const main = (): void => {\n",
+                    "const main = async (): Promise<void> => {\n",
                     "    const app: HttpRouter = createRouter();\n",
-                    "    try {\n",
-                    "        app.listen(3000);\n",
-                    "    } catch (error: HttpError) {\n",
-                    "        console.error(`${error.code}: ${error.message}`);\n",
-                    "    }\n",
+                    "\n",
+                    "    const server: HttpServer = app.listen(3000) onfail {\n",
+                    "        printError(`${server.code}: ${server.message}`);\n",
+                    "    };\n",
+                    "\n",
+                    "    print(`Server listening on port ${server.port()}`);\n",
                     "};\n",
                 ),
             )

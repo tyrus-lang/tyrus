@@ -513,6 +513,67 @@ fn declaration_only_program_emits_a_no_op_main() {
 }
 
 #[test]
+fn every_return_of_main_waits_for_the_runtime_before_releasing_globals() {
+    let source = r#"
+        function makeText(index: i32): string {
+            return `text number ${index}`;
+        }
+        const title: string = makeText(1);
+        function main(): void {
+            if (title.length === 0) {
+                return;
+            }
+            if (title.length === 1) {
+                return;
+            }
+            console.log("done");
+        }
+        function declaredAfterMain(): i32 {
+            return 1;
+        }
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-main-exit-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+
+    compile(&program, "main_exit", output.to_str().unwrap(), false).unwrap();
+
+    let ir = read_ir(output.with_extension("ll"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+    let main = ir
+        .split("define i32 @main()")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .unwrap();
+    assert_eq!(main.matches("ret i32").count(), 1, "{main}");
+    assert_eq!(
+        main.matches("@tyrus_runtime_shutdown()").count(),
+        1,
+        "{main}"
+    );
+    let shutdown = main.find("@tyrus_runtime_shutdown()").unwrap();
+    assert!(
+        main.rfind("br label %main.exit")
+            .is_some_and(|branch| branch < shutdown),
+        "{main}"
+    );
+    assert!(
+        !main[..shutdown].contains("@tyrus_string_release_buffer"),
+        "{main}"
+    );
+    assert_eq!(
+        main[shutdown..]
+            .matches("@tyrus_string_release_buffer")
+            .count(),
+        1,
+        "{main}"
+    );
+}
+
+#[test]
 fn emits_special_float_constants_and_is_nan_as_an_unordered_comparison() {
     let ir = compile_to_ir(
         "function main(): void { const positive: f64 = Infinity; const negative: f32 = -Infinity; const invalid: f128 = NaN; console.log(isNaN(positive), isNaN(negative), isNaN(invalid), NaN === NaN, NaN !== NaN); }",

@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, Command};
+use std::process::{self, Child, Command, ExitStatus};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,20 @@ pub(crate) enum WatchAction {
 enum WatchMessage {
     Filesystem(notify::Result<notify::Event>),
     Shutdown,
+}
+
+struct RunningProgram {
+    child: Child,
+    name: String,
+    serves: bool,
+    started: Instant,
+}
+
+struct ProgramExit {
+    name: String,
+    serves: bool,
+    status: ExitStatus,
+    elapsed: Duration,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -211,8 +225,54 @@ fn build_profile(root: &Path) -> &'static str {
     if optimized { "release" } else { "debug" }
 }
 
-fn stop(running: &mut Option<Child>) {
-    let Some(mut child) = running.take() else {
+fn take_exit(running: &mut Option<RunningProgram>) -> Option<ProgramExit> {
+    let program = running.as_mut()?;
+    let status = program.child.try_wait().ok().flatten()?;
+    let program = running.take()?;
+    Some(ProgramExit {
+        name: program.name,
+        serves: program.serves,
+        status,
+        elapsed: program.started.elapsed(),
+    })
+}
+
+fn describe_status(status: ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return format!("exited with code {code}");
+    }
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return format!("was terminated by signal {signal}");
+    }
+    "was terminated".to_string()
+}
+
+fn exit_report(exit: &ProgramExit) -> String {
+    let ProgramExit {
+        name,
+        serves,
+        status,
+        elapsed,
+    } = exit;
+    let outcome = format!(
+        "[Exited]   `{name}` {} after {:.1}s",
+        describe_status(*status),
+        elapsed.as_secs_f64()
+    );
+    if *serves {
+        format!(
+            "{outcome}\nwarning: `{name}` is an API project, but its server is no longer running; nothing answers requests until a change restarts it"
+        )
+    } else if status.success() {
+        outcome
+    } else {
+        format!("{outcome}\nwarning: `{name}` is not running; it restarts on the next change")
+    }
+}
+
+fn stop(running: &mut Option<RunningProgram>) {
+    let Some(RunningProgram { mut child, .. }) = running.take() else {
         return;
     };
 
@@ -310,7 +370,7 @@ fn seconds(started: Instant) -> String {
 fn cycle(
     root: &Path,
     options: &WatchOptions,
-    running: &mut Option<Child>,
+    running: &mut Option<RunningProgram>,
     graceful_interrupt: bool,
 ) {
     stop(running);
@@ -348,7 +408,14 @@ fn cycle(
                                 .current_dir(root)
                                 .spawn()
                             {
-                                Ok(child) => *running = Some(child),
+                                Ok(child) => {
+                                    *running = Some(RunningProgram {
+                                        child,
+                                        serves: project_target(root).as_deref() == Some("api"),
+                                        name,
+                                        started: Instant::now(),
+                                    });
+                                }
                                 Err(error) => {
                                     eprintln!("[Run]      could not start `{name}`: {error}");
                                 }
@@ -544,11 +611,20 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
     }
     cycle(root, &options, &mut running, graceful_interrupt);
     loop {
-        let event = match receive_watch_message(
-            &receiver,
-            &mut shutdown_signals,
-            Duration::from_millis(100),
-        ) {
+        // Ctrl+C reaches the program as well as the watcher, so an exit is only
+        // reported once a later receive shows that no shutdown came with it.
+        let exited = take_exit(&mut running);
+        let message =
+            receive_watch_message(&receiver, &mut shutdown_signals, Duration::from_millis(100));
+        if let Some(exit) = exited
+            && matches!(
+                message,
+                Ok(WatchMessage::Filesystem(_)) | Err(mpsc::RecvTimeoutError::Timeout)
+            )
+        {
+            eprintln!("{}", exit_report(&exit));
+        }
+        let event = match message {
             Ok(WatchMessage::Filesystem(event)) => event,
             Ok(WatchMessage::Shutdown) => {
                 eprintln!("[Stopping] interrupt received; stopping the watched program...");

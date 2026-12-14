@@ -9,9 +9,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Tells this binary's scratch projects apart. A name built only from a
 /// timestamp collided whenever two tests reached it inside the same tick, and
@@ -218,15 +220,123 @@ fn the_cli_project_builds_as_generated() {
     build_generated_project("cli");
 }
 
+/// Kills the generated server even when an assertion panics, so a failed run
+/// never leaves a process holding the test port for whatever runs next.
+struct ServerProcess(Option<Child>);
+
+impl ServerProcess {
+    fn exited(&mut self) -> Option<std::process::ExitStatus> {
+        self.0
+            .as_mut()
+            .expect("the child is only taken at the end")
+            .try_wait()
+            .unwrap()
+    }
+
+    fn collect_output(&mut self) -> Output {
+        let mut child = self.0.take().expect("the child is taken exactly once");
+        let _ = child.kill();
+        child.wait_with_output().unwrap()
+    }
+}
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// One raw HTTP request over a plain socket: the scaffold needs no HTTP client
+/// dependency to prove it answers, and `Connection: close` lets the read run
+/// to the end of the response.
+fn get_user(port: u16) -> Option<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(b"GET /users/42 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    Some(raw)
+}
+
 #[test]
 fn the_api_project_builds_as_generated() {
-    let (_workspace, project) = build_generated_project("api");
+    let (workspace, project) = build_generated_project("api");
     let lint = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .args(["lint"])
         .current_dir(&project)
         .output()
         .unwrap();
     assert_success(&lint, "linting the generated API project");
+
+    // Regression guard: the generated server used to exit on its own as soon
+    // as `main` returned, so `tyrus new --target api` produced a project that
+    // built, linted, and then served nothing. Building is not enough; the
+    // binary has to stay up and answer. Only the port literal changes, to a
+    // free one, so the test never collides with a server the developer is
+    // running or with a parallel test.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let main_path = project.join("src/main.tyr");
+    let main_source = fs::read_to_string(&main_path).unwrap();
+    let main_source = main_source.replacen("(3000)", &format!("({port})"), 1);
+    assert!(
+        main_source.contains(&format!("({port})")),
+        "the generated main.tyr no longer listens on the literal port 3000:\n{main_source}"
+    );
+    fs::write(&main_path, main_source).unwrap();
+    let rebuilt = workspace.tyrus(&project, &["build"]);
+    assert_success(&rebuilt, "rebuilding the generated API project");
+
+    let binary = project
+        .join("target/debug")
+        .join(format!("generated-api{}", std::env::consts::EXE_SUFFIX));
+    let child = Command::new(&binary)
+        .current_dir(&project)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = ServerProcess(Some(child));
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let response = loop {
+        if let Some(status) = server.exited() {
+            let output = server.collect_output();
+            panic!(
+                "the generated API server exited on its own with {status} \
+                 before answering:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        if let Some(response) = get_user(port).filter(|response| !response.is_empty()) {
+            break response;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the generated API server never answered on port {port}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .expect("the response has a status line");
+    assert_eq!(status, "200", "unexpected response:\n{response}");
+    assert!(
+        response.contains("Ada Lovelace"),
+        "unexpected response body:\n{response}"
+    );
 }
 
 #[test]

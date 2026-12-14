@@ -986,3 +986,104 @@ fn a_second_interrupt_ends_the_process_without_waiting() {
     assert_eq!(status.code(), Some(130));
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+/// A synchronous `main` that starts a server stays alive after `main`
+/// returns, even when another function is declared after it.
+///
+/// The runtime shutdown that waits for servers used to be emitted into a
+/// single block of `main`: whichever block the builder sat in when code
+/// generation finished, or the last block created. A helper declared after
+/// `main` moved the builder out of `main`, and the last block of an
+/// `onfail` is its error block, so the success path returned without ever
+/// waiting and the process exited right after printing that it was
+/// listening. The signal tests above never saw it because their `main` is
+/// the last item in the file.
+#[test]
+fn a_synchronous_main_keeps_its_server_alive() {
+    let root = project_root("http-server-sync-main");
+    let Some(port) = test_port() else {
+        return;
+    };
+    // The handler answers with a module global, which `main` used to release
+    // before it waited for the server.
+    let greeting = "const makeGreeting = (index: i32): string => {
+    return `greeting number ${index} long enough to allocate`;
+};
+const greeting: string = makeGreeting(7);
+
+const main = (): void => {";
+    let source = signal_server_source(port, 0)
+        .replace("readonly done: boolean;", "readonly done: string;")
+        .replacen("done: true", "done: \"slow\"", 1)
+        .replacen("done: true", "done: greeting.copy()", 1)
+        .replacen("const main = (): void => {", greeting, 1);
+    let source = format!("{source}\nconst helper = (): i32 => {{\n    return 42;\n}};\n");
+    build_project(&root, source);
+    let executable = root.join("target/debug").join(format!(
+        "http-server-sync-main{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let child = Command::new(executable)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = ServerProcess::new(child);
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let response = loop {
+        if let Some(response) = send_once(port, &get("/ready"), Duration::from_secs(10)) {
+            break response;
+        }
+        if !server.still_running() {
+            let output = server.stop_and_collect();
+            panic!(
+                "the synchronous main exited on its own instead of keeping \
+                 its server alive:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server never answered on port {port}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(response.status, 200, "body: {}", response.body);
+    assert!(
+        server.still_running(),
+        "the process ended while its server was still answering"
+    );
+    let response = send_once(port, &get("/ready"), Duration::from_secs(10))
+        .expect("the server stopped answering");
+    assert_eq!(response.status, 200, "body: {}", response.body);
+    assert!(
+        response
+            .body
+            .contains("greeting number 7 long enough to allocate"),
+        "the handler read a module global that was already released: {}",
+        response.body
+    );
+
+    // End it with a signal where the platform has one, so the process
+    // shuts down cleanly and flushes its stdout; a hard kill loses the
+    // buffered "after listen" line when stdout is a pipe.
+    #[cfg(unix)]
+    let output = {
+        send_signal(server.0.as_ref().unwrap(), "TERM");
+        let status = wait_for_exit(&mut server, Duration::from_secs(20));
+        assert_eq!(status.code(), Some(0));
+        server.into_output()
+    };
+    #[cfg(not(unix))]
+    let output = server.stop_and_collect();
+    let _ = fs::remove_dir_all(&root);
+    #[cfg(unix)]
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("after listen"),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let _ = &output;
+}

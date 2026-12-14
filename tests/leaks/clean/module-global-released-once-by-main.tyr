@@ -1,0 +1,24 @@
+// Regression for a double free: a `return` in a synchronous `main` released the
+// module globals, and the end of `main` then released them again. Any heap
+// allocated global was enough, as long as `main` was the last item in the file.
+//
+// `main` now has one exit block that every `return` reaches, and it is the only
+// place that releases module globals (`finish_main` in
+// `crates/tyrus-codegen/src/core/core.rs`).
+const makeText = (index: i32): string => {
+    return `global text number ${index} long enough to allocate`;
+};
+
+const title: string = makeText(1);
+const labels: string[] = [makeText(2), makeText(3)];
+
+const main = (): void => {
+    for (let i: i32 = 0; i < 200; i += 1) {
+        if (title.length === 0) {
+            return;
+        }
+    }
+    console.log(labels.length === 2);
+    console.log("assert:", true);
+    return;
+};

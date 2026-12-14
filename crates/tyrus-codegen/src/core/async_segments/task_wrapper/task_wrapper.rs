@@ -169,7 +169,6 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(promise_free, &[promise.into()], "")
                 .unwrap();
-            self.emit_runtime_shutdown();
             self.builder.build_return(Some(&status)).unwrap();
         } else {
             self.builder.build_return(Some(&promise)).unwrap();
