@@ -133,3 +133,58 @@ fn web_bundle_rejects_private_environment_access() {
         .expect_err("private environment values must not enter browser bundles");
     assert!(error.contains("private `process.env` variables"));
 }
+
+#[test]
+fn web_emitter_makes_every_signal_reading_jsx_child_reactive() {
+    let source = r#"const textsFor = (code: string): Texts => {
+    return { headline: code };
+};
+export const App = () => {
+    let [locale, setLocale] = signal<string>("en");
+    let [items, setItems] = signal<string[]>([]);
+    return (<main>
+        <h1>{textsFor(locale.toUpperCase()).headline}</h1>
+        <p>{`lang ${locale}`}</p>
+        <p>{items.length > 0 ? items.join(", ") : "empty"}</p>
+        <p>{[locale, "x"].join("-")}</p>
+        <p>{textsFor("static").headline}</p>
+        <section>{<span>{locale}</span>}</section>
+    </main>);
+};"#;
+    let tokens = tyrus_core::lexer::lex(source).expect("source should lex");
+    let program = tyrus_core::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("source should parse");
+    let mut emitter = WebEmitter::new(
+        HashMap::new(),
+        String::new(),
+        HashMap::new(),
+        std::path::Path::new("."),
+    );
+    emitter.emit_program(&program);
+
+    for reactive in [
+        "() => (textsFor(locale().toUpperCase()).headline)",
+        "() => (`lang ${locale()}`)",
+        "() => (((items().length > 0) ? items().join(\", \") : \"empty\"))",
+        "() => ([locale(), \"x\"].join(\"-\"))",
+    ] {
+        assert!(
+            emitter.output.contains(reactive),
+            "missing reactive slot `{reactive}` in:\n{}",
+            emitter.output
+        );
+    }
+    assert!(
+        emitter
+            .output
+            .contains("h(\"p\", null, textsFor(\"static\").headline)"),
+        "{}",
+        emitter.output
+    );
+    assert!(
+        !emitter.output.contains("() => (h(\"span\""),
+        "{}",
+        emitter.output
+    );
+}

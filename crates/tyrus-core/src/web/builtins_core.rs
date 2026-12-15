@@ -360,6 +360,19 @@ pub(super) fn populate_web_builtins_core(map: &mut HashMap<String, ExportInfo>) 
             },
         ),
         (
+            "LocationInfo".to_string(),
+            ExportInfo {
+                target: "LocationInfo".to_string(),
+                ty: Type::Named("LocationInfo".to_string()),
+                interface_fields: Some(location_info_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "RouteProps".to_string(),
             ExportInfo {
                 target: "RouteProps".to_string(),

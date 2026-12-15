@@ -431,3 +431,30 @@ fn rejects_unterminated_multiline_string() {
     let start = source.find("\"\"\"").unwrap();
     assert_eq!(error.range, start..source.len());
 }
+
+#[test]
+fn text_outside_the_language_becomes_one_unrecognized_token_per_run() {
+    let source = "<p>Olá 🇧🇷 € #</p>";
+    let tokens = crate::lexer::lex_spanned(source).expect("JSX text must lex");
+    let unrecognized = tokens
+        .iter()
+        .filter_map(|(token, range)| match token {
+            Token::Unrecognized(text) => Some((text.as_str(), &source[range.clone()])),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        unrecognized,
+        vec![("á", "á"), ("🇧🇷", "🇧🇷"), ("€", "€"), ("#", "#")]
+    );
+}
+
+#[test]
+fn an_unterminated_string_stays_a_lex_error() {
+    for source in [r#"let s = "abc"#, "let s = 'abc", "let t = `hi ${na"] {
+        assert!(
+            crate::lexer::lex_spanned(source).is_err(),
+            "`{source}` must not lex"
+        );
+    }
+}

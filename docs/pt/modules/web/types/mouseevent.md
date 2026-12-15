@@ -12,8 +12,8 @@ Evento de mouse sintético repassado aos manipuladores `onClick`, `onMouseDown` 
 | `target` | `EventTarget` | O elemento do DOM que recebeu o evento de mouse. |
 | `clientX` | `i32` | Coordenada horizontal dentro da viewport do cliente. |
 | `clientY` | `i32` | Coordenada vertical dentro da viewport do cliente. |
-| `preventDefault` | `(() => void)?` | Cancela o comportamento padrão do navegador quando invocado. |
-| `stopPropagation` | `(() => void)?` | Impede a propagação do evento na árvore DOM. |
+| `preventDefault` | `() => void` | Cancela o comportamento padrão do navegador quando invocado. |
+| `stopPropagation` | `() => void` | Impede a propagação do evento na árvore DOM. |
 
 
 

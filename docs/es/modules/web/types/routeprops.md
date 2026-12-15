@@ -12,7 +12,7 @@ Propiedades que se pasan a [`Route`](../route.md) y se reciben en los componente
 | `path` | `string` | El patrón de URL a coincidir. |
 | `component` | `unknown?` | Función componente opcional a renderizar. |
 | `element` | `unknown?` | Elemento JSX opcional a renderizar. |
-| `params` | `unknown?` | Parámetros dinámicos extraídos de la URL. |
+| `params` | `Record<string, string>?` | Parámetros dinámicos extraídos de la URL, indexados por el nombre del segmento. |
 
 
 

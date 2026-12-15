@@ -10,8 +10,8 @@ Evento sintético de formulario entregado a los manejadores `onInput`, `onChange
 | Campo | Tipo | Descripción |
 |-------|------|-------------|
 | `target` | `EventTarget` | El elemento del DOM que recibió la interacción del usuario. |
-| `preventDefault` | `(() => void)?` | Cancela la acción predeterminada del navegador cuando se invoca. |
-| `stopPropagation` | `(() => void)?` | Impide la propagación del evento en el árbol del DOM. |
+| `preventDefault` | `() => void` | Cancela la acción predeterminada del navegador cuando se invoca. |
+| `stopPropagation` | `() => void` | Impide la propagación del evento en el árbol del DOM. |
 
 
 

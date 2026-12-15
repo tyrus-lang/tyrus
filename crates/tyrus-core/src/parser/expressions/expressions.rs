@@ -797,8 +797,11 @@ impl Parser {
             while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
                 let token_index = self.pos;
                 let gap_before = self.jsx_gap_before(token_index);
-                let token = self.advance().unwrap();
-                text_parts.push((jsx_token_to_text(&token), gap_before));
+                let text = jsx_token_to_text(self.advance().unwrap());
+                if matches!(self.tokens.get(token_index), Some(Token::Unrecognized(_))) {
+                    self.jsx_text_tokens.insert(token_index);
+                }
+                text_parts.push((text, gap_before));
             }
             if !text_parts.is_empty() {
                 let trailing_space = self.jsx_gap_before(self.pos);
@@ -869,8 +872,11 @@ impl Parser {
             while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
                 let token_index = self.pos;
                 let gap_before = self.jsx_gap_before(token_index);
-                let token = self.advance().unwrap();
-                text_parts.push((jsx_token_to_text(&token), gap_before));
+                let text = jsx_token_to_text(self.advance().unwrap());
+                if matches!(self.tokens.get(token_index), Some(Token::Unrecognized(_))) {
+                    self.jsx_text_tokens.insert(token_index);
+                }
+                text_parts.push((text, gap_before));
             }
             if !text_parts.is_empty() {
                 let trailing_space = self.jsx_gap_before(self.pos);
@@ -1208,7 +1214,7 @@ impl Parser {
 fn jsx_token_to_text(token: &Token) -> String {
     match token {
         Token::Ident(s) => s.clone(),
-        Token::StringLit(s) => s.clone(),
+        Token::StringLit(s) | Token::Unrecognized(s) => s.clone(),
         Token::IntLit(n) => n.to_string(),
         Token::FloatLit(f) => f.text().to_string(),
         Token::DecimalLit(d) => d.text().to_string(),

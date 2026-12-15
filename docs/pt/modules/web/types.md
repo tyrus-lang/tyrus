@@ -16,13 +16,15 @@ Como nos outros módulos nativos do Tyrus, uma interface exportada deve ser impo
 | [`VNode`](./types/vnode.md) | Tipo opaco de nó JSX; o tipo de retorno de componentes é inferido. |
 | [`Signal`](./types/signal.md) | Tipo genérico do valor reativo retornado por `signal`. |
 | [`RouteProps`](./types/routeprops.md) | Padrão de caminho, visualização renderizada e parâmetros da rota. |
+| [`LocationInfo`](./types/locationinfo.md) | Caminho, query e fragmento atuais retornados por `location`. |
 | [`LinkProps`](./types/linkprops.md) | Destino e comportamento de clique de `Link`. |
 | [`NavLinkProps`](./types/navlinkprops.md) | Destino e classe ativa de `NavLink`. |
 | [`EventTarget`](./types/eventtarget.md) | Valor e estado marcado expostos por eventos web. |
 | [`FormEvent`](./types/formevent.md) | Alvo e métodos de controle dos eventos de formulário. |
 | [`MouseEvent`](./types/mouseevent.md) | Coordenadas e métodos de controle dos eventos de mouse. |
 | [`KeyboardEvent`](./types/keyboardevent.md) | Identificação da tecla e métodos de controle dos eventos de teclado. |
-| [`DragEvent`](./types/dragevent.md) | Coordenadas do ponteiro durante arraste. |
+| [`DragEvent`](./types/dragevent.md) | Coordenadas do ponteiro, dados transferidos e métodos de controle do arraste. |
+| [`DataTransfer`](./types/datatransfer.md) | Dados transportados por uma operação de arraste. |
 | [`TouchEvent`](./types/touchevent.md) | Quantidade de pontos de toque ativos. |
 | [`FocusEvent`](./types/focusevent.md) | Indica se o alvo está com foco. |
 | [`ShowProps`](./types/showprops.md) | Condição e conteúdo alternativo de `<Show>`. |

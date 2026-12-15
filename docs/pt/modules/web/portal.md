@@ -22,7 +22,7 @@ export const ModalDialog = () => {
     return (
         <div>
             <button onClick={() => setIsOpen(true)}>Open Modal</button>
-            <Show when={isOpen()}>
+            <Show when={isOpen}>
                 <Portal>
                     <div class="modal-backdrop">
                         <div class="modal-card">

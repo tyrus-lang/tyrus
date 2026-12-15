@@ -2,6 +2,8 @@
 mod db_model_failures;
 #[path = "semantic_failures/entry_point_failures.rs"]
 mod entry_point_failures;
+#[path = "semantic_failures/type_name_failures.rs"]
+mod type_name_failures;
 
 use logos::Logos;
 use tyrus_core::lexer::Token;

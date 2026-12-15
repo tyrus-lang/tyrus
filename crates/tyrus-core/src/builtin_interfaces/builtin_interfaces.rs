@@ -248,6 +248,7 @@ pub fn native_error_fields(name: &str) -> Option<Vec<Field>> {
         "VNode" => Some(crate::web::vnode_fields()),
         "WebError" => Some(crate::web::web_error_fields()),
         "RouteProps" => Some(crate::web::route_props_fields()),
+        "LocationInfo" => Some(crate::web::location_info_fields()),
         "LinkProps" => Some(crate::web::link_props_fields()),
         "NavLinkProps" => Some(crate::web::nav_link_props_fields()),
         "FormEvent" => Some(crate::web::form_event_fields()),
@@ -1661,6 +1662,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("VNode".to_string(), crate::web::vnode_fields());
     interfaces.insert("WebError".to_string(), crate::web::web_error_fields());
     interfaces.insert("RouteProps".to_string(), crate::web::route_props_fields());
+    interfaces.insert(
+        "LocationInfo".to_string(),
+        crate::web::location_info_fields(),
+    );
     interfaces.insert("LinkProps".to_string(), crate::web::link_props_fields());
     interfaces.insert(
         "NavLinkProps".to_string(),
@@ -1702,6 +1707,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
     interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
     interfaces.insert("DragEvent".to_string(), crate::web::drag_event_fields());
+    interfaces.insert(
+        "DataTransfer".to_string(),
+        crate::web::data_transfer_fields(),
+    );
     interfaces.insert("TouchEvent".to_string(), crate::web::touch_event_fields());
     interfaces.insert("FocusEvent".to_string(), crate::web::focus_event_fields());
     interfaces.insert(

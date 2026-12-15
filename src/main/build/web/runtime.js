@@ -8437,15 +8437,58 @@ export function navigate(to) {
     __tyrus_router_set_path(__tyrus_strip_router_base(destination));
 }
 
+const __tyrus_route_params_methods = {
+    get: (values, key) => Object.prototype.hasOwnProperty.call(values, key) ? values[key] : undefined,
+    has: (values, key) => Object.prototype.hasOwnProperty.call(values, key),
+    keys: (values) => Object.keys(values),
+    values: (values) => Object.values(values),
+    entries: (values) => Object.entries(values),
+};
+
+// Route parameters are typed as `Record<string, string>`: they answer both indexing and the map
+// methods, and every read goes through `read`, so a reactive computation subscribes to it.
+function __tyrus_route_params_view(read) {
+    return new Proxy({}, {
+        get(_target, key) {
+            const values = read() || {};
+            if (key === "size") return Object.keys(values).length;
+            if (typeof key === "string" && Object.prototype.hasOwnProperty.call(__tyrus_route_params_methods, key)) {
+                return (...args) => __tyrus_route_params_methods[key](values, ...args);
+            }
+            return typeof key === "string" && Object.prototype.hasOwnProperty.call(values, key) ? values[key] : undefined;
+        },
+        has(_target, key) {
+            return Object.prototype.hasOwnProperty.call(read() || {}, key);
+        },
+        ownKeys() {
+            return Reflect.ownKeys(read() || {});
+        },
+        getOwnPropertyDescriptor(_target, key) {
+            const values = read() || {};
+            if (!Object.prototype.hasOwnProperty.call(values, key)) return undefined;
+            return { value: values[key], enumerable: true, configurable: true };
+        },
+    });
+}
+
 export function params() {
-    return __tyrus_router_params;
+    return __tyrus_route_params_view(__tyrus_router_params);
 }
 
 export function location() {
+    const browser = () => (typeof window !== "undefined" ? window.location : null);
     return {
-        pathname: __tyrus_router_path,
-        search: () => (typeof window !== "undefined" ? window.location.search : ""),
-        hash: () => (typeof window !== "undefined" ? window.location.hash : ""),
+        get pathname() {
+            return __tyrus_router_path();
+        },
+        search: () => {
+            __tyrus_router_path();
+            return browser() ? browser().search : "";
+        },
+        hash: () => {
+            __tyrus_router_path();
+            return browser() ? browser().hash : "";
+        },
     };
 }
 
@@ -8596,7 +8639,7 @@ function __tyrus_build_route_vnode(chain, index, inheritedParams) {
     if (typeof route.component === "function") {
         return {
             tag: route.component,
-            props: { params },
+            props: { params: __tyrus_route_params_view(() => params) },
             children: [],
             __isVNode: true,
             __tyrusRouteOutlet: nested,

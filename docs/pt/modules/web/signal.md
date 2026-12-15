@@ -10,7 +10,7 @@ description: Crie estado reativo granular no tyrus:web.
 <SignatureBlock label="Assinatura">signal&lt;T&gt;(initial: T): [Signal&lt;T&gt;, (value: T) =&gt; void]</SignatureBlock>
 
 A função retorna uma tupla contendo:
-1. Uma função getter `Signal<T>`: ao ser chamada, lê o valor atual e registra o chamador (como um `effect` ou binding JSX) como assinante ativo.
+1. O valor atual, com tipo `Signal<T>`: leia-o pelo nome, sem chamada. Lê-lo dentro de JSX ou de um `effect` registra esse leitor como assinante ativo.
 2. Uma função setter `(value: T) => void`: ao ser chamada, atualiza o valor interno e notifica automaticamente todos os assinantes para reavaliação.
 
 ## Uso
@@ -26,7 +26,7 @@ export const Counter = () => {
     return (
         <div class="counter">
             <p>Current count: {count}</p>
-            <button onClick={() => setCount(count() + 1)}>Increment</button>
+            <button onClick={() => setCount(count + 1)}>Increment</button>
         </div>
     );
 };
@@ -34,7 +34,7 @@ export const Counter = () => {
 
 ## Reatividade Fina
 
-Quando um getter de sinal aparece em interpolações JSX (`{count}`) ou atributos dinâmicos (`class={count() > 0 ? "positive" : ""}`), o compilador Tyrus transforma a expressão em uma assinatura cirúrgica no DOM.
+Quando um sinal é lido em interpolações JSX (`{count}`) ou atributos dinâmicos (`class={count > 0 ? "positive" : ""}`), o compilador Tyrus transforma a expressão em uma assinatura cirúrgica no DOM.
 
 Diferente de motores que usam diff completo de Virtual DOM e re-renderizam árvores inteiras de componentes, os signals disparam atualizações exclusivamente no nó de texto ou atributo do DOM que leu o valor.
 
@@ -68,9 +68,9 @@ let [count, setCount] = signal<i32>(0);
 let [logging, setLogging] = signal<boolean>(true);
 
 effect((): void => {
-    const isLoggingEnabled: boolean = untrack((): boolean => logging());
+    const isLoggingEnabled: boolean = untrack((): boolean => logging);
     if (isLoggingEnabled) {
-        print("Count: " + String(count()));
+        print("Count: " + String(count));
     }
 });
 ```
@@ -87,7 +87,7 @@ type CleanupRegistrar = (cleanup: () => void) => void;
 const initializeRoot = (disposeRoot: () => void, registerCleanup: CleanupRegistrar): (() => void) => {
     let [count, setCount] = signal<i32>(0);
     effect((): void => {
-        print("Root count: " + String(count()));
+        print("Root count: " + String(count));
     });
     registerCleanup((): void => print("Root resource released"));
     return disposeRoot;

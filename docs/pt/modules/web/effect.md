@@ -16,18 +16,18 @@ description: Execute efeitos colaterais que rastreiam dependências reativas aut
 A cada reexecução, o efeito substitui seu conjunto de dependências pelos sinais lidos naquela execução. Os callbacks `onCleanup` e efeitos criados durante a execução atual são descartados antes da próxima. Efeitos criados dentro de `createRoot` ou `mount` também são descartados quando seu owner é encerrado.
 
 ```tyrus
-import { signal, effect } from "tyrus:web";
+import { effect, FormEvent, signal } from "tyrus:web";
 
 export const LoggerComponent = () => {
     let [query, setQuery] = signal<string>("tyrus");
 
     effect(() => {
-        print(`Search query changed to: ${query()}`);
+        print(`Search query changed to: ${query}`);
     });
 
     return (
         <div>
-            <input value={query()} onInput={(e: any) => setQuery(e.target.value)} />
+            <input value={query} onInput={(e: FormEvent) => setQuery(e.target.value)} />
         </div>
     );
 };

@@ -16,18 +16,18 @@ description: Execute side effects that automatically track reactive dependencies
 Every rerun replaces the effect's dependency set with the signals read during that run. `onCleanup` callbacks and effects created inside the current run are disposed before the next run. Effects created under `createRoot` or `mount` are also disposed when that owner is disposed.
 
 ```tyrus
-import { signal, effect } from "tyrus:web";
+import { effect, FormEvent, signal } from "tyrus:web";
 
 export const LoggerComponent = () => {
     let [query, setQuery] = signal<string>("tyrus");
 
     effect(() => {
-        print(`Search query changed to: ${query()}`);
+        print(`Search query changed to: ${query}`);
     });
 
     return (
         <div>
-            <input value={query()} onInput={(e: any) => setQuery(e.target.value)} />
+            <input value={query} onInput={(e: FormEvent) => setQuery(e.target.value)} />
         </div>
     );
 };

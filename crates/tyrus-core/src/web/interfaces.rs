@@ -39,78 +39,90 @@ pub fn event_target_fields() -> Vec<Field> {
     ]
 }
 
-/// Fields for the `FormEvent` interface: `{ target: EventTarget, preventDefault?: () -> void, stopPropagation?: () -> void }`.
+/// Fields for the `FormEvent` interface: `{ target: EventTarget, preventDefault: () -> void, stopPropagation: () -> void }`.
 pub fn form_event_fields() -> Vec<Field> {
     vec![
         web_field("target", Type::Named("EventTarget".to_string())),
-        web_optional_field(
-            "preventDefault",
-            Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            },
-        ),
-        web_optional_field(
-            "stopPropagation",
-            Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            },
-        ),
+        event_method("preventDefault"),
+        event_method("stopPropagation"),
     ]
 }
 
-/// Fields for the `MouseEvent` interface: `{ target: EventTarget, clientX: i32, clientY: i32, preventDefault?: () -> void, stopPropagation?: () -> void }`.
+/// Fields for the `MouseEvent` interface: `{ target: EventTarget, clientX: i32, clientY: i32, preventDefault: () -> void, stopPropagation: () -> void }`.
 pub fn mouse_event_fields() -> Vec<Field> {
     vec![
         web_field("target", Type::Named("EventTarget".to_string())),
         web_field("clientX", Type::I32),
         web_field("clientY", Type::I32),
-        web_optional_field(
-            "preventDefault",
-            Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            },
-        ),
-        web_optional_field(
-            "stopPropagation",
-            Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            },
-        ),
+        event_method("preventDefault"),
+        event_method("stopPropagation"),
     ]
 }
 
-/// Fields for the `KeyboardEvent` interface: `{ target: EventTarget, key: string, code: string, preventDefault?: () -> void, stopPropagation?: () -> void }`.
+/// Fields for the `KeyboardEvent` interface: `{ target: EventTarget, key: string, code: string, preventDefault: () -> void, stopPropagation: () -> void }`.
 pub fn keyboard_event_fields() -> Vec<Field> {
     vec![
         web_field("target", Type::Named("EventTarget".to_string())),
         web_field("key", Type::Str),
         web_field("code", Type::Str),
-        web_optional_field(
-            "preventDefault",
-            Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            },
-        ),
-        web_optional_field(
-            "stopPropagation",
-            Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Void),
-            },
-        ),
+        event_method("preventDefault"),
+        event_method("stopPropagation"),
     ]
 }
 
-/// Fields for the `DragEvent` interface: `{ clientX: i32, clientY: i32 }`.
+fn event_method(name: &str) -> Field {
+    web_field(
+        name,
+        Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        },
+    )
+}
+
+/// Fields for the `DragEvent` interface: `{ target: EventTarget, clientX: i32, clientY: i32, dataTransfer: DataTransfer, preventDefault: () -> void, stopPropagation: () -> void }`.
 pub fn drag_event_fields() -> Vec<Field> {
     vec![
+        web_field("target", Type::Named("EventTarget".to_string())),
         web_field("clientX", Type::I32),
         web_field("clientY", Type::I32),
+        web_field("dataTransfer", Type::Named("DataTransfer".to_string())),
+        event_method("preventDefault"),
+        event_method("stopPropagation"),
+    ]
+}
+
+/// Fields for the `DataTransfer` interface carried by drag events.
+pub fn data_transfer_fields() -> Vec<Field> {
+    let mut drop_effect = web_field("dropEffect", Type::Str);
+    drop_effect.readonly = false;
+    let mut effect_allowed = web_field("effectAllowed", Type::Str);
+    effect_allowed.readonly = false;
+    vec![
+        drop_effect,
+        effect_allowed,
+        web_field("types", Type::Array(Box::new(Type::Str))),
+        web_field(
+            "getData",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Str),
+            },
+        ),
+        web_field(
+            "setData",
+            Type::Function {
+                params: vec![Type::Str, Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        web_field(
+            "clearData",
+            Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Void),
+            },
+        ),
     ]
 }
 

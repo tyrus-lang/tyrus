@@ -107,6 +107,8 @@ pub struct Parser {
     /// `(await load())?`, while `await (load()?)` keeps its parentheses.
     await_operand: bool,
     cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Indices of `Token::Unrecognized` read as JSX text, the only place such text is valid.
+    pub(super) jsx_text_tokens: HashSet<usize>,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
@@ -275,6 +277,7 @@ impl Parser {
             question_decisions: HashMap::default(),
             await_operand: false,
             cancellation: None,
+            jsx_text_tokens: HashSet::default(),
         }
     }
 
@@ -1014,7 +1017,10 @@ impl Parser {
                 .name("tyrus-parser".into())
                 .stack_size(PARSER_STACK_SIZE)
                 .spawn_scoped(scope, move || {
-                    self.parse_program_inner().map_err(|message| {
+                    let parsed = self.parse_program_inner().map_err(|message| {
+                        if let Some(invalid) = self.unrecognized_token_error(Some(self.pos)) {
+                            return invalid;
+                        }
                         let mut error = match self.pending_error.take() {
                             Some(stashed)
                                 if stashed.code.is_some() || stashed.message == message =>
@@ -1025,7 +1031,11 @@ impl Parser {
                         };
                         error.at_end_of_input |= self.at_end_of_input();
                         error
-                    })
+                    })?;
+                    match self.unrecognized_token_error(None) {
+                        Some(invalid) => Err(invalid),
+                        None => Ok(parsed),
+                    }
                 })
                 .expect("failed to spawn the tyrus parser thread")
                 .join()
@@ -1038,6 +1048,31 @@ impl Parser {
             return Err(ParseError::new("analysis cancelled"));
         }
         result
+    }
+
+    /// The first text that is not a token of the language and was not read as JSX text, as an
+    /// `invalid token` error at its own range. With `up_to`, only tokens the parser reached count.
+    fn unrecognized_token_error(&self, up_to: Option<usize>) -> Option<ParseError> {
+        let limit = up_to.map_or(self.tokens.len(), |index| {
+            (index + 1).min(self.tokens.len())
+        });
+        let (index, text) =
+            self.tokens[..limit]
+                .iter()
+                .enumerate()
+                .find_map(|(index, token)| match token {
+                    Token::Unrecognized(text) if !self.jsx_text_tokens.contains(&index) => {
+                        Some((index, text))
+                    }
+                    _ => None,
+                })?;
+        let mut error = ParseError::new(format!("invalid token `{text}`"));
+        error.code = Some("E0001");
+        error.span = self.token_ranges.get(index).cloned();
+        error.help = vec![
+            "this text is only allowed inside a string or as JSX text; quote it, for example `\"...\"`, or remove it".to_string(),
+        ];
+        Some(error)
     }
 
     fn parse_program_inner(&mut self) -> Result<Program, String> {

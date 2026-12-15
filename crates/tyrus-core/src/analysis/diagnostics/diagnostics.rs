@@ -447,7 +447,11 @@ pub(crate) fn render_diagnostic_label(
         .find('\n')
         .map(|length| &source[line_start..offset + length])
         .unwrap_or(&source[line_start..]);
-    let underline_width = range.end.saturating_sub(range.start).max(1);
+    let underline_end = range.end.clamp(offset, line_start + line_text.len());
+    let underline_width = source
+        .get(offset..underline_end)
+        .map_or(0, |text| text.chars().count())
+        .max(1);
     let underline = format!(
         "{}{}{}",
         " ".repeat(column.saturating_sub(1)),

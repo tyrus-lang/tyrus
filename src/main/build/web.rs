@@ -880,6 +880,9 @@ pub fn emit_module_graph_manifest_with_chunks(
 struct WebEmitter {
     output: String,
     signals: HashSet<String>,
+    /// Bindings holding a router view from `location()` or `params()`: reading any of their fields
+    /// subscribes to navigation, so JSX that reads them must become a reactive slot.
+    router_views: HashSet<String>,
     resources: HashSet<String>,
     signal_setters: Vec<(String, String)>,
     exported_names: HashSet<String>,
@@ -896,6 +899,13 @@ struct WebEmitter {
     lucide_svgs: HashMap<String, Vec<lucide::SvgElement>>,
     temporary_id: Rc<Cell<usize>>,
     algebraic_enums: HashMap<String, Vec<EnumMember>>,
+}
+
+fn is_router_view_hook(callee: &str) -> bool {
+    matches!(
+        tyrus_core::module_loader::original_global_name(callee),
+        "location" | "useLocation" | "params" | "useParams"
+    )
 }
 
 fn emit_env_literal(expr: &Expr) -> Option<String> {
@@ -943,6 +953,7 @@ impl WebEmitter {
         Self {
             output: String::new(),
             signals: HashSet::new(),
+            router_views: HashSet::new(),
             resources: HashSet::new(),
             signal_setters: Vec::new(),
             exported_names: HashSet::new(),
@@ -966,6 +977,7 @@ impl WebEmitter {
         Self {
             output: String::new(),
             signals: self.signals.clone(),
+            router_views: self.router_views.clone(),
             resources: self.resources.clone(),
             signal_setters: self.signal_setters.clone(),
             exported_names: self.exported_names.clone(),
@@ -1137,6 +1149,7 @@ impl WebEmitter {
                     }
 
                     let outer_signals = self.signals.clone();
+                    let outer_router_views = self.router_views.clone();
                     let outer_resources = self.resources.clone();
                     let outer_setters = self.signal_setters.clone();
 
@@ -1145,6 +1158,7 @@ impl WebEmitter {
                     }
 
                     self.signals = outer_signals;
+                    self.router_views = outer_router_views;
                     self.resources = outer_resources;
                     self.signal_setters = outer_setters;
                     self.current_component = prev_comp;
@@ -1427,6 +1441,14 @@ if (typeof document !== 'undefined') {{
                     },
                     None => false,
                 };
+                if value.as_ref().is_some_and(|value| matches!(
+                    &value.kind,
+                    ExprKind::FnCall { callee, args, .. } if args.is_empty() && is_router_view_hook(callee)
+                )) {
+                    self.router_views.insert(name.clone());
+                } else {
+                    self.router_views.remove(name);
+                }
                 if is_computed_call || is_resource_call {
                     self.signals.insert(name.clone());
                     if is_resource_call {
@@ -2403,34 +2425,96 @@ if (typeof document !== 'undefined') {{
         format!("h(\"\", null, {})", children_args.join(", "))
     }
 
+    /// Decides whether a JSX expression child must become a reactive slot. Every subexpression is
+    /// inspected; only arrow functions and nested JSX stop the search, because they are emitted with
+    /// their own reactivity.
     fn expr_reads_any_signal(&self, expr: &Expr) -> bool {
+        let reads = |value: &Expr| self.expr_reads_any_signal(value);
         match &expr.kind {
-            ExprKind::Ident(name) => self.signals.contains(name),
+            ExprKind::Ident(name) => {
+                self.signals.contains(name) || self.router_views.contains(name)
+            }
+            ExprKind::Borrow { name, place, .. } => {
+                self.signals.contains(name) || place.as_deref().is_some_and(reads)
+            }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                self.expr_reads_any_signal(object)
+                reads(object)
             }
-            ExprKind::IndexAccess { object, index } => {
-                self.expr_reads_any_signal(object) || self.expr_reads_any_signal(index)
+            ExprKind::IndexAccess { object, index } => reads(object) || reads(index),
+            ExprKind::BinOp { left, right, .. }
+            | ExprKind::Pipeline { left, right }
+            | ExprKind::In {
+                key: left,
+                object: right,
             }
-            ExprKind::BinOp { left, right, .. } => {
-                self.expr_reads_any_signal(left) || self.expr_reads_any_signal(right)
+            | ExprKind::Range {
+                start: left,
+                end: right,
+                ..
             }
+            | ExprKind::ArrayRepeat {
+                value: left,
+                count: right,
+            } => reads(left) || reads(right),
+            ExprKind::ChainedComparison { terms, .. } => terms.iter().any(reads),
             ExprKind::Ternary {
                 cond,
                 then_expr,
                 else_expr,
-            } => {
-                self.expr_reads_any_signal(cond)
-                    || self.expr_reads_any_signal(then_expr)
-                    || self.expr_reads_any_signal(else_expr)
+            } => reads(cond) || reads(then_expr) || reads(else_expr),
+            ExprKind::FnCall { callee, args, .. } => {
+                self.signals.contains(callee)
+                    || is_router_view_hook(callee)
+                    || args.iter().any(reads)
             }
-            ExprKind::FnCall { args, .. } => args.iter().any(|a| self.expr_reads_any_signal(a)),
-            ExprKind::CallValue { callee, args, .. } => {
-                self.expr_reads_any_signal(callee)
-                    || args.iter().any(|a| self.expr_reads_any_signal(a))
+            ExprKind::CallValue { callee, args, .. } => reads(callee) || args.iter().any(reads),
+            ExprKind::MethodCall { object, args, .. }
+            | ExprKind::OptionalMethodCall { object, args, .. } => {
+                reads(object) || args.iter().any(reads)
             }
-            ExprKind::Not(inner) | ExprKind::Neg(inner) => self.expr_reads_any_signal(inner),
-            _ => false,
+            ExprKind::TemplateLit(parts) => parts.iter().any(|part| match part {
+                TemplatePart::Text(_) => false,
+                TemplatePart::Expr(value, _) => reads(value),
+            }),
+            ExprKind::ObjectLit(fields) => fields.iter().any(|(_, value)| reads(value)),
+            ExprKind::ObjectUpdate { base, fields } => {
+                reads(base) || fields.iter().any(|(_, value)| reads(value))
+            }
+            ExprKind::ArrayLit(values) => values.iter().any(reads),
+            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
+                initial.as_deref().is_some_and(reads)
+            }
+            ExprKind::Not(inner)
+            | ExprKind::Neg(inner)
+            | ExprKind::BitNot(inner)
+            | ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner)
+            | ExprKind::Unwrap(inner)
+            | ExprKind::Typeof(inner)
+            | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
+            | ExprKind::Spread(inner)
+            | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
+            | ExprKind::TypeAssert { value: inner, .. }
+            | ExprKind::Is { expr: inner, .. } => reads(inner),
+            ExprKind::StrLit(_)
+            | ExprKind::RegexLit { .. }
+            | ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::None
+            | ExprKind::Topic
+            | ExprKind::ArrowFn { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::JsxElement(_)
+            | ExprKind::JsxFragment(_) => false,
         }
     }
 }

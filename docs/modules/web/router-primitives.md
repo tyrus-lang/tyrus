@@ -1,51 +1,27 @@
 ---
 title: params and location
-description: Access dynamic route parameters and browser location via reactive signals in tyrus:web.
+description: Read route parameters and the current location reactively in tyrus:web.
 ---
 
 # params and location
 
-`params` and `location` provide reactive access to URL route parameters, current pathname, search queries, and hash fragments using pure signals.
+`params` and `location` give reactive access to the parameters of the matched route and to the current path, query, and fragment.
 
-<SignatureBlock label="Signature">params(): Signal&lt;any&gt;
+<SignatureBlock label="Signature">params(): Record&lt;string, string&gt;
 location(): LocationInfo</SignatureBlock>
 
 ## params
 
-`params` returns a reactive signal holding an object with dynamic segments captured by the currently matched [`<Route>`](./route.md):
+`params` returns the segments captured by the matched [`<Route>`](./route.md) as a `Record<string, string>`, keyed by segment name. Index it, `routeParams["id"]`, or use the map methods `get`, `has`, `keys`, and `size`; a missing segment reads as absent:
 
-```tyrus
-import { params } from "tyrus:web";
+<!-- @include: ../../.fragments/modules/web/router-primitives/params.md -->
 
-export const ItemDetail = () => {
-    const routeParams = params();
-
-    return (
-        <div>
-            <h2>Item ID: {routeParams().id}</h2>
-        </div>
-    );
-};
-```
-
-Whenever the URL parameter changes, any expression reading `routeParams()` updates automatically.
+Every read goes to the current route, so an expression that reads `routeParams` inside JSX or an `effect` updates automatically when the URL changes.
 
 ## location
 
-`location` returns reactive accessors for inspecting the active URL:
+`location` returns a [`LocationInfo`](./types/locationinfo.md): `pathname` is the current route path, and `search()` and `hash()` return the query and the fragment. Import `LocationInfo` by name to read these members:
 
-```tyrus
-import { location } from "tyrus:web";
+<!-- @include: ../../.fragments/modules/web/router-primitives/location.md -->
 
-export const Breadcrumbs = () => {
-    const loc = location();
-
-    return (
-        <div class="breadcrumbs">
-            <span>Path: {loc.pathname}</span>
-            <span>Search: {loc.search()}</span>
-            <span>Hash: {loc.hash()}</span>
-        </div>
-    );
-};
-```
+A read inside JSX or an `effect` subscribes to navigation, so the bindings above update when the location changes.

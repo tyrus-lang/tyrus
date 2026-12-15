@@ -5,7 +5,7 @@ description: Tipo genérico del valor reactivo devuelto por `signal`.
 
 # Signal
 
-`Signal<T>` es el tipo del getter reactivo devuelto por `signal`. Al llamarlo, se lee el valor actual y se suscribe la computación reactiva activa.
+`Signal<T>` es el tipo del valor que `signal` devuelve primero. Es el propio tipo `T`: lee la señal por su nombre, sin llamarla, y una lectura dentro de una computación reactiva suscribe esa computación.
 
 
 

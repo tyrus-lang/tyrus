@@ -526,8 +526,13 @@ const DEV_RELOAD_SCRIPT: &str = r#"(() => {
     }
     finally { polling = false; }
   };
+  const hidden = () => typeof document !== "undefined" && document.hidden === true;
   poll();
-  window.setInterval(poll, 400);
+  const pollWhileVisible = () => (hidden() ? Promise.resolve() : poll());
+  window.setInterval(pollWhileVisible, 1000);
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", pollWhileVisible);
+  }
 })();"#;
 
 const DEV_INSPECTOR_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Tyrus Reactive Inspector</title></head><body><script src=\"/__tyrus/devtools.js\"></script></body></html>";
@@ -739,6 +744,62 @@ global.fetch = async () => ({ ok: true, json: async () => revision });
         assert!(
             output.status.success(),
             "JavaScript changes did not refresh the page: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn development_reload_polls_each_second_and_pauses_while_the_tab_is_hidden() {
+        let harness = [
+            r#"let revision = { js: "first", css: "" };
+let poll;
+let interval;
+let onVisibility;
+let requests = 0;
+let reloads = 0;
+global.window = {
+  __tyrusDevReloadInstalled: false,
+  location: { reload() { reloads += 1; } },
+  setInterval(callback, delay) { poll = callback; interval = delay; return 1; }
+};
+global.document = {
+  hidden: false,
+  querySelectorAll() { return []; },
+  addEventListener(name, callback) { if (name === "visibilitychange") onVisibility = callback; }
+};
+global.fetch = async () => { requests += 1; return { ok: true, json: async () => revision }; };
+"#,
+            DEV_RELOAD_SCRIPT,
+            r#"
+(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+  if (interval !== 1000) throw new Error(`expected a 1000 ms interval, got ${interval}`);
+  const before = requests;
+  document.hidden = true;
+  await poll();
+  if (requests !== before) throw new Error("a hidden tab must not poll");
+  revision = { js: "second", css: "" };
+  document.hidden = false;
+  await onVisibility();
+  if (requests !== before + 1) throw new Error("showing the tab must poll at once");
+  if (reloads !== 1) throw new Error(`expected one reload, got ${reloads}`);
+})();
+"#,
+        ]
+        .concat();
+        let child = match Command::new("node")
+            .args(["-e", &harness])
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("failed to start Node.js: {error}"),
+        };
+        let output = child.wait_with_output().expect("Node.js should finish");
+        assert!(
+            output.status.success(),
+            "the reload polling contract failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }

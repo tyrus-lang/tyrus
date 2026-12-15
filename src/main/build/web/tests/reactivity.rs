@@ -2608,6 +2608,7 @@ console.log(JSON.stringify({{ initiallyClosed, openedOnSignalChange, closedOnSig
 
 #[test]
 fn route_changes_dispose_previous_component_owners() {
+    use super::router_views::ROUTER_DOM_HARNESS;
     let mut child = match Command::new("node")
         .args(["--input-type=module"])
         .stdin(Stdio::piped())
@@ -2620,74 +2621,7 @@ fn route_changes_dispose_previous_component_owners() {
         Err(error) => panic!("failed to start Node.js: {error}"),
     };
     let script = format!(
-        r##"function makeNode(nodeType, name, value) {{
-  return {{
-    nodeType,
-    tagName: name,
-    nodeValue: value,
-    children: [],
-    parentNode: null,
-    style: {{}},
-    setAttribute() {{}},
-    appendChild(node) {{
-      if (node.parentNode) node.parentNode.removeChild(node);
-      this.children.push(node);
-      node.parentNode = this;
-      return node;
-    }},
-    replaceChild(next, previous) {{
-      const index = this.children.indexOf(previous);
-      if (index < 0) throw new Error("child not found");
-      if (next.parentNode) next.parentNode.removeChild(next);
-      this.children[index] = next;
-      previous.parentNode = null;
-      next.parentNode = this;
-      return previous;
-    }},
-    removeChild(node) {{
-      const index = this.children.indexOf(node);
-      if (index >= 0) this.children.splice(index, 1);
-      node.parentNode = null;
-      return node;
-    }},
-    replaceChildren(...nodes) {{
-      for (const node of this.children) node.parentNode = null;
-      this.children = [];
-      for (const node of nodes) this.appendChild(node);
-    }},
-    get textContent() {{ return this.nodeType === 3 ? this.nodeValue : this.children.map(child => child.textContent).join(""); }}
-  }};
-}}
-const app = makeNode(1, "main");
-const secondApp = makeNode(1, "main");
-const window = {{
-  location: {{ hash: "", pathname: "/app/first", protocol: "http:", origin: "http://localhost", search: "", href: "http://localhost/app/first" }},
-  listeners: new Map(),
-  addEventListener(name, callback) {{ this.listeners.set(name, callback); }},
-  removeEventListener(name, callback) {{ if (this.listeners.get(name) === callback) this.listeners.delete(name); }},
-  dispatchEvent(event) {{ const callback = this.listeners.get(event.type); if (callback) callback(event); }}
-}};
-const historyEntries = ["/app/first"];
-let historyIndex = 0;
-const applyHistoryPath = (path) => {{
-  const url = new URL(path, "http://localhost");
-  Object.assign(window.location, {{ pathname: url.pathname, search: url.search, hash: url.hash, href: url.toString() }});
-}};
-window.history = {{
-  pushState(_state, _title, path) {{
-    historyEntries.splice(historyIndex + 1);
-    historyEntries.push(path);
-    historyIndex++;
-    applyHistoryPath(path);
-  }},
-  back() {{ if (historyIndex > 0) {{ historyIndex--; applyHistoryPath(historyEntries[historyIndex]); window.dispatchEvent({{ type: "popstate" }}); }} }},
-  forward() {{ if (historyIndex + 1 < historyEntries.length) {{ historyIndex++; applyHistoryPath(historyEntries[historyIndex]); window.dispatchEvent({{ type: "popstate" }}); }} }}
-}};
-const document = {{
-  querySelector(selector) {{ return selector === "#app" ? app : (selector === "#second" ? secondApp : null); }},
-  createElement(name) {{ return makeNode(1, name); }},
-  createTextNode(value) {{ return makeNode(3, null, value); }}
-}};
+        r##"{ROUTER_DOM_HARNESS}
 {WEB_RUNTIME_PREAMBLE}
 let firstCleanupCount = 0;
 let secondCleanupCount = 0;

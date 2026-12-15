@@ -16,13 +16,15 @@ Like other native modules in Tyrus, an exported interface must be imported by na
 | [`VNode`](./types/vnode.md) | Opaque JSX node type; component return types are inferred. |
 | [`Signal`](./types/signal.md) | Generic reactive value type returned by `signal`. |
 | [`RouteProps`](./types/routeprops.md) | Path, rendered view, and route parameter data. |
+| [`LocationInfo`](./types/locationinfo.md) | Current path, query, and fragment returned by `location`. |
 | [`LinkProps`](./types/linkprops.md) | Destination and click behavior for `Link`. |
 | [`NavLinkProps`](./types/navlinkprops.md) | Destination and active class for `NavLink`. |
 | [`EventTarget`](./types/eventtarget.md) | Common value and checked state exposed by web events. |
 | [`FormEvent`](./types/formevent.md) | Target and control methods for form events. |
 | [`MouseEvent`](./types/mouseevent.md) | Pointer coordinates and control methods for mouse events. |
 | [`KeyboardEvent`](./types/keyboardevent.md) | Key identity and control methods for keyboard events. |
-| [`DragEvent`](./types/dragevent.md) | Drag pointer coordinates. |
+| [`DragEvent`](./types/dragevent.md) | Drag pointer coordinates, transferred data, and control methods. |
+| [`DataTransfer`](./types/datatransfer.md) | Data carried by a drag operation. |
 | [`TouchEvent`](./types/touchevent.md) | Number of active touch points. |
 | [`FocusEvent`](./types/focusevent.md) | Whether the target currently has focus. |
 | [`ShowProps`](./types/showprops.md) | Condition and fallback content for `<Show>`. |

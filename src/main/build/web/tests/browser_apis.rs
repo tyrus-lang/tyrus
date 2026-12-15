@@ -2098,8 +2098,9 @@ console.log(JSON.stringify({{
   visibleResult, viewportObserverDisconnected, focusPrevented, focusWrapped,
   prefetchHref: links[0].href, prefetchRel: links[0].rel, prefetchListenersReleased: Array.from(hoverListeners.values()).every((set) => set.size === 0),
   workerResult, failedWorkerResult, workerSent: worker.sent, workerTerminated: worker.terminated,
-  routePath: routeLocation.pathname(), routeSearch: routeLocation.search(), routeHash: routeLocation.hash(),
-  routeParamsType: typeof routeParams, routeParamsValue: routeParams()
+  routePath: routeLocation.pathname, routeSearch: routeLocation.search(), routeHash: routeLocation.hash(),
+  routeParamsType: typeof routeParams, routeParamsSize: routeParams.size, routeParamsMissing: routeParams["id"] === undefined && routeParams.get("id") === undefined && !routeParams.has("id"),
+  routeParamsKeys: routeParams.keys()
 }}));
 "##
     );
@@ -2135,8 +2136,10 @@ console.log(JSON.stringify({{
     assert_eq!(actual["routePath"], "/");
     assert_eq!(actual["routeSearch"], "?q=tyrus");
     assert_eq!(actual["routeHash"], "#top");
-    assert_eq!(actual["routeParamsType"], "function");
-    assert_eq!(actual["routeParamsValue"], serde_json::json!({}));
+    assert_eq!(actual["routeParamsType"], "object");
+    assert_eq!(actual["routeParamsSize"], 0);
+    assert_eq!(actual["routeParamsMissing"], true);
+    assert_eq!(actual["routeParamsKeys"], serde_json::json!([]));
 }
 
 #[test]

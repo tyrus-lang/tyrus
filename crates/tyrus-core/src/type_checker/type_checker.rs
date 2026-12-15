@@ -3605,6 +3605,17 @@ impl TypeChecker {
         self.collect_unknown_type_names(ty, &mut missing);
         let resolved = missing.is_empty();
         for name in missing {
+            if name == "any" {
+                self.error_at_with_help(
+                    "E0412",
+                    "cannot find type `any` in this scope".to_string(),
+                    span,
+                    vec![
+                        "there is no `any` type, every value is checked: write the concrete type, such as `FormEvent` for an input handler, or use `unknown` and narrow it with `is` before reading it".to_string(),
+                    ],
+                );
+                continue;
+            }
             if self.reachable_only_types.contains(&name) {
                 self.error_at_with_help(
                     "E0412",
@@ -4256,10 +4267,12 @@ impl TypeChecker {
             {
                 ValueType::Known(field_ty)
             } else {
-                self.error(
+                let help = self.unimported_native_interface_help(&name);
+                self.error_with_help(
                     "E0609",
                     format!("no field `{field}` on type `{name}`"),
                     Some(field),
+                    help,
                 );
                 ValueType::Error
             }
@@ -5314,7 +5327,21 @@ impl TypeChecker {
         }
     }
 
-    fn error_with_help(
+    /// The fix when a value has a native interface type whose fields are unknown here: the members
+    /// of a native interface are only visible to a file that imports it by name.
+    pub(super) fn unimported_native_interface_help(&self, name: &str) -> Vec<String> {
+        if self.interfaces.contains_key(name) {
+            return Vec::new();
+        }
+        match crate::module_loader::native_interface_module(name) {
+            Some(module) => vec![format!(
+                "the members of `{name}` are visible only where it is imported; add `{name}` to the import from `{module}`, for example `import {{ {name} }} from \"{module}\";`"
+            )],
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn error_with_help(
         &mut self,
         code: &'static str,
         message: String,

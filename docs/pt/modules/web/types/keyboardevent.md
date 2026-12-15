@@ -12,8 +12,8 @@ Evento de teclado sintético repassado aos manipuladores `onKeyDown`, `onKeyUp` 
 | `target` | `EventTarget` | O elemento do DOM em foco durante a digitação. |
 | `key` | `string` | Valor textual da tecla pressionada (ex: `"Enter"`, `"Escape"`). |
 | `code` | `string` | Código físico do identificador da tecla. |
-| `preventDefault` | `(() => void)?` | Cancela o comportamento padrão do navegador quando invocado. |
-| `stopPropagation` | `(() => void)?` | Impede a propagação do evento na árvore DOM. |
+| `preventDefault` | `() => void` | Cancela o comportamento padrão do navegador quando invocado. |
+| `stopPropagation` | `() => void` | Impede a propagação do evento na árvore DOM. |
 
 
 

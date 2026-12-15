@@ -12,7 +12,7 @@ Properties passed to [`Route`](../route.md) and received by route page component
 | `path` | `string` | The URL pattern to match. |
 | `component` | `unknown?` | Optional component function to render. |
 | `element` | `unknown?` | Optional JSX element to render. |
-| `params` | `unknown?` | Dynamic parameters extracted from the URL. |
+| `params` | `Record<string, string>?` | Dynamic parameters extracted from the URL, keyed by segment name. |
 
 
 

@@ -1,51 +1,27 @@
 ---
 title: params y location
-description: Acceso reactivo a parametros dinamicos de ruta y ubicacion del navegador mediante signals en tyrus:web.
+description: Lee parámetros de ruta y la ubicación actual de forma reactiva en tyrus:web.
 ---
 
 # params y location
 
-`params` y `location` proporcionan acceso reactivo a los parametros de URL, ruta activa, consultas de busqueda y fragmentos hash mediante signals puros.
+`params` y `location` dan acceso reactivo a los parámetros de la ruta coincidente y a la ruta, la query y el fragmento actuales.
 
-<SignatureBlock label="Firma">params(): Signal&lt;any&gt;
+<SignatureBlock label="Firma">params(): Record&lt;string, string&gt;
 location(): LocationInfo</SignatureBlock>
 
 ## params
 
-`params` devuelve una senal reactiva que contiene los parametros dinamicos capturados por la [`<Route>`](./route.md) activa:
+`params` devuelve los segmentos capturados por la [`<Route>`](./route.md) coincidente como un `Record<string, string>`, indexado por el nombre del segmento. Indéxalo, `routeParams["id"]`, o usa los métodos de mapa `get`, `has`, `keys` y `size`; un segmento ausente se lee como ausente:
 
-```tyrus
-import { params } from "tyrus:web";
+<!-- @include: ../../../.fragments/modules/web/router-primitives/params.md -->
 
-export const ItemDetail = () => {
-    const routeParams = params();
-
-    return (
-        <div>
-            <h2>Item ID: {routeParams().id}</h2>
-        </div>
-    );
-};
-```
-
-Siempre que el parametro de la URL cambie, cualquier expresion que lea `routeParams()` se actualiza automaticamente.
+Cada lectura consulta la ruta actual, por lo que una expresión que lee `routeParams` dentro de JSX o de un `effect` se actualiza automáticamente cuando cambia la URL.
 
 ## location
 
-`location` proporciona descriptores de acceso reactivos para inspeccionar la URL activa:
+`location` devuelve un [`LocationInfo`](./types/locationinfo.md): `pathname` es la ruta actual, y `search()` y `hash()` devuelven la query y el fragmento. Importa `LocationInfo` por su nombre para leer estos miembros:
 
-```tyrus
-import { location } from "tyrus:web";
+<!-- @include: ../../../.fragments/modules/web/router-primitives/location.md -->
 
-export const Breadcrumbs = () => {
-    const loc = location();
-
-    return (
-        <div class="breadcrumbs">
-            <span>Path: {loc.pathname}</span>
-            <span>Search: {loc.search()}</span>
-            <span>Hash: {loc.hash()}</span>
-        </div>
-    );
-};
-```
+Una lectura dentro de JSX o de un `effect` se suscribe a la navegación, por lo que los bindings anteriores se actualizan cuando cambia la ubicación.

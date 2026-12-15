@@ -2632,6 +2632,17 @@ fn quick_fixes_for_diagnostics_with_analysis(
             push_import_native_type_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if (diagnostic_code_is(diagnostic, "E0609") || diagnostic_code_is(diagnostic, "E0599"))
+            && let Some(name) = unimported_native_member_owner(&diagnostic.message)
+        {
+            push_import_unimported_native_interface_code_action(
+                &mut actions,
+                uri,
+                source,
+                diagnostic,
+                name,
+            );
+        }
         if diagnostic_code_is(diagnostic, "E0706") {
             push_widen_integer_annotation_code_action(&mut actions, uri, source, diagnostic);
             continue;
@@ -4360,6 +4371,59 @@ pub(super) fn push_call_task_directly_code_action(
             )])),
             ..WorkspaceEdit::default()
         }),
+        ..CodeAction::default()
+    }));
+}
+
+/// The interface named by `no field `x` on type `Name`` or `no method named `m` for type `Name``.
+fn unimported_native_member_owner(message: &str) -> Option<&str> {
+    let owner = message
+        .strip_prefix("no field `")
+        .and_then(|rest| rest.split_once("` on type `"))
+        .or_else(|| {
+            message
+                .strip_prefix("no method named `")
+                .and_then(|rest| rest.split_once("` for type `"))
+        })?
+        .1
+        .strip_suffix('`')?;
+    tyrus_core::module_loader::native_interface_module(owner).map(|_| owner)
+}
+
+/// Members of a native interface are visible only where it is imported by name, so a field or
+/// method missing on one that the file never imported is fixed by importing it.
+fn push_import_unimported_native_interface_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    name: &str,
+) {
+    let Some(module) = tyrus_core::module_loader::native_interface_module(name) else {
+        return;
+    };
+    let already_imported = crate::imports::scan_imports(source).iter().any(|import| {
+        import.source == module
+            && import
+                .specifiers
+                .iter()
+                .any(|(imported, _)| imported == name)
+    });
+    if already_imported {
+        return;
+    }
+    let Some(edit) = crate::imports::auto_import_edit(source, module, name) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{name}` from `{module}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
         ..CodeAction::default()
     }));
 }

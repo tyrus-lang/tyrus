@@ -60,7 +60,7 @@ const Compass = () => {
 
     return (
         <button onClick={() => deviceOrientation((alpha) => setHeading(alpha))}>
-            Start compass: {heading()}
+            Start compass: {heading}
         </button>
     );
 };
@@ -79,7 +79,7 @@ const NetworkStatus = () => {
         setOnline(nextOnline);
     });
 
-    return <p>Network: {online() ? "Online" : "Offline"}</p>;
+    return <p>Network: {online ? "Online" : "Offline"}</p>;
 };
 ```
 

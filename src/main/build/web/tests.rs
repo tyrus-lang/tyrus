@@ -22,3 +22,5 @@ mod bundling;
 mod bundling_emitter;
 #[path = "tests/reactivity.rs"]
 mod reactivity;
+#[path = "tests/router_views.rs"]
+mod router_views;

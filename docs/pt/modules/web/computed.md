@@ -20,13 +20,13 @@ export const PriceCalculator = () => {
     let [quantity, setQuantity] = signal<i32>(2);
     let [unitPrice, setUnitPrice] = signal<i32>(25);
 
-    const total = computed(() => quantity() * unitPrice());
+    const total = computed(() => quantity * unitPrice);
 
     return (
         <div class="calculator">
             <p>Quantity: {quantity}</p>
             <p>Total Price: ${total}</p>
-            <button onClick={() => setQuantity(quantity() + 1)}>Add Item</button>
+            <button onClick={() => setQuantity(quantity + 1)}>Add Item</button>
         </div>
     );
 };
@@ -34,4 +34,4 @@ export const PriceCalculator = () => {
 
 ## Avaliação imediata e cache
 
-Um valor computado é calculado imediatamente e sempre que uma dependência rastreada muda. Seu getter retorna o resultado calculado mais recentemente sem executar `fn` novamente. O runtime compara cada resultado novo com o anterior, então os assinantes e bindings JSX subsequentes só são atualizados quando o resultado muda.
+Um valor computado é calculado imediatamente e sempre que uma dependência rastreada muda. Lê-lo retorna o resultado calculado mais recentemente sem executar `fn` novamente. O runtime compara cada resultado novo com o anterior, então os assinantes e bindings JSX subsequentes só são atualizados quando o resultado muda.

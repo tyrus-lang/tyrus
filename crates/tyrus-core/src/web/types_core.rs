@@ -224,16 +224,34 @@ pub fn navigate_type() -> Type {
 pub fn params_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Unknown),
+        ret: Box::new(route_params_type()),
     }
 }
 
-/// The `location` (and alias `useLocation`) function type: `() -> unknown`.
+/// Route parameters captured by the matched route, keyed by segment name: `Record<string, string>`.
+pub fn route_params_type() -> Type {
+    Type::Map(Box::new(Type::Str), Box::new(Type::Str))
+}
+
+/// The `location` (and alias `useLocation`) function type: `() -> LocationInfo`.
 pub fn location_type() -> Type {
     Type::Function {
         params: Vec::new(),
-        ret: Box::new(Type::Unknown),
+        ret: Box::new(Type::Named("LocationInfo".to_string())),
     }
+}
+
+/// Fields for the `LocationInfo` interface: `{ pathname: string, search: () -> string, hash: () -> string }`.
+pub fn location_info_fields() -> Vec<Field> {
+    let accessor = || Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Str),
+    };
+    vec![
+        web_field("pathname", Type::Str),
+        web_field("search", accessor()),
+        web_field("hash", accessor()),
+    ]
 }
 
 /// The `loadWasm` function type.
@@ -282,13 +300,13 @@ pub fn set_title_type() -> Type {
     }
 }
 
-/// Fields for the `RouteProps` interface: `{ path: string, component?: unknown, element?: unknown, params?: unknown }`.
+/// Fields for the `RouteProps` interface: `{ path: string, component?: unknown, element?: unknown, params?: Record<string, string> }`.
 pub fn route_props_fields() -> Vec<Field> {
     vec![
         web_field("path", Type::Str),
         web_optional_field("component", Type::Unknown),
         web_optional_field("element", Type::Unknown),
-        web_optional_field("params", Type::Unknown),
+        web_optional_field("params", route_params_type()),
     ]
 }
 

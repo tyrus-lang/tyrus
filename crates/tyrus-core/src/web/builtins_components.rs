@@ -263,6 +263,19 @@ pub(super) fn populate_web_builtins_components(map: &mut HashMap<String, ExportI
             },
         ),
         (
+            "DataTransfer".to_string(),
+            ExportInfo {
+                target: "DataTransfer".to_string(),
+                ty: Type::Named("DataTransfer".to_string()),
+                interface_fields: Some(data_transfer_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "TouchEvent".to_string(),
             ExportInfo {
                 target: "TouchEvent".to_string(),

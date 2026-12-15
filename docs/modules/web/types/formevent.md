@@ -10,8 +10,8 @@ Synthetic form event passed to `onInput`, `onChange`, and other DOM event handle
 | Field | Type | Description |
 |-------|------|-------------|
 | `target` | `EventTarget` | The DOM element receiving user interaction. |
-| `preventDefault` | `(() => void)?` | Cancels default browser submission or action when provided. |
-| `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
+| `preventDefault` | `() => void` | Cancels the default browser submission or action. |
+| `stopPropagation` | `() => void` | Prevents bubbling of the event up the DOM tree. |
 
 
 

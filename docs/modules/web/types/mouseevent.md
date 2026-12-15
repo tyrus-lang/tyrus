@@ -12,8 +12,8 @@ Synthetic mouse event passed to `onClick`, `onMouseDown`, and other mouse handle
 | `target` | `EventTarget` | The DOM element receiving the mouse event. |
 | `clientX` | `i32` | Horizontal coordinate within the client viewport. |
 | `clientY` | `i32` | Vertical coordinate within the client viewport. |
-| `preventDefault` | `(() => void)?` | Cancels default browser action when provided. |
-| `stopPropagation` | `(() => void)?` | Prevents bubbling of the event up the DOM tree. |
+| `preventDefault` | `() => void` | Cancels the default browser action. |
+| `stopPropagation` | `() => void` | Prevents bubbling of the event up the DOM tree. |
 
 
 

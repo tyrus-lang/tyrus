@@ -638,8 +638,11 @@ impl ModuleLoader<'_> {
         // was the duplicate work the allocation profile showed.
         let (tokens, mut program) =
             crate::analysis::parse_for_analysis(&source).map_err(|error| match error {
-                crate::analysis::ParseForAnalysis::Lex(_) => {
-                    format!("error[lex] in `{}`: invalid token", path.display())
+                crate::analysis::ParseForAnalysis::Lex(error) => {
+                    let mut invalid = crate::parser::ParseError::new("invalid token");
+                    invalid.code = Some("E0001");
+                    invalid.span = Some(error.range);
+                    render_parse_error(path, &source, &invalid)
                 }
                 crate::analysis::ParseForAnalysis::Parse(error, _) => {
                     render_parse_error(path, &source, &error)

@@ -10,7 +10,7 @@ description: Create fine-grained reactive state in tyrus:web.
 <SignatureBlock label="Signature">signal&lt;T&gt;(initial: T): [Signal&lt;T&gt;, (value: T) =&gt; void]</SignatureBlock>
 
 The function returns a tuple containing:
-1. A getter function `Signal<T>`: calling it reads the current value and registers the caller (such as an `effect` or a JSX binding) as an active subscriber.
+1. The current value, typed `Signal<T>`: read it by name, with no call. Reading it inside JSX or an `effect` registers that reader as an active subscriber.
 2. A setter function `(value: T) => void`: calling it updates the internal value and automatically notifies all subscribers to re-run.
 
 ## Usage
@@ -26,7 +26,7 @@ export const Counter = () => {
     return (
         <div class="counter">
             <p>Current count: {count}</p>
-            <button onClick={() => setCount(count() + 1)}>Increment</button>
+            <button onClick={() => setCount(count + 1)}>Increment</button>
         </div>
     );
 };
@@ -34,7 +34,7 @@ export const Counter = () => {
 
 ## Reactive Lowering
 
-When a signal getter appears inside JSX interpolation (`{count}`) or dynamic element attributes (`class={count() > 0 ? "positive" : ""}`), the Tyrus compiler lowers the expression into a surgical DOM subscription.
+When a signal is read inside JSX interpolation (`{count}`) or dynamic element attributes (`class={count > 0 ? "positive" : ""}`), the Tyrus compiler lowers the expression into a surgical DOM subscription.
 
 Unlike virtual DOM diffing engines that re-render entire component subtrees, signals trigger updates exclusively on the specific text node or DOM attribute that read the signal.
 
@@ -68,9 +68,9 @@ let [count, setCount] = signal<i32>(0);
 let [logging, setLogging] = signal<boolean>(true);
 
 effect((): void => {
-    const isLoggingEnabled: boolean = untrack((): boolean => logging());
+    const isLoggingEnabled: boolean = untrack((): boolean => logging);
     if (isLoggingEnabled) {
-        print("Count: " + String(count()));
+        print("Count: " + String(count));
     }
 });
 ```
@@ -87,7 +87,7 @@ type CleanupRegistrar = (cleanup: () => void) => void;
 const initializeRoot = (disposeRoot: () => void, registerCleanup: CleanupRegistrar): (() => void) => {
     let [count, setCount] = signal<i32>(0);
     effect((): void => {
-        print("Root count: " + String(count()));
+        print("Root count: " + String(count));
     });
     registerCleanup((): void => print("Root resource released"));
     return disposeRoot;

@@ -1640,3 +1640,60 @@ pub(super) fn top_level_main_call_points_at_the_call_and_removes_its_line() {
         "const main = (): void => {\n    print(GREETING);\n};\nconst GREETING: string = \"hello\";\n"
     );
 }
+
+#[test]
+pub(super) fn a_member_of_an_unimported_native_interface_imports_the_interface() {
+    let source = "import { cpus } from \"tyrus:os\";\n\nconst main = (): void => {\n    const cores = cpus();\n    print(cores[0].model);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let (ty, _, _) =
+        tyrus_core::module_loader::native_export_info("tyrus:os", "cpus").expect("cpus export");
+    let mut types = tyrus_core::collections::HashMap::default();
+    types.insert("cpus".to_string(), ty);
+    let mut targets = tyrus_core::collections::HashMap::default();
+    if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:os", "cpus") {
+        targets.insert("cpus".to_string(), target);
+    }
+    let interfaces = tyrus_core::collections::HashMap::default();
+    let throws = tyrus_core::collections::HashMap::default();
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            import_throws: Some(&throws),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0609");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "cores[0].model");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action: {actions:#?}");
+    };
+    assert_eq!(action.title, "Import `CpuInfo` from `tyrus:os`");
+    assert!(
+        fixed.starts_with("import { CpuInfo, cpus } from \"tyrus:os\";\n"),
+        "{fixed}"
+    );
+}
+
+#[test]
+pub(super) fn a_missing_member_of_an_imported_native_interface_offers_no_import() {
+    assert!(
+        quick_fixes_for_diagnostics(
+            &Url::parse("file:///workspace/src/main.tyr").unwrap(),
+            "import { CpuInfo, cpus } from \"tyrus:os\";\n",
+            std::path::Path::new("/workspace/src/main.tyr"),
+            &[],
+            &[],
+            &[Diagnostic {
+                code: Some(NumberOrString::String("E0609".to_string())),
+                message: "no field `vendor` on type `CpuInfo`".to_string(),
+                ..Diagnostic::default()
+            }],
+        )
+        .is_empty()
+    );
+}

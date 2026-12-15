@@ -315,7 +315,7 @@ fn token_style(
 ) -> Style {
     match token {
         Token::True | Token::False | Token::Null => Style::new().fg(NUMBER_COLOR),
-        Token::None => Style::new().fg(IDENTIFIER_COLOR),
+        Token::None | Token::Unrecognized(_) => Style::new().fg(IDENTIFIER_COLOR),
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)

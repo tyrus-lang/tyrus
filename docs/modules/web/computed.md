@@ -20,13 +20,13 @@ export const PriceCalculator = () => {
     let [quantity, setQuantity] = signal<i32>(2);
     let [unitPrice, setUnitPrice] = signal<i32>(25);
 
-    const total = computed(() => quantity() * unitPrice());
+    const total = computed(() => quantity * unitPrice);
 
     return (
         <div class="calculator">
             <p>Quantity: {quantity}</p>
             <p>Total Price: ${total}</p>
-            <button onClick={() => setQuantity(quantity() + 1)}>Add Item</button>
+            <button onClick={() => setQuantity(quantity + 1)}>Add Item</button>
         </div>
     );
 };
@@ -34,4 +34,4 @@ export const PriceCalculator = () => {
 
 ## Eager Evaluation and Caching
 
-A computed value is evaluated immediately and whenever one of its tracked dependencies changes. Its getter returns the most recently calculated result without executing `fn` again. The runtime compares each new result with the previous result, so downstream subscribers and JSX bindings update only when the result changes.
+A computed value is evaluated immediately and whenever one of its tracked dependencies changes. Reading it returns the most recently calculated result without executing `fn` again. The runtime compares each new result with the previous result, so downstream subscribers and JSX bindings update only when the result changes.

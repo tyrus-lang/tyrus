@@ -12,7 +12,7 @@ Propriedades passadas para [`Route`](../route.md) e recebidas pelos componentes 
 | `path` | `string` | O padrão de URL a ser correspondido. |
 | `component` | `unknown?` | Função componente opcional a ser renderizada. |
 | `element` | `unknown?` | Elemento JSX opcional a ser renderizado. |
-| `params` | `unknown?` | Parâmetros dinâmicos extraídos da URL. |
+| `params` | `Record<string, string>?` | Parâmetros dinâmicos extraídos da URL, indexados pelo nome do segmento. |
 
 
 

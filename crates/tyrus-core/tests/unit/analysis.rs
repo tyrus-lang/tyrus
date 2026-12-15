@@ -3899,3 +3899,38 @@ fn an_intersection_alias_keeps_later_declarations_in_place() {
         .expect("the field after the alias must still produce a symbol");
     assert_eq!(&source[tag.declaration.clone()], "tag");
 }
+
+#[test]
+fn jsx_text_accepts_characters_outside_the_language() {
+    let source = "const view = () => {\n    return (<p>Olá 🇧🇷 Brasil © 2026 #1</p>);\n};\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0001" && diagnostic.code != "E0002"),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let program = crate::parser::Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let rendered = format!("{:?}", program.items);
+    assert!(rendered.contains("Olá 🇧🇷 Brasil © 2026 #1"), "{rendered}");
+}
+
+#[test]
+fn text_outside_the_language_in_code_is_an_invalid_token_at_its_range() {
+    let source = "const price = 5 € 3;\nconst total = price;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0001")
+        .expect("expected an invalid token diagnostic");
+    let start = source.find('€').unwrap();
+    assert_eq!(diagnostic.range, start..start + '€'.len_utf8());
+    assert_eq!(diagnostic.message, "invalid token `€`");
+    assert_eq!(diagnostic.help.len(), 1);
+}

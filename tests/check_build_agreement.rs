@@ -400,3 +400,61 @@ const main = () => {
 "##,
     );
 }
+
+#[test]
+fn web_router_views_are_typed() {
+    build_web(
+        "web-router-views",
+        r##"import { LocationInfo, location, mount, params, Route, RouteProps, Router } from "tyrus:web";
+const Board = (props: RouteProps) => {
+    const routeParams = params();
+    const id: string = routeParams["id"] ?? "none";
+    const fromProps: string = props.params?.get("id") ?? "none";
+    return (<main>{id} {fromProps}</main>);
+};
+export const App = () => {
+    const current: LocationInfo = location();
+    return (<div><p>{current.pathname} {current.search()} {current.hash()}</p><Router><Route path="/b/:id" component={Board} /></Router></div>);
+};
+const main = () => {
+    mount("#app", <App />);
+};
+"##,
+    );
+}
+
+#[test]
+fn web_drag_and_mouse_events_expose_typed_methods() {
+    build_web(
+        "web-typed-drag-events",
+        r##"import { DataTransfer, DragEvent, MouseEvent, mount } from "tyrus:web";
+export const App = () => {
+    const click = (event: MouseEvent): void => {
+        event.preventDefault();
+        print(event.clientX);
+    };
+    const start = (event: DragEvent): void => {
+        let transfer: DataTransfer = event.dataTransfer;
+        transfer.setData("text/plain", "card-1");
+        transfer.effectAllowed = "move";
+    };
+    const over = (event: DragEvent): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        let transfer: DataTransfer = event.dataTransfer;
+        transfer.dropEffect = "move";
+    };
+    const drop = (event: DragEvent): void => {
+        event.preventDefault();
+        const transfer: DataTransfer = event.dataTransfer;
+        const id: string = transfer.getData("text/plain");
+        print(`${id} ${transfer.types.length}`);
+    };
+    return (<main onClick={click} onDragStart={start} onDragOver={over} onDrop={drop}>x</main>);
+};
+const main = () => {
+    mount("#app", <App />);
+};
+"##,
+    );
+}

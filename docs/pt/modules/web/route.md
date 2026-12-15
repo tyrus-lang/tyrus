@@ -42,9 +42,10 @@ Dentro de `UserProfilePage`, acesse o parâmetro capturado via [`params()`](./ro
 import { RouteProps } from "tyrus:web";
 
 export const UserProfilePage = ({ params }: RouteProps) => {
+    const id: string = params?.get("id") ?? "unknown";
     return (
         <div>
-            <h1>User Profile #{params.id}</h1>
+            <h1>User Profile #{id}</h1>
         </div>
     );
 };

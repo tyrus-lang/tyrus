@@ -1614,13 +1614,18 @@ impl TypeChecker {
         for arg in args {
             self.check_expr(arg);
         }
-        self.error(
+        let help = match &object_ty {
+            ValueType::Known(Type::Named(name)) => self.unimported_native_interface_help(name),
+            _ => Vec::new(),
+        };
+        self.error_with_help(
             "E0599",
             format!(
                 "no method named `{method}` for type `{}`",
                 object_ty.display()
             ),
             Some(method),
+            help,
         );
         ValueType::Error
     }

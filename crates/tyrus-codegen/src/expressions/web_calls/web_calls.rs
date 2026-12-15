@@ -654,8 +654,16 @@ impl<'ctx> Codegen<'ctx> {
                 "params" | "location" | "useParams" | "useLocation"
             );
         if is_router_hook {
-            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
-            return Ok(Some(ptr_ty.const_null().into()));
+            let hook = if matches!(callee, "params" | "useParams")
+                || matches!(
+                    tyrus_core::module_loader::original_global_name(callee),
+                    "params" | "useParams"
+                ) {
+                tyrus_core::web::route_params_type()
+            } else {
+                Type::Named("LocationInfo".to_string())
+            };
+            return Ok(Some(self.llvm_type(&hook).const_zero()));
         }
 
         let is_load_wasm = callee == "loadWasm"

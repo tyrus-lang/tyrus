@@ -559,6 +559,10 @@ pub enum Token {
 
     IntOverflowLit(String),
 
+    /// Text that is not a token of the language, such as `é`, `€` or an emoji. It is only valid as
+    /// JSX text; the parser reports it as an invalid token anywhere else.
+    Unrecognized(String),
+
     #[regex(r#""([^"\\]|\\.)*""#, |lex| decode_quoted_string(lex.slice()))]
     #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]
     StringLit(String),
@@ -786,6 +790,13 @@ pub struct LexError {
     pub range: Range<usize>,
 }
 
+fn char_boundary_at_or_after(source: &str, mut index: usize) -> usize {
+    while index < source.len() && !source.is_char_boundary(index) {
+        index += 1;
+    }
+    index.min(source.len())
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
     Ok(lex_spanned(source)?
         .into_iter()
@@ -955,17 +966,55 @@ fn lex_spanned_controlled(
                     cursor = tokens.last().map(|(_, range)| range.end).unwrap_or(cursor);
                     continue;
                 }
-                let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
-                    return Err(LexError { range }.into());
+                let regex = match tokens.last().cloned() {
+                    Some((Token::Slash, slash_range))
+                        if can_start_regex_literal(
+                            tokens
+                                .get(tokens.len().saturating_sub(2))
+                                .map(|(token, _)| token),
+                        ) =>
+                    {
+                        scan_regex_literal(source, slash_range.start)
+                            .map(|(literal, end)| (literal, slash_range, end))
+                    }
+                    _ => None,
                 };
-                let before_slash = tokens
-                    .get(tokens.len().saturating_sub(2))
-                    .map(|(token, _)| token);
-                if !can_start_regex_literal(before_slash) {
-                    return Err(LexError { range }.into());
-                }
-                let Some((literal, end)) = scan_regex_literal(source, slash_range.start) else {
-                    return Err(LexError { range }.into());
+                let Some((literal, slash_range, end)) = regex else {
+                    // A malformed literal or word (`1_000_`, an unterminated string) stays a lex
+                    // error: only characters that open no token become JSX-ready text. The REPL
+                    // relies on the error to keep reading the next line of an open literal.
+                    if source
+                        .get(range.clone())
+                        .and_then(|text| text.chars().next())
+                        .is_some_and(|first| {
+                            first.is_ascii_alphanumeric()
+                                || matches!(first, '_' | '$' | '"' | '\'' | '`')
+                        })
+                    {
+                        return Err(LexError { range }.into());
+                    }
+                    let range = range.start..char_boundary_at_or_after(source, range.end);
+                    let Some(text) = source.get(range.clone()) else {
+                        return Err(LexError { range }.into());
+                    };
+                    let text = text.to_string();
+                    match tokens.last_mut() {
+                        Some((Token::Unrecognized(previous), previous_range))
+                            if previous_range.end == range.start =>
+                        {
+                            previous.push_str(&text);
+                            previous_range.end = range.end;
+                        }
+                        _ => tokens.push((Token::Unrecognized(text), range.clone())),
+                    }
+                    cursor = range.end;
+                    while lexer
+                        .peek()
+                        .is_some_and(|(_, next_range)| next_range.start < cursor)
+                    {
+                        lexer.next();
+                    }
+                    continue;
                 };
                 tokens.pop();
                 tokens.push((Token::RegexLit(literal), slash_range.start..end));
