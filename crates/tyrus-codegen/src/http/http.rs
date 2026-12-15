@@ -250,7 +250,7 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        let object_ty = self.expr_type_hint(object)?;
+        let object_ty = self.referent_type_hint(object)?;
         let is_reply = matches!(
             transparent_codegen_type(&object_ty),
             Type::Apply { name, .. } if name == "HttpReply"
@@ -1155,7 +1155,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn http_reply_send_contract(&self, object: &Expr) -> Option<(u16, Type)> {
-        match self.expr_type_hint(object)? {
+        match self.referent_type_hint(object)? {
             Type::Apply { name, args } if name == "__HttpReplyStatus" && args.len() == 2 => {
                 let Type::Lit(status) = args.first()? else {
                     return None;
@@ -1275,7 +1275,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn http_reply_send_status(&self, object: &Expr) -> Option<u16> {
-        match self.expr_type_hint(object)? {
+        match self.referent_type_hint(object)? {
             Type::Apply { name, args } if name == "__HttpReplyStatus" && args.len() == 2 => {
                 let Type::Lit(status) = args.first()? else {
                     return None;

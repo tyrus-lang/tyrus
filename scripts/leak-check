@@ -149,9 +149,23 @@ measure() {
     # The generated code is instrumented, not merely linked against the runtime,
     # so the check applies to what the compiler emits and not only to the
     # runtime it calls.
-    local stdout
+    # A program that aborts, a runtime panic or a crash, stops before most of
+    # what it was meant to exercise and leaks nothing it never allocated, so a
+    # nonzero exit fails the case instead of reading as a clean measurement. A
+    # case that exits nonzero on purpose says so with a
+    # `// leak-check: expected exit status N` line. NUL bytes are dropped from
+    # the captured output, which bash would otherwise warn about and discard.
+    local stdout status expected_status
     stdout="$(cd "${root}" &&
-        ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 "${program}" 2>/dev/null)"
+        ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 "${program}" 2>/dev/null |
+        tr -d '\000'
+        exit "${PIPESTATUS[0]}")"
+    status=$?
+    expected_status="$(sed -n 's|^// leak-check: expected exit status \([0-9][0-9]*\)$|\1|p' "${source}" | head -n 1)"
+    if [[ ${status} -ne ${expected_status:-0} ]]; then
+        echo "failed-run"
+        return
+    fi
     if ! printf '%s\n' "${stdout}" | awk '
         /^assert: / { if ($0 != "assert: " previous) { exit 1 } }
         { previous = $0 }
@@ -270,6 +284,9 @@ report_case() {
     elif [[ ${lost} == "corrupt" ]]; then
         echo "    CORRUPTED     ${name}: invalid free or invalid access"
         failures+=("${name} corrupted memory")
+    elif [[ ${lost} == "failed-run" ]]; then
+        echo "    FAILED RUN    ${name}: the program exited with an unexpected status"
+        failures+=("${name} exited with an unexpected status")
     elif [[ ${lost} == "wrong-output" ]]; then
         echo "    WRONG OUTPUT  ${name}: an assert pair did not match"
         failures+=("${name} produced wrong output")

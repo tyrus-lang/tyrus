@@ -103,10 +103,9 @@ impl<'ctx> Codegen<'ctx> {
                     .get(callee)
                     .map(|(params, _)| params.clone())
                     .or_else(|| {
-                        self.load_var(callee).and_then(|(_, ty)| match ty {
-                            Type::Function { params, .. } => Some(params),
-                            _ => None,
-                        })
+                        self.load_var(callee)
+                            .and_then(|(_, ty)| callable_signature(&ty))
+                            .map(|(params, _)| params)
                     })
             });
         let param_meta_clone = self.fn_param_metadata.get(callee).cloned().or_else(|| {
@@ -133,6 +132,30 @@ impl<'ctx> Codegen<'ctx> {
         let mut borrowed_optional_boxes = Vec::new();
         let mut closure_arg_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
         let async_callee = self.async_functions.contains(callee);
+        // A statement that awaits does not sweep its temporaries, so a call in
+        // it to anything that returns a `Promise` without being a named async
+        // function, an async closure or a synchronous function handing back a
+        // promise, has to release its temporary arguments itself, exactly as a
+        // call to a named async function does: the callee keeps its own copy.
+        let promise_callee = !async_callee
+            && !self.async_results.is_empty()
+            && self.async_temporaries_tracked == 0
+            && self
+                .fn_signatures
+                .get(callee)
+                .map(|(_, ret)| ret.clone())
+                .or_else(|| {
+                    self.load_var(callee)
+                        .and_then(|(_, ty)| callable_signature(&ty))
+                        .map(|(_, ret)| ret)
+                })
+                .is_some_and(|ret| {
+                    crate::core::promise_payload_type(transparent_codegen_type(
+                        &self.resolve_type(&ret),
+                    ))
+                    .is_some()
+                });
+        let releases_arguments = async_callee || promise_callee;
         if let Some(expected) = &expected_params {
             let fixed_count = if has_rest {
                 expected.len().saturating_sub(1)
@@ -140,7 +163,11 @@ impl<'ctx> Codegen<'ctx> {
                 expected.len()
             };
             for (index, param_type) in expected.iter().take(fixed_count).enumerate() {
-                let value = if let Some(arg) = args.get(index) {
+                let value = if let Some(arg) = args.get(index)
+                    && self.is_mut_ref_parameter(param_type)
+                {
+                    self.emit_mut_ref_argument(arg)?
+                } else if let Some(arg) = args.get(index) {
                     self.emit_expr_as(arg, param_type)?
                 } else if has_param_meta {
                     if let Some(meta) = param_meta_clone.as_ref() {
@@ -203,12 +230,12 @@ impl<'ctx> Codegen<'ctx> {
                                 param_type.clone(),
                                 crate::ReleasePlan::Value,
                             );
-                        } else if !async_callee {
+                        } else if !releases_arguments {
                             borrowed_optional_boxes.push((argument.clone(), value));
                         }
                     }
                 }
-                if async_callee {
+                if releases_arguments {
                     if let Some(argument) = args.get(index) {
                         async_argument_cleanups.push((value, param_type.clone(), argument.clone()));
                     } else if let Some(default) = param_meta_clone
@@ -236,7 +263,7 @@ impl<'ctx> Codegen<'ctx> {
                 let rest_elements: Vec<Expr> = args.iter().skip(fixed_count).cloned().collect();
                 let rest_array = Expr::synthetic(ExprKind::ArrayLit(rest_elements));
                 let value = self.emit_expr_as(&rest_array, rest_type)?;
-                if async_callee {
+                if releases_arguments {
                     async_argument_cleanups.push((value, rest_type.clone(), rest_array.clone()));
                 }
                 compiled_args.push(value.into());
@@ -307,6 +334,24 @@ impl<'ctx> Codegen<'ctx> {
             let (slot, ty) = self
                 .load_var(callee)
                 .ok_or_else(|| format!("error: call to unknown function `{callee}`"))?;
+            // An optional function the type checker saw narrowed, as in
+            // `if (callback) callback();`: the binding holds the box, whose
+            // payload is the closure.
+            let (slot, ty) = match ty {
+                Type::Optional(inner) => {
+                    let boxed = self
+                        .builder
+                        .build_load(
+                            self.context.ptr_type(inkwell::AddressSpace::default()),
+                            slot,
+                            "optional_callee",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .into_pointer_value();
+                    (boxed, *inner)
+                }
+                other => (slot, other),
+            };
             let ty = match ty {
                 Type::Throws { function, .. } => *function,
                 other => other,
@@ -409,5 +454,15 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         Ok(result)
+    }
+}
+
+/// The parameters and return type of a binding that can be called: a function,
+/// a throwing one, or an optional one the call site has narrowed.
+fn callable_signature(ty: &Type) -> Option<(Vec<Type>, Type)> {
+    match ty {
+        Type::Function { params, ret } => Some((params.clone(), ret.as_ref().clone())),
+        Type::Throws { function, .. } | Type::Optional(function) => callable_signature(function),
+        _ => None,
     }
 }

@@ -18,7 +18,8 @@
 //! keep their existing diagnostic.
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, Item, OnFailHandler, Program, Stmt, StmtKind, TemplatePart, Type,
+    AssignOp, BinOp, Expr, ExprKind, Item, OnFailHandler, Program, Stmt, StmtKind, TemplatePart,
+    Type,
 };
 use crate::async_shapes::collect_await_expressions;
 
@@ -29,6 +30,14 @@ pub const HOISTED_AWAIT_PREFIX: &str = "await#";
 
 pub fn is_hoisted_await_name(name: &str) -> bool {
     name.starts_with(HOISTED_AWAIT_PREFIX)
+}
+
+/// Prefix of the names given to the array a suspending `for...of` iterates
+/// when the program wrote it as a value, such as `for (const v of [1, 2])`.
+pub const HOISTED_ITERABLE_PREFIX: &str = "for#";
+
+pub fn is_hoisted_iterable_name(name: &str) -> bool {
+    name.starts_with(HOISTED_ITERABLE_PREFIX)
 }
 
 pub fn hoist_nested_awaits(program: &mut Program) {
@@ -48,6 +57,9 @@ fn hoist_block(block: &mut Vec<Stmt>, in_async: bool, counter: &mut usize) {
         visit_nested(&mut statement, in_async, counter);
         if in_async {
             while let Some(hoisted) = hoist_one(&mut statement, counter) {
+                block.push(hoisted);
+            }
+            if let Some(hoisted) = hoist_suspending_iterable(&mut statement, counter) {
                 block.push(hoisted);
             }
         }
@@ -192,15 +204,44 @@ fn contains_await(expression: &Expr) -> bool {
 /// Takes the first `await` out of `statement` when it may move, leaving the
 /// temporary's name in its place, and returns the declaration to put before.
 fn hoist_one(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
+    // `values[i] = v` and `place.field = v` have no suspending lowering of
+    // their own, so every `await` in them moves out, in evaluation order: the
+    // index before the value. The assigned binding or place is only read to
+    // store into it, and a place rooted in a binding cannot be written while
+    // the function is suspended, so storing after the `await` is unchanged.
+    let awaited = match &mut statement.kind {
+        StmtKind::IndexAssign { index, value, .. } => {
+            match walk_in_order([index, value], counter) {
+                Walk::Taken(awaited) => Some(awaited),
+                Walk::Clear { .. } | Walk::Stuck => return None,
+            }
+        }
+        StmtKind::FieldAssign { object, value, .. } if is_place(object) => {
+            Some(take_first_await(value, counter)?)
+        }
+        _ => None,
+    };
+    if let Some(awaited) = awaited {
+        return Some(hoisted_binding(awaited, counter));
+    }
     let target = match &mut statement.kind {
         StmtKind::VarDecl {
             value: Some(value),
             onfail: None,
             ..
         }
-        | StmtKind::Assign { value, .. }
+        | StmtKind::Assign {
+            op: AssignOp::Assign,
+            value,
+            ..
+        }
         | StmtKind::Throw(value)
         | StmtKind::Return(Some(value)) => nested(value)?,
+        // `total += await step()` reads `total` before suspending. The target
+        // is a local binding, which nothing can write while the function is
+        // suspended, so reading it after the `await` observes the same value,
+        // and the lowering only suspends on a plain `=`.
+        StmtKind::Assign { value, .. } => value,
         StmtKind::Expr(value) => match &mut value.kind {
             ExprKind::If { cond, .. } => cond.as_mut(),
             _ => nested(value)?,
@@ -209,11 +250,15 @@ fn hoist_one(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
         _ => return None,
     };
     let awaited = take_first_await(target, counter)?;
+    Some(hoisted_binding(awaited, counter))
+}
+
+fn hoisted_binding(awaited: Expr, counter: &usize) -> Stmt {
     let name = format!("{HOISTED_AWAIT_PREFIX}{}", *counter - 1);
     // The `await` expression's own span: a diagnostic about the hoisted value
     // points at the `await` the program wrote.
     let span = awaited.span;
-    Some(Stmt::new(
+    Stmt::new(
         StmtKind::VarDecl {
             mutable: false,
             name,
@@ -222,7 +267,54 @@ fn hoist_one(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
             onfail: None,
         },
         span,
+    )
+}
+
+/// Binds the array of a `for...of` that suspends to a `const` before the
+/// loop. The lowering re-reads the array on every resumption, so it has to live
+/// in the frame; a binding or a field path already does, a value such as an
+/// array literal or a call result would otherwise be a temporary. The iterable
+/// is evaluated once either way, so the order of effects does not change.
+fn hoist_suspending_iterable(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
+    let StmtKind::ForOf { iterable, body, .. } = &mut statement.kind else {
+        return None;
+    };
+    if is_place(iterable)
+        || contains_await(iterable)
+        || holds_anonymous_object(iterable)
+        || crate::type_checker::support::first_await_in_block(body).is_none()
+    {
+        return None;
+    }
+    let name = format!("{HOISTED_ITERABLE_PREFIX}{counter}");
+    *counter += 1;
+    let span = iterable.span;
+    let value = std::mem::replace(iterable, Expr::new(ExprKind::Ident(name.clone()), span));
+    Some(Stmt::new(
+        StmtKind::VarDecl {
+            mutable: false,
+            name,
+            ty: Type::Infer,
+            value: Some(value),
+            onfail: None,
+        },
+        span,
     ))
+}
+
+/// An array literal of object literals takes its element type from the loop,
+/// a `const` cannot infer one; such a loop keeps its own diagnostic.
+fn holds_anonymous_object(expression: &Expr) -> bool {
+    matches!(&expression.kind, ExprKind::ArrayLit(elements)
+        if elements.iter().any(|element| matches!(element.kind, ExprKind::ObjectLit(_))))
+}
+
+fn is_place(expression: &Expr) -> bool {
+    match &expression.kind {
+        ExprKind::Ident(_) => true,
+        ExprKind::FieldAccess { object, .. } => is_place(object),
+        _ => false,
+    }
 }
 
 /// The value itself, unless it is a direct `await`, which the lowering

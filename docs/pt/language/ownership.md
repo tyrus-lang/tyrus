@@ -51,6 +51,26 @@ Você pode ter vários borrows imutáveis ou um borrow mutável, nunca ambos ao 
 
 Dentro de uma função `async` um empréstimo se comporta do mesmo jeito, com uma regra a mais: ele não pode continuar vivo num `await`. Segurar um através de uma suspensão é rejeitado, "borrow `b` of `a` crosses `await`", e é justamente isso que torna empréstimos baratos ali, já que a máquina de estados guarda os bytes emprestados no frame dela e não libera nenhum deles.
 
+### Escrevendo Através de uma Referência Mutável
+
+Um parâmetro ou binding `&mut T` aponta para o valor que ele empresta, então toda escrita através dele chega a esse valor: atribuir a ele, atribuir a um de seus campos ou elementos, chamar um método que modifica, como `push`, ou substituí-lo inteiro. Para isso o parâmetro não precisa de `mut`, já que `mut` só torna gravável a cópia própria da função. Um binding `&mut` é repassado como está, como em `transfer(account, 5)` dentro de uma função que recebeu `account: &mut Account`. Atribuir a um binding `&mut T` exige um valor do tipo `T`.
+
+<!-- @include: ../../.fragments/language/ownership/writing-through-a-mutable-reference.md -->
+
+Uma referência compartilhada `&T` só lê: escrever através dela é `E0384`, mesmo quando o parâmetro é declarado `mut`. Declare-a como `&mut T` e empreste o valor com `&mut` para alterá-lo.
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/writing-through-a-shared-reference.md -->
+:::
+
+Uma referência `&mut` precisa de um lugar onde escrever: uma variável, um campo ou um elemento. Emprestar o resultado de uma expressão, como uma chamada ou um ternário, é `E3316`. Guarde o valor em uma variável e empreste essa variável.
+
+Uma closure que só executa dentro da função que recebeu a referência, como uma associada a um `const` e chamada ali mesmo, escreve através dela como qualquer outro código. Uma closure que pode viver mais que a função, por ser retornada ou armazenada, não pode capturar uma referência `&mut`, o que é `E3317`:
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/mutable-reference-captured-by-a-closure.md -->
+:::
+
 ## Non-Lexical Lifetimes (NLL)
 
 O Tyrus implementa Non-Lexical Lifetimes (NLL). Em vez de manter os empréstimos ativos até a chave de fechamento do bloco léxico (`}`), o borrow checker constrói um Grafo de Fluxo de Controle (CFG) e utiliza análise de liveness retroativa (backward) para liberar empréstimos imediatamente após seu último uso real.

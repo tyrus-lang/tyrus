@@ -469,7 +469,19 @@ impl TypeChecker {
             for arg in args {
                 self.check_expr(arg);
             }
-            if !matches!(callee_ty, ValueType::Unknown | ValueType::Error) {
+            if let ValueType::Known(Type::Optional(inner)) = &callee_ty
+                && matches!(inner.as_ref(), Type::Function { .. })
+            {
+                self.error_with_help(
+                    "E0618",
+                    format!("`{callee}` may be absent, so it cannot be called directly"),
+                    Some(callee),
+                    vec![format!(
+                        "`{callee}` has type `{}`; check it first, as in `if ({callee}) {{ {callee}(...); }}`",
+                        Type::Optional(inner.clone())
+                    )],
+                );
+            } else if !matches!(callee_ty, ValueType::Unknown | ValueType::Error) {
                 self.error("E0618", format!("`{callee}` is not callable"), Some(callee));
             }
             return if matches!(callee_ty, ValueType::Unknown) {
@@ -556,6 +568,7 @@ impl TypeChecker {
                 .unwrap_or_else(|| self.check_expr(arg));
             let reported_specifically = self.diagnostics.len() > before;
             if let Some(expected) = expected {
+                self.require_mut_ref_place(expected, arg);
                 let label = format!("argument {} of `{callee}`", index + 1);
                 if !reported_specifically && !self.is_assignable(expected, &actual) {
                     if let Some((name, module)) = self.unimported_native_interface(expected) {
@@ -1032,11 +1045,17 @@ impl TypeChecker {
             });
             return self.check_test_assertion_method(method, method_span, args, expectation);
         }
-        let object_ty = match &object_ty {
-            ValueType::Known(Type::Union(variants)) => common_underlying_type(variants)
+        let object_ty = match object_ty {
+            ValueType::Known(Type::Union(variants)) => common_underlying_type(&variants)
                 .map(ValueType::Known)
-                .unwrap_or(object_ty),
-            _ => object_ty,
+                .unwrap_or(ValueType::Known(Type::Union(variants))),
+            // A method called on a reference runs on the value it points at;
+            // whether a mutating one is allowed follows the binding, which is
+            // writable through `&mut T` and read-only through `&T`.
+            ValueType::Known(Type::Ref(referent) | Type::MutRef(referent)) => {
+                ValueType::Known(*referent)
+            }
+            other => other,
         };
         let (object_ty, optional_receiver) = if optional {
             match object_ty {
@@ -1590,6 +1609,7 @@ impl TypeChecker {
                 match params.get(index) {
                     Some(expected) => {
                         let actual = self.check_expr_as(arg, expected);
+                        self.require_mut_ref_place(expected, arg);
                         self.span_stack.push(arg.span);
                         self.require_assignable(expected, &actual, method, "E0308");
                         self.span_stack.pop();

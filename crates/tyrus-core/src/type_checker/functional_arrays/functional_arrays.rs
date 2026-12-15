@@ -494,7 +494,9 @@ impl TypeChecker {
             params: parameters.to_vec(),
             ret: Box::new(return_type.clone()),
         };
+        self.array_callback_literal = matches!(callback.kind(), ExprKind::ArrowFn { .. });
         let actual = self.check_expr_as(callback, &expected);
+        self.array_callback_literal = false;
         let ValueType::Known(Type::Function {
             params: actual_parameters,
             ret,

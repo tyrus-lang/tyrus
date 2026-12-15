@@ -771,7 +771,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -1036,7 +1036,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -1271,7 +1271,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(crate) fn owned_stream_capability_expression(&self, expression: &Expr) -> bool {
         match expression.kind() {
             ExprKind::FieldAccess { object, field } => {
-                let Some(object_type) = self.expr_type_hint(object) else {
+                let Some(object_type) = self.referent_type_hint(object) else {
                     return false;
                 };
                 matches!(

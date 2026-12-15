@@ -28,7 +28,7 @@ impl<'ctx> Codegen<'ctx> {
         if method == "sort"
             && let ExprKind::Ident(name) = object.kind()
             && let Some(ownership) = self.async_frame_string_array_ownership(name)
-            && let Some(ref array_type @ Type::Array(ref element)) = self.expr_type_hint(object)
+            && let Some(ref array_type @ Type::Array(ref element)) = self.referent_type_hint(object)
             && matches!(transparent_codegen_type(element.as_ref()), Type::Str)
         {
             let slot = self
@@ -120,7 +120,7 @@ impl<'ctx> Codegen<'ctx> {
             return self.borrowed_array_view(slice, "functional_tuple_view");
         }
         let array_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .ok_or_else(|| "error: cannot infer array receiver type".to_string())?;
         let Type::Array(element) = transparent_codegen_type(&array_type) else {
             return Err(format!(

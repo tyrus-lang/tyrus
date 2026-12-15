@@ -189,35 +189,22 @@ impl Codegen<'_> {
             }
             if let StmtKind::ArrayDestructure {
                 bindings, value, ..
+            }
+            | StmtKind::ObjectDestructure {
+                bindings, value, ..
             } = stmt.kind()
-                && let Some(Type::Tuple(elements)) = self
-                    .expr_type_hint(value)
-                    .map(|ty| self.resolve_type(&ty))
-                    .map(|ty| transparent_codegen_type(&ty).clone())
             {
-                for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
-                    let resolved = self.resolve_type(element_ty);
-                    let channel_endpoint = matches!(
-                        transparent_codegen_type(&resolved),
-                        Type::Apply { name, args }
-                            if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
-                    );
-                    if !resolved.is_copy() && !channel_endpoint {
-                        return Err(format!(
-                            "error: async frame storage for tuple-destructured local `{}` of type `{resolved}` is not implemented yet",
-                            binding.name
-                        ));
+                for (name, resolved, storage) in
+                    self.async_destructure_frame_locals(stmt, bindings, value, frame_locals)?
+                {
+                    if after_last_suspension && resolved.is_copy() {
+                        continue;
                     }
                     if !frame_locals
                         .iter()
-                        .any(|(local_name, _, _)| local_name == &binding.name)
+                        .any(|(local_name, _, _)| local_name == &name)
                     {
-                        let storage = if channel_endpoint {
-                            AsyncLocalStorage::OwnedValue
-                        } else {
-                            AsyncLocalStorage::None
-                        };
-                        frame_locals.push((binding.name.clone(), resolved, storage));
+                        frame_locals.push((name, resolved, storage));
                     }
                 }
             }
@@ -268,20 +255,7 @@ impl Codegen<'_> {
                     continue;
                 }
                 let element_type = self
-                    .expr_type_hint(iterable)
-                    .or_else(|| {
-                        let ExprKind::Ident(iterable_name) = iterable.kind() else {
-                            return None;
-                        };
-                        frame_locals
-                            .iter()
-                            .find(|(local_name, _, _)| local_name == iterable_name)
-                            .map(|(_, ty, _)| ty.clone())
-                    })
-                    .and_then(|ty| match transparent_codegen_type(&ty) {
-                        Type::Array(element) => Some(self.resolve_type(element)),
-                        _ => None,
-                    })
+                    .for_of_element_type(iterable, frame_locals)
                     .ok_or_else(|| {
                         format!("error: async for...of binding `{name}` requires an array iterable")
                     })?;
@@ -296,24 +270,87 @@ impl Codegen<'_> {
         Ok(())
     }
 
+    /// The frame slots of a destructuring. A binding of a `Copy` element holds
+    /// its own value; a binding of anything else is a view when the source is a
+    /// binding or a field path, which keeps owning the element exactly as in a
+    /// synchronous destructuring, and an owned clone the frame releases when the
+    /// source is a temporary, which is gone once the statement ends.
+    fn async_destructure_frame_locals(
+        &self,
+        stmt: &Stmt,
+        bindings: &[DestructureBinding],
+        value: &Expr,
+        frame_locals: &[(String, Type, AsyncLocalStorage)],
+    ) -> Result<Vec<(String, Type, AsyncLocalStorage)>, String> {
+        let object = matches!(stmt.kind(), StmtKind::ObjectDestructure { .. });
+        let typed = if object && self.is_process_env(value) {
+            self.top_level_destructure_bindings(stmt.kind())?
+        } else {
+            let Some(source_type) = self
+                .frame_expr_type(value, frame_locals)
+                .map(|ty| self.resolve_type(&ty))
+            else {
+                return Ok(Vec::new());
+            };
+            self.destructure_binding_types(bindings, &source_type, object)?
+        };
+        let borrowed_source = async_iterable_place(value) && !self.is_process_env(value);
+        let mut locals = Vec::with_capacity(typed.len());
+        for (name, resolved) in typed {
+            let channel_endpoint = matches!(
+                transparent_codegen_type(&resolved),
+                Type::Apply { name, args }
+                    if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
+            );
+            let storage = if resolved.is_copy() || (borrowed_source && !channel_endpoint) {
+                AsyncLocalStorage::None
+            } else if channel_endpoint || self.async_owned_value_supported(&resolved) {
+                AsyncLocalStorage::OwnedValue
+            } else {
+                return Err(format!(
+                    "error: async frame storage for destructured local `{name}` of type `{resolved}` is not implemented yet"
+                ));
+            };
+            locals.push((name, resolved, storage));
+        }
+        Ok(locals)
+    }
+
     fn for_of_element_type(
         &self,
         iterable: &Expr,
         frame_locals: &[(String, Type, AsyncLocalStorage)],
     ) -> Option<Type> {
-        self.expr_type_hint(iterable)
-            .or_else(|| {
-                let ExprKind::Ident(iterable_name) = iterable.kind() else {
-                    return None;
-                };
-                frame_locals
-                    .iter()
-                    .find(|(local_name, _, _)| local_name == iterable_name)
-                    .map(|(_, ty, _)| ty.clone())
-            })
-            .and_then(|ty| match transparent_codegen_type(&ty) {
-                Type::Array(element) => Some(self.resolve_type(element)),
-                _ => None,
-            })
+        let iterable_type = self.frame_expr_type(iterable, frame_locals)?;
+        match transparent_codegen_type(&iterable_type) {
+            Type::Array(element) => Some(self.resolve_type(element)),
+            _ => None,
+        }
+    }
+
+    /// Types an expression while the frame is still being laid out, when a
+    /// binding of an outer `for...of` is known only to the frame: a nested
+    /// loop over `column.cards` has to see `column` before it is declared.
+    fn frame_expr_type(
+        &self,
+        expr: &Expr,
+        frame_locals: &[(String, Type, AsyncLocalStorage)],
+    ) -> Option<Type> {
+        if let Some(ty) = self.expr_type_hint(expr) {
+            return Some(ty);
+        }
+        match expr.kind() {
+            ExprKind::Ident(name) => frame_locals
+                .iter()
+                .rev()
+                .find(|(local_name, _, _)| local_name == name)
+                .map(|(_, ty, _)| ty.clone()),
+            ExprKind::FieldAccess { object, field } => {
+                let object_type = self.frame_expr_type(object, frame_locals)?;
+                let object_type = self.resolve_type(&object_type);
+                self.field_type_on(&object_type, field)
+            }
+            _ => None,
+        }
     }
 }

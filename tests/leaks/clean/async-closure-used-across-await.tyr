@@ -1,0 +1,45 @@
+// A synchronous closure declared in an async function and called after an
+// `await` used to keep its environment on the stack of the segment that built
+// it, which is gone once the function suspends: the call read garbage. Its
+// environment now lives on the heap and is released with the frame, whether it
+// captures a parameter, a local string or a Copy value.
+const tick = async (): Promise<void> => {};
+
+const apply = (callback: (value: i32) => i32, value: i32): i32 => callback(value);
+
+const measureWord = async (word: string): Promise<i32> => {
+    const measure = (): i32 => word.length as i32;
+    await tick();
+    return measure();
+};
+
+const doubled = async (count: i32): Promise<i32> => {
+    const twice = (): i32 => count * 2;
+    await tick();
+    return twice();
+};
+
+const localText = async (round: i32): Promise<i32> => {
+    const word = "abcd".repeat((round % 3) as usize);
+    const measure = (): i32 => word.length as i32;
+    await tick();
+    return measure();
+};
+
+const main = async (): Promise<void> => {
+    let total = 0;
+    for (let round = 0; round < 200; round += 1) {
+        total += await measureWord("abc".repeat(2));
+        total += await doubled(round % 5);
+        total += await localText(round);
+        const factor = round % 3;
+        const scaled = async (): Promise<i32> => {
+            const own = factor;
+            const scale = (value: i32): i32 => value * own;
+            await tick();
+            return apply(scale, 2);
+        };
+        total += await scaled();
+    }
+    print(total);
+};

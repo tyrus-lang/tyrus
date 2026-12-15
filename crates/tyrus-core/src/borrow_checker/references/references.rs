@@ -64,28 +64,33 @@ impl BorrowChecker {
                 self.collect_reference_origins(index, origins);
             }
             ExprKind::Unwrap(inner)
-            | ExprKind::Not(inner)
-            | ExprKind::Neg(inner)
-            | ExprKind::BitNot(inner)
-            | ExprKind::Typeof(inner)
             | ExprKind::Spread(inner)
             | ExprKind::TypeAssert { value: inner, .. }
-            | ExprKind::Is { expr: inner, .. }
             | ExprKind::ConstAssert(inner)
             | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
             | ExprKind::PostfixDecr(inner) => self.collect_reference_origins(inner, origins),
-            ExprKind::BinOp { left, right, .. } => {
+            ExprKind::BinOp {
+                op: BinOp::NullCoalesce,
+                left,
+                right,
+            } => {
                 self.collect_reference_origins(left, origins);
                 self.collect_reference_origins(right, origins);
             }
-            ExprKind::ChainedComparison { terms, .. } => {
-                for term in terms {
-                    self.collect_reference_origins(term, origins);
-                }
-            }
+            // Each of these computes a number, a string or a boolean of its
+            // own, whatever its operands borrow.
+            ExprKind::BinOp { .. }
+            | ExprKind::ChainedComparison { .. }
+            | ExprKind::TemplateLit(_)
+            | ExprKind::Not(_)
+            | ExprKind::Neg(_)
+            | ExprKind::BitNot(_)
+            | ExprKind::Typeof(_)
+            | ExprKind::Is { .. }
+            | ExprKind::In { .. } => {}
             ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     self.collect_reference_origins(left, origins);
@@ -100,14 +105,10 @@ impl BorrowChecker {
                     }
                 }
             }
-            ExprKind::TemplateLit(parts) => {
-                for part in parts {
-                    if let TemplatePart::Expr(expr, _) = part {
-                        self.collect_reference_origins(expr, origins);
-                    }
+            ExprKind::FnCall { callee, args, .. } => {
+                if self.call_returns_no_reference(callee) {
+                    return;
                 }
-            }
-            ExprKind::FnCall { args, .. } => {
                 for arg in args {
                     self.collect_reference_origins(arg, origins);
                 }
@@ -139,10 +140,6 @@ impl BorrowChecker {
                 self.collect_reference_origins(then_expr, origins);
                 self.collect_reference_origins(else_expr, origins);
             }
-            ExprKind::In { key, object } => {
-                self.collect_reference_origins(key, origins);
-                self.collect_reference_origins(object, origins);
-            }
             ExprKind::Range { start, end, .. } => {
                 self.collect_reference_origins(start, origins);
                 self.collect_reference_origins(end, origins);
@@ -168,6 +165,54 @@ impl BorrowChecker {
             | ExprKind::Null
             | ExprKind::None
             | ExprKind::Topic => {}
+        }
+    }
+
+    /// A call whose declared result has no room for a reference ends every
+    /// borrow of its arguments when it returns.
+    fn call_returns_no_reference(&self, callee: &str) -> bool {
+        let ty = match self.lookup(callee) {
+            Some(var) => Some(&var.ty),
+            None => self.resolved_bindings.get(callee),
+        };
+        let mut ty = match ty {
+            Some(ty) => transparent_borrow_type(ty),
+            None => return false,
+        };
+        if let Type::Throws { function, .. } = ty {
+            ty = function;
+        }
+        matches!(ty, Type::Function { ret, .. } if !self.may_hold_reference(ret, &mut HashSet::default()))
+    }
+
+    /// Whether a value of `ty` could carry a reference. A type this checker
+    /// cannot see into, such as a type parameter or a closure, could.
+    fn may_hold_reference(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Str | Type::Void | Type::Lit(_) => false,
+            Type::Function { .. } => true,
+            ty if ty.is_copy() => false,
+            Type::Array(inner) | Type::Optional(inner) | Type::Readonly(inner) => {
+                self.may_hold_reference(inner, seen)
+            }
+            Type::Tuple(elements) | Type::Union(elements) => elements
+                .iter()
+                .any(|element| self.may_hold_reference(element, seen)),
+            Type::Map(key, value) => {
+                self.may_hold_reference(key, seen) || self.may_hold_reference(value, seen)
+            }
+            Type::Set(element) => self.may_hold_reference(element, seen),
+            Type::Result { success, error } => {
+                self.may_hold_reference(success, seen) || self.may_hold_reference(error, seen)
+            }
+            Type::Named(name) => match self.interface_fields.get(name) {
+                Some(fields) if seen.insert(name.clone()) => fields
+                    .iter()
+                    .any(|field| self.may_hold_reference(&field.ty, seen)),
+                Some(_) => false,
+                None => !self.enum_namespaces.contains(name),
+            },
+            _ => true,
         }
     }
 

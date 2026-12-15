@@ -21,6 +21,22 @@ impl<'ctx> Codegen<'ctx> {
                         "error: compound assignment for mutable async string local `{name}` does not have ownership-safe lowering yet"
                     ));
                 }
+                if mutable_string_ownership.is_some() && matches!(op, AssignOp::AddAssign) {
+                    let concatenation = Expr::synthetic(ExprKind::BinOp {
+                        op: BinOp::Add,
+                        left: Box::new(Expr::synthetic(ExprKind::Ident(name.clone()))),
+                        right: Box::new(value.clone()),
+                    });
+                    let assignment = Stmt::new(
+                        StmtKind::Assign {
+                            name: name.clone(),
+                            op: AssignOp::Assign,
+                            value: concatenation,
+                        },
+                        stmt.span,
+                    );
+                    return self.emit_assignment_stmt(&assignment, fn_val);
+                }
                 if mutable_string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
                     return Err(format!(
                         "error: compound assignment for mutable string local `{name}` does not have ownership-safe lowering yet"
@@ -46,6 +62,25 @@ impl<'ctx> Codegen<'ctx> {
                     .load_var(name)
                     .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
                 let resolved_target = transparent_codegen_type(&target_ty).clone();
+                if let Type::MutRef(referent) = &target_ty
+                    && !resolved_target.is_copy()
+                {
+                    // The place keeps the value, so a compound result is stored
+                    // as an owned value too, not as the temporary it is here.
+                    let compound = assign_op_binop(op).map(|op| {
+                        Expr::synthetic(ExprKind::BinOp {
+                            op,
+                            left: Box::new(Expr::synthetic(ExprKind::Ident(name.clone()))),
+                            right: Box::new(value.clone()),
+                        })
+                    });
+                    return self.emit_write_through_mut_ref(
+                        fn_val,
+                        ptr,
+                        referent,
+                        compound.as_ref().unwrap_or(value),
+                    );
+                }
                 if let Type::Union(variants) = &resolved_target {
                     if !matches!(op, AssignOp::Assign) {
                         return Err(

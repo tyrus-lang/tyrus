@@ -278,7 +278,7 @@ impl BorrowChecker {
                         self.error(format!("error: use of moved value: `{callee}`"));
                     } else if var.availability == Availability::Dropped {
                         self.error(format!("error: use of dropped value: `{callee}`"));
-                    } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. })
+                    } else if !callable_binding_type(&var.ty)
                         && !matches!(
                             var.ty,
                             Type::Apply { ref name, .. } if matches!(name.as_str(), "__TyrusWebResource" | "__TyrusWebTask")
@@ -699,5 +699,16 @@ impl BorrowChecker {
             | ExprKind::None
             | ExprKind::Topic => {}
         }
+    }
+}
+
+/// A binding the type checker lets a call go through: a function, or an
+/// optional one the call site has narrowed (`if (callback) callback();`), which
+/// only the type checker tracks.
+fn callable_binding_type(ty: &Type) -> bool {
+    match ty {
+        Type::Function { .. } | Type::Throws { .. } => true,
+        Type::Optional(inner) => callable_binding_type(inner),
+        _ => false,
     }
 }

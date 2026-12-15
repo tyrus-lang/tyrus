@@ -78,6 +78,18 @@ impl<'ctx> Codegen<'ctx> {
                     Some(hint) if matches!(ty, Type::Infer) => self.resolve_type(&hint),
                     _ => self.resolve_binding_type(ty, Some(value))?,
                 };
+                // Without an annotation the hint names the borrowed type itself.
+                let ty = match value.kind() {
+                    ExprKind::Borrow { mutable: true, .. } if !matches!(ty, Type::MutRef(_)) => {
+                        Type::MutRef(Box::new(ty))
+                    }
+                    _ => ty,
+                };
+                if self.binds_mut_ref_alias(name, &ty, value) {
+                    let referent = self.emit_mut_ref_argument(value)?.into_pointer_value();
+                    self.store_var(name, referent, ty);
+                    return Ok(());
+                }
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type(&variants);
                     let alloca = self
@@ -122,6 +134,7 @@ impl<'ctx> Codegen<'ctx> {
                         .map_or_else(|| self.entry_alloca(llvm_ty, name), Ok)?;
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
+                    let val = self.copy_field_read_through_reference(name, value, val, &ty)?;
                     self.take_field_moved_by_declaration(name, value, val, &ty)?;
                     if *mutable
                         && matches!(transparent_codegen_type(&ty), Type::Str)

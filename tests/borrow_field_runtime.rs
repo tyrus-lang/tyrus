@@ -224,3 +224,250 @@ function main(): void {
         "the refusal does not offer the borrow: {stderr}"
     );
 }
+
+#[test]
+fn writes_through_a_mut_reference_parameter_reach_the_caller() {
+    let project = BorrowProject::new(
+        r#"
+interface User {
+    name: string;
+    age: i32;
+}
+
+const bump = (n: &mut i32): void => {
+    n += 1;
+};
+
+const setFirst = (values: &mut i32[]): void => {
+    values[0] = 40;
+};
+
+const rename = (user: &mut User): void => {
+    user.name = `${user.name}!`;
+    user.age += 1;
+    bump(&mut user.age);
+};
+
+const forward = (user: &mut User): void => {
+    rename(user);
+};
+
+const main = (): void => {
+    let count: i32 = 1;
+    bump(&mut count);
+    bump(&mut count);
+    print(count);
+    let values: i32[] = [1, 2];
+    setFirst(&mut values);
+    print(values[0]);
+    let user: User = { name: "ana", age: 30 };
+    rename(&mut user);
+    forward(&mut user);
+    print(user.name);
+    print(user.age);
+    const double = (value: &mut i32): void => {
+        value *= 2;
+    };
+    double(&mut count);
+    print(count);
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "3\n40\nana!!\n34\n6\n");
+}
+
+#[test]
+fn a_mut_reference_replaces_grows_and_aliases_the_borrowed_value() {
+    let project = BorrowProject::new(
+        r#"
+interface Account {
+    owner: string;
+    tags: string[];
+}
+
+const append = (names: &mut string[]): void => {
+    names.push("z");
+};
+
+const reset = (account: &mut Account): void => {
+    account = { owner: "reset", tags: ["fresh"] };
+};
+
+const apply = (step: (n: &mut i32) => void, n: &mut i32): void => {
+    step(n);
+};
+
+const twice = (n: &mut i32): void => {
+    n *= 2;
+};
+
+const main = (): void => {
+    let names: string[] = ["a"];
+    append(&mut names);
+    print(names.length);
+    let account: Account = { owner: "old", tags: [] };
+    reset(&mut account);
+    print(account.owner);
+    print(account.tags[0]);
+    let total: i32 = 5;
+    const alias: &mut i32 = &mut total;
+    alias += 5;
+    print(total);
+    apply(twice, &mut total);
+    print(total);
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "2\nreset\nfresh\n10\n20\n");
+}
+
+#[test]
+fn methods_operators_and_closures_reach_the_borrowed_value() {
+    let project = BorrowProject::new(
+        r#"
+interface Counter {
+    value: i32;
+    step: (n: &mut i32) => void;
+}
+
+const record = (seen: &mut Map<string, i32>, ids: &mut Set<i32>): void => {
+    seen.set("b", 7);
+    ids.add(9);
+};
+
+const known = (seen: &Map<string, i32>, ids: &Set<i32>): boolean => seen.has("b") && ids.has(9);
+
+const shout = (text: &mut string): void => {
+    text += "!";
+    text = text.toUpperCase();
+};
+
+const orZero = (value: &i32?): i32 => value ?? 0;
+
+const takeLast = (names: &mut string[]): string => {
+    names.push("k".repeat(3));
+    return names.pop() ?? "none";
+};
+
+const twice = (n: &mut i32): void => {
+    n *= 2;
+};
+
+const makeStep = (): ((n: &mut i32) => void) => twice;
+
+const main = (): void => {
+    let seen: Map<string, i32> = Map<string, i32>();
+    let ids: Set<i32> = Set<i32>();
+    record(&mut seen, &mut ids);
+    print(known(&seen, &ids));
+    let text: string = "ab".repeat(2);
+    shout(&mut text);
+    print(text);
+    let limit: i32?;
+    print(orZero(&limit));
+    limit = 5;
+    print(orZero(&limit));
+    let names: string[] = ["a", "b"];
+    print(takeLast(&mut names));
+    print(names.join(","));
+    let counter: Counter = { value: 3, step: twice };
+    let total: i32 = 4;
+    counter.step(&mut total);
+    makeStep()(&mut total);
+    const alias = &mut total;
+    alias += 1;
+    const add = (): void => { total += 1; };
+    add();
+    print(total);
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "true\nABAB!\n0\n5\nkkk\na,b\n18\n");
+}
+
+#[test]
+fn replacing_a_field_leaves_the_binding_it_was_copied_from_untouched() {
+    let project = BorrowProject::new(
+        r#"
+interface User {
+    name: string;
+    tags: string[];
+}
+
+const rename = (user: &mut User): void => {
+    user.name = "y".repeat(2);
+};
+
+const main = (): void => {
+    const base = "z".repeat(4);
+    let first: User = { name: base, tags: [base] };
+    first.name = "b".repeat(2);
+    let second: User = { name: base, tags: [] };
+    rename(&mut second);
+    let third: User = { ...first, name: "k" };
+    third.tags.push("t".repeat(2));
+    print(first.name);
+    print(second.name);
+    print(third.tags.join(","));
+    print(first.tags.join(","));
+    print(base);
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "bb\nyy\nzzzz,tt\nzzzz\nzzzz\n");
+}
+
+#[test]
+fn a_field_read_through_a_mut_reference_stays_in_the_caller() {
+    let project = BorrowProject::new(
+        r#"
+interface User {
+    name: string;
+}
+
+const peek = (user: &mut User): string => {
+    const old = user.name;
+    return old;
+};
+
+const swap = (user: &mut User): string => {
+    const old = user.name;
+    user.name = "n".repeat(3);
+    return old;
+};
+
+const firstLength = (values: &i32[]): i32 => values[0];
+
+const measured = (): i32 => {
+    const values: i32[] = [4];
+    return firstLength(&values) + 1;
+};
+
+const main = (): void => {
+    let user: User = { name: "o".repeat(3) };
+    print(peek(&mut user));
+    print(user.name);
+    print(swap(&mut user));
+    print(user.name);
+    const part = "k".repeat(2);
+    let text: string = "a";
+    for (let round: i32 = 0; round < 2; round += 1) {
+        text += part;
+    }
+    print(text);
+    print(part);
+    let total: i32 = 0;
+    for (let round: i32 = 0; round < 2; round += 1) {
+        const values: i32[] = [round + 1];
+        total += firstLength(&values);
+    }
+    print(total);
+    print(measured());
+};
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "ooo\nooo\nooo\nnnn\nakkkk\nkk\n3\n5\n"
+    );
+}

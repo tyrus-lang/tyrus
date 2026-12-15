@@ -19,12 +19,52 @@ impl<'ctx> Codegen<'ctx> {
         let array_type = self
             .expr_type_hint(value)
             .ok_or_else(|| "error: cannot infer array type for destructure".to_string())?;
-        let element_types: Vec<Type> = match transparent_codegen_type(&array_type) {
+        self.destructure_binding_types(bindings, &array_type, false)
+    }
+
+    /// The bindings a destructuring of a value of `source_type` declares,
+    /// each with the type it is stored as.
+    pub(crate) fn destructure_binding_types(
+        &self,
+        bindings: &[DestructureBinding],
+        source_type: &Type,
+        object: bool,
+    ) -> Result<Vec<(String, Type)>, String> {
+        if object {
+            let Type::Named(name) = transparent_codegen_type(source_type) else {
+                return Err(format!(
+                    "error: cannot destructure non-object type `{source_type}`"
+                ));
+            };
+            let interface = self
+                .interfaces
+                .get(name.as_str())
+                .cloned()
+                .unwrap_or_default();
+            return bindings
+                .iter()
+                .map(|binding| {
+                    let field = interface
+                        .iter()
+                        .find(|candidate| {
+                            candidate.name == crate::core::source_binding_name(&binding.name)
+                        })
+                        .ok_or_else(|| {
+                            format!("error: type `{name}` has no field `{}`", binding.name)
+                        })?;
+                    Ok((
+                        binding.name.clone(),
+                        self.resolve_type(&field_storage_type(field)),
+                    ))
+                })
+                .collect();
+        }
+        let element_types: Vec<Type> = match transparent_codegen_type(source_type) {
             Type::Tuple(elements) => elements.clone(),
             Type::Array(element) => vec![element.as_ref().clone(); bindings.len()],
             _ => {
                 return Err(format!(
-                    "error: cannot destructure non-array type `{array_type}`"
+                    "error: cannot destructure non-array type `{source_type}`"
                 ));
             }
         };
@@ -58,31 +98,7 @@ impl<'ctx> Codegen<'ctx> {
         let object_type = self
             .expr_type_hint(value)
             .ok_or_else(|| "error: cannot infer object type for destructure".to_string())?;
-        let Type::Named(name) = transparent_codegen_type(&object_type) else {
-            return Err(format!(
-                "error: cannot destructure non-object type `{object_type}`"
-            ));
-        };
-        let interface = self
-            .interfaces
-            .get(name.as_str())
-            .cloned()
-            .unwrap_or_default();
-        bindings
-            .iter()
-            .map(|binding| {
-                let field = interface
-                    .iter()
-                    .find(|candidate| candidate.name == binding.name)
-                    .ok_or_else(|| {
-                        format!("error: type `{name}` has no field `{}`", binding.name)
-                    })?;
-                Ok((
-                    binding.name.clone(),
-                    self.resolve_type(&field_storage_type(field)),
-                ))
-            })
-            .collect()
+        self.destructure_binding_types(bindings, &object_type, true)
     }
 
     fn top_level_destructure_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
@@ -92,6 +108,27 @@ impl<'ctx> Codegen<'ctx> {
         self.module
             .get_global(name)
             .map(|global| global.as_pointer_value())
+    }
+
+    /// Where a destructured binding lives: the module global of a top-level
+    /// destructuring, the async frame slot of one in a resumable function, whose
+    /// previous value a loop iteration releases first, or a stack slot.
+    fn destructure_binding_slot(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        ty: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        if let Some(global) = self.top_level_destructure_slot(name) {
+            return Ok(global);
+        }
+        if let Some((slot, _)) = self.async_frame_slot(name) {
+            self.clear_async_frame_local_before_store(function, name, slot, ty)?;
+            return Ok(slot);
+        }
+        self.builder
+            .build_alloca(self.llvm_type(ty), name)
+            .map_err(|error| error.to_string())
     }
 
     pub(super) fn emit_destructure_stmt(
@@ -145,23 +182,10 @@ impl<'ctx> Codegen<'ctx> {
                             .builder
                             .build_extract_value(tuple, index as u32, &binding.name)
                             .map_err(|error| error.to_string())?;
-                        let slot = self
-                            .top_level_destructure_slot(&binding.name)
-                            .or_else(|| self.async_frame_slot(&binding.name).map(|(slot, _)| slot))
-                            .map_or_else(
-                                || {
-                                    self.builder
-                                        .build_alloca(self.llvm_type(&resolved_ty), &binding.name)
-                                        .map_err(|error| error.to_string())
-                                },
-                                Ok,
-                            )?;
-                        self.clear_async_frame_local_before_store(
-                            fn_val,
-                            &binding.name,
-                            slot,
-                            &resolved_ty,
-                        )?;
+                        let slot =
+                            self.destructure_binding_slot(fn_val, &binding.name, &resolved_ty)?;
+                        // A frame-owned element comes from a temporary tuple,
+                        // which nothing else owns: the slot takes it over.
                         self.builder.build_store(slot, value).unwrap();
                         self.store_var(&binding.name, slot, resolved_ty.clone());
                         if index == 0 && is_resource_call {
@@ -215,20 +239,18 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_load(element_llvm, slot, &binding.name)
                         .map_err(|e| e.to_string())?;
-                    let alloca = match self.top_level_destructure_slot(&binding.name) {
-                        Some(global) => global,
-                        None => self
-                            .builder
-                            .build_alloca(element_llvm, &binding.name)
-                            .unwrap(),
-                    };
-                    if clones_elements {
+                    let alloca =
+                        self.destructure_binding_slot(fn_val, &binding.name, &resolved_element)?;
+                    let frame_owned = self.async_frame_owns_value(&binding.name);
+                    if clones_elements || frame_owned {
                         self.emit_async_clone_value_into(alloca, val, &resolved_element)?;
                     } else {
                         self.builder.build_store(alloca, val).unwrap();
                     }
                     self.store_var(&binding.name, alloca, resolved_element.clone());
-                    if clones_elements {
+                    if frame_owned {
+                        self.mark_async_frame_value_initialized(&binding.name, true);
+                    } else if clones_elements {
                         self.mark_owned_synchronous_value(&binding.name);
                     }
                 }
@@ -248,22 +270,22 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 if self.is_process_env(value) {
                     for binding in bindings {
-                        let ty = self.env_declared_type(&binding.name).ok_or_else(|| {
+                        let variable = crate::core::source_binding_name(&binding.name);
+                        let ty = self.env_declared_type(variable).ok_or_else(|| {
                             format!(
                                 "internal: env variable `{}` missing from the env schema",
                                 binding.name
                             )
                         })?;
-                        let value = self.emit_env_get(&binding.name, &ty)?;
+                        let value = self.emit_env_get(variable, &ty)?;
                         let resolved_ty = self.resolve_type(&ty);
-                        let llvm_ty = self.llvm_type(&resolved_ty);
-                        let alloca = match self.top_level_destructure_slot(&binding.name) {
-                            Some(global) => global,
-                            None => self.builder.build_alloca(llvm_ty, &binding.name).unwrap(),
-                        };
+                        let alloca =
+                            self.destructure_binding_slot(fn_val, &binding.name, &resolved_ty)?;
                         self.builder.build_store(alloca, value).unwrap();
                         self.store_var(&binding.name, alloca, resolved_ty.clone());
-                        if matches!(resolved_ty, Type::Str) {
+                        if self.async_frame_owns_value(&binding.name) {
+                            self.mark_async_frame_value_initialized(&binding.name, true);
+                        } else if matches!(resolved_ty, Type::Str) {
                             self.mark_owned_synchronous_value(&binding.name);
                         }
                     }
@@ -289,7 +311,9 @@ impl<'ctx> Codegen<'ctx> {
                 for binding in bindings {
                     let index = interface
                         .iter()
-                        .position(|candidate| candidate.name == binding.name)
+                        .position(|candidate| {
+                            candidate.name == crate::core::source_binding_name(&binding.name)
+                        })
                         .ok_or_else(|| {
                             format!("error: type `{name}` has no field `{}`", binding.name)
                         })?;
@@ -299,22 +323,22 @@ impl<'ctx> Codegen<'ctx> {
                         .map_err(|e| e.to_string())?;
                     let field_ty = field_storage_type(&interface[index]);
                     let resolved_ty = self.resolve_type(&field_ty);
-                    let llvm_ty = self.llvm_type(&resolved_ty);
-                    let alloca = match self.top_level_destructure_slot(&binding.name) {
-                        Some(global) => global,
-                        None => self.builder.build_alloca(llvm_ty, &binding.name).unwrap(),
-                    };
+                    let alloca =
+                        self.destructure_binding_slot(fn_val, &binding.name, &resolved_ty)?;
                     let clones_field = object_plan.is_some()
                         && self.async_results.is_empty()
                         && !resolved_ty.is_copy()
                         && self.async_owned_value_supported(&resolved_ty);
-                    if clones_field {
+                    let frame_owned = self.async_frame_owns_value(&binding.name);
+                    if clones_field || frame_owned {
                         self.emit_async_clone_value_into(alloca, field_val, &resolved_ty)?;
                     } else {
                         self.builder.build_store(alloca, field_val).unwrap();
                     }
                     self.store_var(&binding.name, alloca, resolved_ty);
-                    if clones_field {
+                    if frame_owned {
+                        self.mark_async_frame_value_initialized(&binding.name, true);
+                    } else if clones_field {
                         self.mark_owned_synchronous_value(&binding.name);
                     }
                 }

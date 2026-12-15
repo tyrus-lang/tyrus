@@ -237,3 +237,6 @@
 | `E3312` | Invalid compression level | Validation |
 | `E3313` | JSX accessibility issue | Validation |
 | `E3314` | Top-level call to the entry point `main` | Control flow |
+| `E3315` | Optional call | Parse |
+| `E3316` | `&mut` reference without a place | Ownership |
+| `E3317` | `&mut` reference captured by a closure that may outlive it | Ownership |

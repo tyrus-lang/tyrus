@@ -9,7 +9,7 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientResponse")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientResponse")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let response = self.emit_expr(object)?.into_pointer_value();
@@ -159,7 +159,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientStreamResponse")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientStreamResponse")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let response = self.emit_expr(object)?.into_pointer_value();
@@ -253,7 +253,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let listener = self.emit_expr(object)?.into_pointer_value();
@@ -316,7 +316,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "UdpSocket")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "UdpSocket")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let socket = self.emit_expr(object)?.into_pointer_value();

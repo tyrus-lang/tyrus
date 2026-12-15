@@ -1,0 +1,59 @@
+// Loop shapes that suspend inside their body: a loop over a field of the
+// parameter, a loop nested in another over a field of the outer binding, an
+// array produced by a call or written as a literal, a compound assignment of
+// an awaited value and an `onfail` that continues. The arrays are views or
+// frame-owned temporaries, and none may leak nor be released twice.
+interface Column {
+    title: string;
+    cards: string[];
+}
+
+const measure = async (text: string): Promise<i32> => text.length as i32;
+
+const label = async (text: string): Promise<string> => text.repeat(2);
+
+const parse = async (text: string): Promise<Result<i32, string>> => {
+    if (text.length === 0) {
+        return Err("empty".repeat(2));
+    }
+    return Ok(text.length as i32);
+};
+
+const columns = (round: i32): Column[] => [
+    { title: "todo".repeat(2), cards: ["a".repeat(3), "b".repeat((round % 3) as usize)] },
+    { title: "done".repeat(2), cards: [] },
+];
+
+const walk = async (board: Column[]): Promise<i32> => {
+    let total = 0;
+    for (const column of board) {
+        total += await measure(column.title);
+        for (const card of column.cards) {
+            const size = await parse(card) onfail {
+                continue;
+            };
+            total += size;
+        }
+    }
+    return total;
+};
+
+const iterate = async (round: i32): Promise<i32> => {
+    let total = await walk(columns(round));
+    for (const column of columns(round)) {
+        const text = await label(column.title);
+        total += text.length as i32;
+    }
+    for (const word of ["x".repeat(2), "y".repeat(3)]) {
+        total -= await measure(word);
+    }
+    return total;
+};
+
+const main = async (): Promise<void> => {
+    let sum = 0;
+    for (let round = 0; round < 200; round += 1) {
+        sum += await iterate(round);
+    }
+    print(sum);
+};

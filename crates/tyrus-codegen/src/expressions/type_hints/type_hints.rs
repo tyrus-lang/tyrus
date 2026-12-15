@@ -93,6 +93,16 @@ impl Codegen<'_> {
         Some(if narrowed { inner } else { declared })
     }
 
+    /// The type an operation on `expr` acts on: a method or an operator reads
+    /// through a `&T` or `&mut T`, so the reference itself is left out.
+    pub(crate) fn referent_type_hint(&self, expr: &Expr) -> Option<Type> {
+        let mut ty = self.expr_type_hint(expr)?;
+        while let Type::Ref(inner) | Type::MutRef(inner) = ty {
+            ty = *inner;
+        }
+        Some(ty)
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         if let ExprKind::Borrow {
@@ -624,7 +634,7 @@ impl Codegen<'_> {
                 | BinOp::Neq
                 | BinOp::And
                 | BinOp::Or => Some(Type::Bool),
-                BinOp::NullCoalesce => match self.expr_type_hint(left) {
+                BinOp::NullCoalesce => match self.referent_type_hint(left) {
                     Some(Type::Optional(inner)) => Some(*inner),
                     other => other.or_else(|| self.expr_type_hint(right)),
                 },

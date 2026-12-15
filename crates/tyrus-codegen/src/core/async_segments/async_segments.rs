@@ -2297,6 +2297,8 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: async codegen requires a `Promise<T>` return type".to_string());
         };
         let payload_type = self.resolve_type(payload_type);
+        let renamed_body = super::async_shadowing::rename_async_shadowed_locals(params, body);
+        let body = renamed_body.as_slice();
         let previous_prescan = std::mem::take(&mut self.async_prescan_types);
         for param in params {
             if let ParamPattern::Name(storage_name) = &param.pattern {

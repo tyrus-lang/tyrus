@@ -1506,6 +1506,32 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// A declaration that reads a field through a reference copies it, because
+    /// the value still belongs to whoever lent it.
+    fn copy_field_read_through_reference(
+        &mut self,
+        binding: &str,
+        value: &Expr,
+        val: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let declared = self.resolve_type(ty);
+        if !matches!(value.kind(), ExprKind::FieldAccess { .. })
+            || !self.async_results.is_empty()
+            || self.async_frame_owns_value(binding)
+            || matches!(declared, Type::Ref(_) | Type::MutRef(_))
+            || transparent_codegen_type(&declared).is_copy()
+            || !field_move_root(value).is_some_and(|root| self.is_reference_binding(root))
+        {
+            return Ok(val);
+        }
+        let Some(copied) = self.emit_owned_object_field_clone(val, &declared)? else {
+            return Ok(val);
+        };
+        self.record_owned_native_result_with(copied, declared, ReleasePlan::Deep);
+        Ok(copied)
+    }
+
     fn take_field_moved_by_declaration(
         &mut self,
         binding: &str,
@@ -1526,7 +1552,9 @@ impl<'ctx> Codegen<'ctx> {
         if self.load_var(root).is_none() {
             return Ok(());
         }
-        if self.async_frame_owns_value(binding) {
+        // Through a reference the field stays the borrowed value's: emptying it
+        // would erase the caller's data, so the binding took a copy instead.
+        if self.async_frame_owns_value(binding) || self.is_reference_binding(root) {
             return Ok(());
         }
         let Some(owner_type) = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty)) else {

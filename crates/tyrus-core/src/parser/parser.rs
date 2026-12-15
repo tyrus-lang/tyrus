@@ -2495,6 +2495,21 @@ impl Parser {
                         Some(token) if keyword_as_name(token).is_some() => {
                             keyword_as_name(token).unwrap().to_string()
                         }
+                        Some(Token::LParen) => {
+                            let call = self
+                                .token_ranges
+                                .get(self.pos.saturating_sub(2))
+                                .zip(self.token_ranges.get(self.pos.saturating_sub(1)))
+                                .map_or(Span::DUMMY, |(chain, paren)| {
+                                    Span::from(chain.start..paren.end)
+                                });
+                            return Err(self.stash_coded_error(
+                                "E3315",
+                                "optional calls such as `callback?.()` are not supported",
+                                call,
+                                "check the function first and call it inside the check, as in `if (callback) { callback(); }`",
+                            ));
+                        }
                         other => {
                             return Err(format!(
                                 "Expected member name after ?., found {}",

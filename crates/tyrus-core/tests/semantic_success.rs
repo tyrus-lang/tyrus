@@ -2239,7 +2239,7 @@ fn accepts_dynamic_map_operations() {
 }
 
 #[test]
-fn accepts_map_get_or_insert_with_a_mutable_value_reference() {
+fn accepts_map_get_or_insert_returning_the_stored_value() {
     assert_well_typed(
         r#"
             type Counters = Map<string, i32>;

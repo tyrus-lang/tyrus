@@ -44,7 +44,7 @@ mod methods;
 #[path = "statements/statements.rs"]
 mod statements;
 #[path = "support/support.rs"]
-mod support;
+pub(crate) mod support;
 #[path = "validators/validators.rs"]
 mod validators;
 
@@ -355,6 +355,9 @@ pub struct TypeChecker {
     unresolved_namespaces: Vec<String>,
     validator_facts: Vec<HashMap<String, ValidatorFacts>>,
     for_index_hint: Option<Type>,
+    /// The next closure checked is the literal callback of an array method,
+    /// which runs inside the call and never outlives its scope.
+    array_callback_literal: bool,
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
     inferred_returns: Vec<Vec<ValueType>>,
@@ -1571,10 +1574,17 @@ impl TypeChecker {
         is_async: bool,
         closure_span: Span,
     ) -> ValueType {
+        let array_callback = std::mem::take(&mut self.array_callback_literal);
+        let escaping_mut_refs =
+            if array_callback || self.confined_closures.contains_literal(closure_span) {
+                HashSet::default()
+            } else {
+                self.refuse_escaping_mut_ref_captures(params, body, closure_span)
+            };
         if is_async {
             let mut captures = closure_capture_names(params, body)
                 .into_iter()
-                .filter(|name| !self.enums.contains_key(name))
+                .filter(|name| !self.enums.contains_key(name) && !escaping_mut_refs.contains(name))
                 .filter_map(|name| {
                     self.lookup(&name).and_then(|symbol| {
                         matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
@@ -1603,7 +1613,7 @@ impl TypeChecker {
             for (name, write_span) in
                 crate::escape_analysis::closure_assigned_captures(params, body)
             {
-                if !declared_here.contains(&name) {
+                if !declared_here.contains(&name) || escaping_mut_refs.contains(&name) {
                     continue;
                 }
                 let Some(symbol) = self.lookup(&name) else {
@@ -3960,13 +3970,91 @@ impl TypeChecker {
         })
     }
 
+    /// A `&mut T` points at the place it borrows and writes go there, so one
+    /// passed or bound has to borrow a variable, field or element, or be a
+    /// `&mut` binding already; a value computed by an expression has nowhere
+    /// to write back to, and writes through it would be lost.
+    pub(super) fn require_mut_ref_place(&mut self, expected: &Type, value: &Expr) {
+        if !matches!(expected, Type::MutRef(_))
+            || matches!(value.kind(), ExprKind::Borrow { .. } | ExprKind::Ident(_))
+        {
+            return;
+        }
+        self.error_at_with_help(
+            "E3316",
+            "a `&mut` reference must borrow a variable, field or element".to_string(),
+            value.span,
+            vec![
+                "borrow the value where it is stored, as in `&mut total` or `&mut account.balance`; a value computed by an expression has nowhere to write back to".to_string(),
+            ],
+        );
+    }
+
+    /// A closure that outlives its scope keeps a copy of what it captures, so a
+    /// `&mut` reference in it would neither write to the borrowed value nor stay
+    /// valid once that value is gone. Returns the names it refused.
+    fn refuse_escaping_mut_ref_captures(
+        &mut self,
+        params: &[Param],
+        body: &[Stmt],
+        closure_span: Span,
+    ) -> HashSet<String> {
+        let mut names = closure_capture_names(params, body)
+            .into_iter()
+            .filter(|name| {
+                self.lookup(name)
+                    .is_some_and(|symbol| matches!(symbol.ty, ValueType::Known(Type::MutRef(_))))
+            })
+            .collect::<Vec<_>>();
+        names.sort();
+        for name in &names {
+            self.error_at_with_help(
+                "E3317",
+                format!(
+                    "closure captures the `&mut` reference `{name}` but may outlive the value it borrows"
+                ),
+                closure_span,
+                vec![
+                    format!(
+                        "bind the closure to a `const` and call it in the same function, or pass `{name}` to it as a `&mut` parameter"
+                    ),
+                    format!(
+                        "to only read the value, copy it into a binding before the closure and capture that binding instead of `{name}`"
+                    ),
+                ],
+            );
+            if let Some(last) = self.diagnostics.last_mut() {
+                last.subject = Some(name.clone());
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    pub(super) fn immutable_assignment_message(&self, name: &str, message: String) -> String {
+        match self.lookup(name).map(|symbol| &symbol.ty) {
+            Some(ValueType::Known(Type::Ref(_))) => {
+                format!("cannot assign through shared reference `{name}`")
+            }
+            _ => message,
+        }
+    }
+
     pub(super) fn immutable_assignment_help(&self, name: &str) -> Vec<String> {
-        let parameter = self
-            .lookup(name)
-            .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Parameter));
+        let symbol = self.lookup(name);
+        if let Some(ValueType::Known(Type::Ref(inner))) = symbol.map(|symbol| &symbol.ty) {
+            return vec![format!(
+                "`{name}` is a shared reference, which cannot change the value it points at; declare it as `{name}: &mut {}` and borrow the value with `&mut` to change it",
+                inner
+            )];
+        }
+        let parameter = symbol.is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Parameter));
         if parameter {
+            let reference = match symbol.map(|symbol| &symbol.ty) {
+                Some(ValueType::Known(ty)) => format!("`{name}: &mut {}`", ty),
+                _ => format!("`{name}: &mut T`"),
+            };
             vec![format!(
-                "`{name}` is a parameter, and parameters are immutable; write `mut {name}` in the parameter list to change this function's own copy"
+                "`{name}` is a parameter, and parameters are immutable; write `mut {name}` in the parameter list to change this function's own copy, or declare it as {reference} and pass `&mut value` to change the caller's value"
             )]
         } else {
             vec![format!("declare `{name}` with `let` to allow assignment")]
@@ -4577,7 +4665,15 @@ impl TypeChecker {
             .map(|field| (target, field.name.clone()))
     }
 
-    fn declare(&mut self, name: &str, symbol: Symbol) {
+    fn declare(&mut self, name: &str, mut symbol: Symbol) {
+        // Assigning to a reference binding writes the value it points at, so a
+        // `&mut T` binding accepts writes whether or not it was declared `mut`,
+        // and a shared `&T` binding refuses them even when it was.
+        match &symbol.ty {
+            ValueType::Known(Type::MutRef(_)) => symbol.mutable = true,
+            ValueType::Known(Type::Ref(_)) => symbol.mutable = false,
+            _ => {}
+        }
         let scope = self.scopes.last_mut().unwrap();
         if scope.contains_key(name) {
             self.error_on_declaration(

@@ -147,7 +147,7 @@ Como ausência não é um valor, você a produz de quatro formas: omitir um camp
 
 <!-- @include: ../../.fragments/language/types/optional-absence.md -->
 
-Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o receiver está ausente, e o resultado continua opcional: `name?.length` é `usize?`, não `usize`.
+Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o receiver está ausente, e o resultado continua opcional: `name?.length` é `usize?`, não `usize`. Uma função opcional não pode ser chamada com `?.()` (`E3315`); verifique-a antes e chame-a dentro da verificação, como em `if (callback) { callback(); }`, o que também vale para uma função lida de um campo opcional para um binding.
 
 <!-- @include: ../../.fragments/language/types/optional-chaining.md -->
 

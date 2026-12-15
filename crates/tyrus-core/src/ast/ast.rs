@@ -206,6 +206,17 @@ pub struct DbModelFieldMetadata {
     pub span: Span,
 }
 
+impl Type {
+    /// A function type, whose `=>` would otherwise swallow a `?` or `[]`
+    /// written after it when the type is displayed.
+    fn is_function_like(&self) -> bool {
+        matches!(
+            self,
+            Type::Function { .. } | Type::GenericFunction { .. } | Type::Throws { .. }
+        )
+    }
+}
+
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -233,6 +244,7 @@ impl std::fmt::Display for Type {
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
             Type::Generic(name) => write!(f, "{name}"),
+            Type::Array(element) if element.is_function_like() => write!(f, "({element})[]"),
             Type::Array(element) => write!(f, "{element}[]"),
             Type::Tuple(elements) => {
                 let elements = elements
@@ -248,6 +260,7 @@ impl std::fmt::Display for Type {
             },
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
+            Type::Optional(t) if t.is_function_like() => write!(f, "({t})?"),
             Type::Optional(t) => write!(f, "{t}?"),
             Type::Result { success, error } => write!(f, "Result<{success}, {error}>"),
             Type::Function { params, ret } => {
@@ -1975,9 +1988,13 @@ fn collect_block_identifiers(body: &[Stmt], names: &mut crate::collections::Hash
                     collect_expr_identifiers(value, names);
                 }
             }
-            StmtKind::Assign { value, .. }
-            | StmtKind::Return(Some(value))
-            | StmtKind::Expr(value) => collect_expr_identifiers(value, names),
+            StmtKind::Assign { name, value, .. } => {
+                names.insert(name.clone());
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::Return(Some(value)) | StmtKind::Expr(value) => {
+                collect_expr_identifiers(value, names);
+            }
             StmtKind::IndexAssign { name, index, value } => {
                 names.insert(name.clone());
                 collect_expr_identifiers(index, names);

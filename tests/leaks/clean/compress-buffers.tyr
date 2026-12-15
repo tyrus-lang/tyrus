@@ -10,7 +10,7 @@ const label = (round: i32): string => `round ${round} of the compress corpus`;
 
 const bytesOf = (round: i32): u8[] => {
     let bytes: u8[] = [116, 121, 114, 117, 115];
-    bytes.push(round as u8);
+    bytes.push((97 + round) as u8);
     return bytes;
 };
 

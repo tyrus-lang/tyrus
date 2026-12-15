@@ -1839,6 +1839,35 @@ pub(super) fn assigning_through_a_parameter_makes_it_a_mut_parameter() {
 }
 
 #[test]
+pub(super) fn assigning_through_a_shared_reference_offers_no_mut_or_let_fix() {
+    let source = "const show = (count: &i32): void => {\n    count += 1;\n};\nconst main = (): void => {\n    const total: i32 = 1;\n    const view: &i32 = &total;\n    view += 1;\n    show(&total);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let shared: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E0384")
+        .collect();
+    assert_eq!(shared.len(), 2, "{shared:#?}");
+    for diagnostic in shared {
+        assert!(
+            diagnostic.message.contains("through shared reference"),
+            "{diagnostic:#?}"
+        );
+        let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+        let actions = quick_fixes_for_diagnostics(
+            &uri,
+            source,
+            std::path::Path::new("/workspace/src/main.tyr"),
+            &[],
+            &[],
+            std::slice::from_ref(&lsp),
+        );
+        assert!(actions.is_empty(), "{actions:#?}");
+    }
+}
+
+#[test]
 pub(super) fn using_a_value_after_moving_one_of_its_fields_borrows_that_field() {
     let source = "interface Place {\n    pathname: string;\n    hash: string;\n}\nconst describe = (place: &Place): string => place.hash;\nconst main = (): void => {\n    const current: Place = { pathname: \"/\", hash: \"#top\" };\n    const path = current.pathname;\n    print(path);\n    print(describe(&current));\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();

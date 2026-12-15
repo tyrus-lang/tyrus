@@ -7,6 +7,7 @@ impl TypeChecker {
             cancellation: None,
             exhaustive_matches: HashSet::default(),
             confined_closures: crate::escape_analysis::ConfinedClosures::default(),
+            array_callback_literal: false,
             item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::default()],

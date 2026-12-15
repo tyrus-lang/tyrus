@@ -7360,3 +7360,196 @@ const main = async (): Promise<void> => {
         "sent 3 received 3\nresult 33\nbind failed ERR_NET_INVALID_ADDRESS\nresult -1\n"
     );
 }
+
+fn build_and_run_async(source: &str) -> String {
+    let project = AsyncProject::new(source);
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Loops that suspend in their body over a field of a parameter, nested over a
+/// field of the outer binding, over a call result or an array literal, with a
+/// compound assignment of an awaited value and an `onfail` that continues.
+#[test]
+fn loops_suspend_over_fields_call_results_and_literals() {
+    assert_eq!(
+        build_and_run_async(include_str!("leaks/clean/async-loop-await-shapes.tyr")),
+        "9399\n"
+    );
+}
+
+/// Array, object and tuple destructuring whose bindings live across an await.
+#[test]
+fn destructured_bindings_survive_an_await() {
+    assert_eq!(
+        build_and_run_async(include_str!(
+            "leaks/clean/async-destructuring-across-await.tyr"
+        )),
+        "58990\n"
+    );
+}
+
+/// A synchronous closure created before an await and called after it keeps
+/// its environment: it used to read a stack frame the suspension had left.
+#[test]
+fn a_closure_created_before_an_await_is_called_after_it() {
+    assert_eq!(
+        build_and_run_async(include_str!(
+            "leaks/clean/async-closure-used-across-await.tyr"
+        )),
+        "3194\n"
+    );
+}
+
+/// A call to something returning a `Promise` in a statement that awaits
+/// releases its temporary arguments, as a named async function call does.
+#[test]
+fn a_promise_returning_callee_releases_its_temporary_arguments() {
+    assert_eq!(
+        build_and_run_async(include_str!(
+            "leaks/clean/async-promise-callee-temporary-arguments.tyr"
+        )),
+        "2600\n"
+    );
+}
+
+/// A declaration that shadows an outer one in an async function gets a frame
+/// slot of its own, so neither overwrites the other across a suspension.
+#[test]
+fn shadowed_locals_keep_their_own_values_across_awaits() {
+    let output = build_and_run_async(
+        r#"const tick = async (): Promise<void> => {};
+const make = (): string[] => ["x".repeat(3), "y".repeat(2)];
+const main = async (): Promise<void> => {
+    const word: string = "outer".repeat(1);
+    const count: i32 = 1;
+    const source: string[] = ["a".repeat(2), "b"];
+    const [first, second] = source;
+    await tick();
+    for (let index = 0; index < 2; index += 1) {
+        const word: string = "inner".repeat(1);
+        const count: i32 = 7;
+        const [first, second] = make();
+        await tick();
+        print(`${word} ${count} ${first}${second}`);
+    }
+    print(`${word} ${count} ${first} ${second}`);
+};
+"#,
+    );
+    assert_eq!(output, "inner 7 xxxyy\ninner 7 xxxyy\nouter 1 aa b\n");
+}
+
+/// An `await` in an element index, an element value or a field value moves
+/// to a binding before the assignment, index first, so the store happens
+/// after the suspension and replaces the owned element or field.
+#[test]
+fn awaits_in_element_and_field_assignments_store_after_resuming() {
+    assert_eq!(
+        build_and_run_async(include_str!(
+            "leaks/clean/async-await-in-element-and-field-assignments.tyr"
+        )),
+        "card-198,card-199,card-197\n12\ncard-1199\n400\n"
+    );
+}
+
+/// A compound assignment of an awaited value reads its target after resuming,
+/// in a `for...of`, a counted loop, a `while` loop and outside any loop.
+#[test]
+fn compound_assignments_of_awaited_values_accumulate() {
+    let output = build_and_run_async(
+        r#"const step = async (value: i32): Promise<i32> => value * 2;
+const label = async (value: i32): Promise<string> => `#${value}`;
+const main = async (): Promise<void> => {
+    let total = 0;
+    for (const value of [5, 6]) {
+        total += await step(value);
+    }
+    print(total);
+    for (let index = 0; index < 2; index += 1) {
+        total -= await step(index);
+    }
+    print(total);
+    let text = "";
+    let index = 0;
+    while (index < 2) {
+        text += await label(index);
+        index += 1;
+    }
+    print(text);
+    total *= await step(1);
+    print(total);
+};
+"#,
+    );
+    assert_eq!(output, "22\n20\n#0#1\n40\n");
+}
+
+/// A `for...of` over an array literal or a call result whose body suspends
+/// keeps that array alive across the suspension, nested loops included.
+#[test]
+fn a_suspending_loop_over_a_literal_or_a_call_result_keeps_its_array() {
+    let output = build_and_run_async(
+        r#"interface Card {
+    title: string;
+    tags: string[];
+}
+const echo = async (text: string): Promise<string> => text.toUpperCase();
+const cards = (): Card[] => [{ title: "a", tags: ["x"] }, { title: "b", tags: [] }];
+const main = async (): Promise<void> => {
+    for (const word of ["one", "two"]) {
+        print(await echo(word));
+    }
+    for (const card of cards()) {
+        const title = await echo(card.title);
+        print(`${title} ${card.tags.length}`);
+    }
+    for (const card of [cards()[0]]) {
+        print(await echo(card.title));
+        for (const tag of card.tags) {
+            print(await echo(tag));
+        }
+    }
+};
+"#,
+    );
+    assert_eq!(output, "ONE\nTWO\nA 1\nB 0\nA\nX\n");
+}
+
+/// An optional function read into a binding and narrowed by a check can be
+/// called inside the check.
+#[test]
+fn a_narrowed_optional_function_binding_is_callable() {
+    let output = build_and_run_async(
+        r#"interface Hooks {
+    label: string;
+    onDone?: (value: i32) => void;
+}
+const main = async (): Promise<void> => {
+    const hooks: Hooks = { label: "x", onDone: (value: i32): void => { print(value); } };
+    const callback = hooks.onDone;
+    if (callback) {
+        callback(8);
+    }
+    const empty: Hooks = { label: "y" };
+    const missing = empty.onDone;
+    if (missing) {
+        missing(9);
+    }
+    print("done");
+};
+"#,
+    );
+    assert_eq!(output, "8\ndone\n");
+}

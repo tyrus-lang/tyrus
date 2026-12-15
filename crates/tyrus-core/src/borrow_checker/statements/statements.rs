@@ -253,7 +253,7 @@ impl BorrowChecker {
                 );
             }
 
-            StmtKind::Assign { name, op: _, value } => {
+            StmtKind::Assign { name, op, value } => {
                 match self.lookup(name) {
                     None => self.error(format!(
                         "error: cannot assign to undeclared variable `{name}`"
@@ -274,7 +274,16 @@ impl BorrowChecker {
                     .map(|var| var.scope_level)
                     .unwrap_or_else(|| self.current_scope_level());
                 self.validate_reference_assignment(target_scope_level, value);
-                if let ExprKind::Ident(src) = value.kind() {
+                // `total += part` computes a new value and leaves `part` as it
+                // was; only a plain or logical assignment stores the operand.
+                let stores_operand = matches!(
+                    op,
+                    AssignOp::Assign
+                        | AssignOp::AndAssign
+                        | AssignOp::OrAssign
+                        | AssignOp::NullCoalesceAssign
+                );
+                if stores_operand && let ExprKind::Ident(src) = value.kind() {
                     let target_ty = self
                         .lookup(name)
                         .map(|var| var.ty.clone())

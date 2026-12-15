@@ -432,7 +432,7 @@ impl Codegen<'_> {
                     body: loop_body,
                     ..
                 } if first_await_expression(iterable).is_none()
-                    && matches!(iterable.kind(), ExprKind::Ident(_)) =>
+                    && async_iterable_place(iterable) =>
                 {
                     self.async_for_of_await_sites(
                         outer_index,

@@ -577,7 +577,7 @@ impl<'ctx> Codegen<'ctx> {
         right: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let Type::Optional(inner) = self
-            .expr_type_hint(left)
+            .referent_type_hint(left)
             .ok_or("error: cannot infer nullish operand type")?
         else {
             return Err("error: left operand of `??` must be optional".to_string());
@@ -625,7 +625,7 @@ impl<'ctx> Codegen<'ctx> {
             match left.kind() {
                 ExprKind::OptionalMethodCall { .. } => true,
                 ExprKind::OptionalFieldAccess { object, field } => {
-                    let receiver = match self.expr_type_hint(object) {
+                    let receiver = match self.referent_type_hint(object) {
                         Some(Type::Optional(receiver)) => Some(receiver),
                         _ => None,
                     };
@@ -638,7 +638,15 @@ impl<'ctx> Codegen<'ctx> {
                 _ => self.async_owned_array_removal(left),
             }
         };
-        let owns_left_box = self.forget_owned_native_result(left_value) || async_fresh_box;
+        let left_plan = self.take_owned_native_result(left_value);
+        // A removal records whether the element it boxed left its array for
+        // good, so its plan says whether the payload is this expression's.
+        let present_payload_is_provably_owned = present_payload_is_provably_owned
+            || (owned_result
+                && matches!(left_plan, Some(crate::ReleasePlan::Deep))
+                && matches!(left.kind(), ExprKind::MethodCall { method, .. }
+                    if matches!(method.as_str(), "pop" | "shift")));
+        let owns_left_box = left_plan.is_some() || async_fresh_box;
         let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
         let function = self
             .builder

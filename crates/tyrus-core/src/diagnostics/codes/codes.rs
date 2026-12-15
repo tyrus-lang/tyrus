@@ -364,6 +364,13 @@ pub static CODES: &[DiagnosticCode] = &[
         "Top-level call to the entry point `main`",
         ControlFlow
     ),
+    diagnostic!("E3315", "Optional call", Parse),
+    diagnostic!("E3316", "`&mut` reference without a place", Ownership),
+    diagnostic!(
+        "E3317",
+        "`&mut` reference captured by a closure that may outlive it",
+        Ownership
+    ),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

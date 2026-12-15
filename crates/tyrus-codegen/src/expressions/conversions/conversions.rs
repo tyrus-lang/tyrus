@@ -425,7 +425,7 @@ impl<'ctx> Codegen<'ctx> {
                 expected,
             ) if is_functional_array_method(method)
                 && matches!(
-                    self.expr_type_hint(object)
+                    self.referent_type_hint(object)
                         .as_ref()
                         .map(transparent_codegen_type),
                     Some(Type::Array(_) | Type::Tuple(_))
@@ -1410,7 +1410,9 @@ impl<'ctx> Codegen<'ctx> {
                 .load_var(name)
                 .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
             ExprKind::FieldAccess { object, field } if field == "value" => {
-                let object_type = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty));
+                let object_type = self
+                    .referent_type_hint(object)
+                    .map(|ty| self.resolve_type(&ty));
                 if let Some(Type::Apply { name, args }) = object_type {
                     if name == "MutexGuard" && args.len() == 1 {
                         let payload_ty = self.resolve_type(&args[0]);

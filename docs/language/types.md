@@ -147,7 +147,7 @@ Because absence is not a value, you produce it in one of four ways: omit an opti
 
 <!-- @include: ../.fragments/language/types/optional-absence.md -->
 
-Read members of an optional value with `?.`. The access short-circuits when the receiver is absent, and its result stays optional: `name?.length` is `usize?`, not `usize`.
+Read members of an optional value with `?.`. The access short-circuits when the receiver is absent, and its result stays optional: `name?.length` is `usize?`, not `usize`. An optional function cannot be called with `?.()` (`E3315`); check it first and call it inside the check, as in `if (callback) { callback(); }`, which also works for a function read from an optional field into a binding.
 
 <!-- @include: ../.fragments/language/types/optional-chaining.md -->
 

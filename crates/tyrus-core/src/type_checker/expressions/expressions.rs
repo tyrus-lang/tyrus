@@ -430,6 +430,7 @@ impl TypeChecker {
                 }
                 for (arg, param) in args.iter().zip(params.iter()) {
                     let actual = self.check_expr_as(arg, param);
+                    self.require_mut_ref_place(param, arg);
                     self.require_assignable(param, &actual, "call", "E0308");
                 }
                 for arg in args.iter().skip(params.len()) {
@@ -910,7 +911,10 @@ impl TypeChecker {
                 self.numeric_result(binop_display_name(op), &left_ty, &right_ty, left, right)
             }
             BinOp::NullCoalesce => match &left_ty {
-                ValueType::Known(Type::Optional(inner)) => {
+                ValueType::Known(left) if matches!(transparent_type(left), Type::Optional(_)) => {
+                    let Type::Optional(inner) = transparent_type(left) else {
+                        unreachable!("guarded by the arm above");
+                    };
                     let inner = inner.as_ref().clone();
                     let right_ty = self.check_expr_as(right, &inner);
                     self.require_assignable(&inner, &right_ty, "right operand of `??`", "E0308");

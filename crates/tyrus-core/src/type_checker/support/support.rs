@@ -233,6 +233,43 @@ pub(super) fn statement_awaits_inside_a_loop(statement: &Stmt) -> bool {
     }
 }
 
+/// The `await` an unsupported-position diagnostic points at: inside a loop
+/// whose header does not suspend, the first `await` of the first body
+/// statement that cannot be lowered, rather than the loop's first `await`,
+/// which may sit in a statement that lowers fine.
+pub(super) fn first_unlowerable_await_in_statement(statement: &Stmt) -> Option<Span> {
+    let body = match statement.kind() {
+        StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond }
+            if first_await_in_expr(cond).is_none() =>
+        {
+            Some(body)
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+        } if first_await_in_statement(init).is_none()
+            && first_await_in_expr(cond).is_none()
+            && first_await_in_statement(update).is_none() =>
+        {
+            Some(body)
+        }
+        StmtKind::ForOf { iterable, body, .. } if first_await_in_expr(iterable).is_none() => {
+            Some(body)
+        }
+        _ => None,
+    };
+    if let Some(inner) = body.and_then(|body| {
+        body.iter().find(|inner| {
+            first_await_in_statement(inner).is_some() && !async_statement_await_is_lowerable(inner)
+        })
+    }) {
+        return first_unlowerable_await_in_statement(inner);
+    }
+    first_await_in_statement(statement)
+}
+
 pub(super) fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
     if async_direct_void_await_block_is_lowerable(std::slice::from_ref(statement)) {
         return true;
@@ -824,7 +861,7 @@ pub(super) fn first_await_in_onfail_handler(statement: &Stmt) -> Option<Span> {
 
 pub(super) type TryHandlers = (Vec<Type>, Vec<bool>, Vec<bool>, Vec<bool>);
 
-pub(super) fn first_await_in_block(body: &[Stmt]) -> Option<Span> {
+pub(crate) fn first_await_in_block(body: &[Stmt]) -> Option<Span> {
     body.iter().find_map(first_await_in_statement)
 }
 

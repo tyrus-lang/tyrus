@@ -165,7 +165,11 @@ impl<'ctx> Codegen<'ctx> {
     /// Only a place expression aliases storage this way. A literal, a call or
     /// any other expression produces a fresh value the field can simply keep,
     /// and cloning one would allocate a second copy and leak the first.
-    fn object_field_copies_a_borrowed_place(&mut self, expression: &Expr, storage: &Type) -> bool {
+    pub(super) fn object_field_copies_a_borrowed_place(
+        &mut self,
+        expression: &Expr,
+        storage: &Type,
+    ) -> bool {
         if !matches!(
             expression.kind(),
             ExprKind::Ident(_) | ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. }
@@ -173,7 +177,7 @@ impl<'ctx> Codegen<'ctx> {
             return false;
         }
         let resolved = self.resolve_type(storage);
-        if resolved.is_copy() || matches!(transparent_codegen_type(&resolved), Type::Str) {
+        if resolved.is_copy() {
             return false;
         }
         // Synchronous code only. An async function accounts for the same
@@ -198,7 +202,7 @@ impl<'ctx> Codegen<'ctx> {
         self.async_owned_value_supported(&resolved)
     }
 
-    fn emit_owned_object_field_clone(
+    pub(super) fn emit_owned_object_field_clone(
         &mut self,
         value: BasicValueEnum<'ctx>,
         storage: &Type,

@@ -1,0 +1,64 @@
+// Destructured bindings that live across an `await`: from a binding or a
+// field, each is a view of what the source keeps owning; from a temporary (a
+// call, a literal), each is a clone the frame owns and releases, also when a
+// loop runs the destructuring again before the frame ends.
+interface Pair {
+    name: string;
+    tags: string[];
+}
+
+interface Labels {
+    marks: string[];
+}
+
+interface Slots {
+    bins: string[];
+}
+
+const tick = async (): Promise<void> => {};
+
+const makePair = (round: i32): Pair => ({ name: "pair".repeat(2) + String(round), tags: ["x".repeat(2), "y".repeat(3)] });
+
+const makeTuple = (round: i32): [string, i32] => ["tuple".repeat(2), round];
+
+const makeLabels = (): Labels => ({ marks: ["m".repeat(4)] });
+
+const makeSlots = (index: i32): Slots => ({ bins: ["s".repeat(2), String(index)] });
+
+const words = (): string[] => ["one".repeat(2), "two".repeat(2)];
+
+const iterate = async (round: i32): Promise<i32> => {
+    let total = 0;
+    const items: string[] = ["a".repeat(2), "b".repeat(3)];
+    const [first, second] = items;
+    const pair: Pair = makePair(round);
+    const { name, tags } = pair;
+    const tuple: [string, i32] = makeTuple(round);
+    const [label, count] = tuple;
+    await tick();
+    total += first.length as i32 + second.length as i32 + name.length as i32 + tags.length as i32;
+    total += label.length as i32 + count;
+    const [left, right] = words();
+    const { marks } = makeLabels();
+    const [text, number] = makeTuple(round);
+    await tick();
+    total += left.length as i32 + right.length as i32 + marks.length as i32 + text.length as i32 + number;
+    const [north, south] = ["n".repeat(2), "s".repeat((round % 4) as usize)];
+    await tick();
+    total += north.length as i32 + south.length as i32;
+    for (let index = 0; index < 3; index += 1) {
+        const [head, tail] = words();
+        const { bins } = makeSlots(index);
+        await tick();
+        total += head.length as i32 + tail.length as i32 + bins.length as i32;
+    }
+    return total;
+};
+
+const main = async (): Promise<void> => {
+    let sum = 0;
+    for (let round = 0; round < 200; round += 1) {
+        sum += await iterate(round);
+    }
+    print(sum);
+};

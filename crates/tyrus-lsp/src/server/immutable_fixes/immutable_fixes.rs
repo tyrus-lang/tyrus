@@ -44,6 +44,11 @@ pub(super) fn push_immutable_binding_code_action(
     let Some(name) = binding_name(diagnostic) else {
         return;
     };
+    // A shared reference refuses writes whatever its binding is declared
+    // with, so neither `mut` nor `let` would fix it.
+    if diagnostic.message.contains("through shared reference") {
+        return;
+    }
     if let Some(range) = declaration(diagnostic, uri, PARAMETER_DECLARED_HERE) {
         let start = position_to_byte_offset(source, range.start);
         let end = position_to_byte_offset(source, range.end);

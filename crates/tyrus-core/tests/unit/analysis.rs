@@ -3954,7 +3954,45 @@ fn assigning_through_a_parameter_is_reported_once_at_the_assignment() {
     assert_eq!(diagnostic.range, assignment..assignment + "user".len());
     assert_eq!(
         diagnostic.help,
-        vec!["`user` is a parameter, and parameters are immutable; write `mut user` in the parameter list to change this function's own copy".to_string()]
+        vec!["`user` is a parameter, and parameters are immutable; write `mut user` in the parameter list to change this function's own copy, or declare it as `user: &mut User` and pass `&mut value` to change the caller's value".to_string()]
+    );
+}
+
+#[test]
+fn a_mut_reference_binding_accepts_writes_without_mut() {
+    let source = "interface User {\n    name: string;\n    tags: string[];\n}\nconst bump = (count: &mut i32): void => {\n    count += 1;\n};\nconst rename = (user: &mut User, values: &mut i32[]): void => {\n    user.name = \"b\";\n    user.tags.push(\"t\");\n    values[0] = 2;\n    values.push(3);\n    user = { name: \"c\", tags: [] };\n};\nconst main = (): void => {\n    let total: i32 = 1;\n    const alias: &mut i32 = &mut total;\n    alias += 1;\n    bump(&mut total);\n    print(total);\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_mut_reference_binding_is_written_with_a_value_of_its_referent_type() {
+    let source = "const main = (): void => {\n    let first: i32 = 1;\n    let second: i32 = 2;\n    const alias: &mut i32 = &mut first;\n    alias = &mut second;\n    print(first);\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0308"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn assigning_through_a_shared_reference_is_refused_even_with_mut() {
+    let source = "const show = (mut count: &i32): void => {\n    count += 1;\n};\nconst main = (): void => {\n    let total: i32 = 1;\n    show(&total);\n};\n";
+    let diagnostics = immutable_assignment_diagnostics(source);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic.code, "E0384");
+    assert_eq!(
+        diagnostic.message,
+        "cannot assign through shared reference `count`"
+    );
+    let assignment = source.find("count += 1").unwrap();
+    assert_eq!(diagnostic.range, assignment..assignment + "count".len());
+    assert_eq!(
+        diagnostic.help,
+        vec!["`count` is a shared reference, which cannot change the value it points at; declare it as `count: &mut i32` and borrow the value with `&mut` to change it".to_string()]
     );
 }
 
@@ -4101,4 +4139,190 @@ fn declaring_a_built_in_interface_name_points_at_the_name_without_a_false_previo
         diagnostics[0].help,
         vec!["`ValidationError` is a built-in interface visible in every module, so a declaration cannot reuse its name; rename this interface, for example to `ValidationErrorBody`".to_string()]
     );
+}
+
+#[test]
+fn an_optional_call_is_refused_at_the_chain_and_parenthesis() {
+    let source = "interface Hooks {\n    onDone?: (value: i32) => void;\n}\nconst main = (): void => {\n    const hooks: Hooks = {};\n    hooks.onDone?.(5);\n};\n";
+    let diagnostic = analyze(source)
+        .diagnostics
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E3315")
+        .expect("expected an optional call diagnostic");
+    let start = source.find("?.(").unwrap();
+    assert_eq!(diagnostic.range, start..start + "?.(".len());
+    assert_eq!(
+        diagnostic.message,
+        "optional calls such as `callback?.()` are not supported"
+    );
+    assert_eq!(
+        diagnostic.help,
+        vec!["check the function first and call it inside the check, as in `if (callback) { callback(); }`".to_string()]
+    );
+}
+
+#[test]
+fn calling_an_optional_function_without_a_check_names_its_type() {
+    let source = "interface Hooks {\n    onDone?: (value: i32) => void;\n}\nconst main = (): void => {\n    const hooks: Hooks = {};\n    const callback = hooks.onDone;\n    callback(8);\n};\n";
+    let diagnostic = analyze(source)
+        .diagnostics
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0618")
+        .expect("expected a not-callable diagnostic");
+    let start = source.find("callback(8)").unwrap();
+    assert_eq!(diagnostic.range, start..start + "callback".len());
+    assert_eq!(
+        diagnostic.message,
+        "`callback` may be absent, so it cannot be called directly"
+    );
+    assert_eq!(
+        diagnostic.help,
+        vec!["`callback` has type `((i32) => void)?`; check it first, as in `if (callback) { callback(...); }`".to_string()]
+    );
+}
+
+#[test]
+fn calling_a_narrowed_optional_function_is_accepted() {
+    let source = "interface Hooks {\n    onDone?: (value: i32) => void;\n}\nconst main = (): void => {\n    const hooks: Hooks = {};\n    const callback = hooks.onDone;\n    if (callback) {\n        callback(8);\n    }\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn an_unlowerable_await_in_a_loop_is_reported_at_its_own_statement() {
+    let source = "const slot = async (round: i32): Promise<i32> => round;\nconst main = async (): Promise<void> => {\n    let scores: i32[] = [0, 0, 0];\n    for (let round: i32 = 0; round < 3; round += 1) {\n        scores[await slot(round)] = 1;\n        scores[round % 3] = 1 + await slot(round);\n    }\n};\n";
+    let diagnostic = analyze(source)
+        .diagnostics
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E3002")
+        .expect("expected an unsupported await position");
+    let start = source.find("await slot(round);").unwrap();
+    assert_eq!(diagnostic.range, start..start + "await".len());
+    assert_eq!(
+        diagnostic.help,
+        vec!["bind the awaited value on a statement of its own, as in `const value = await ...;`, and use `value` where the `await` was; note that this runs the `await` before anything the expression evaluated ahead of it".to_string()]
+    );
+}
+
+#[test]
+fn awaits_in_element_and_field_assignments_are_accepted() {
+    let source = "interface Box {\n    count: i32;\n}\nconst load = async (): Promise<i32> => 1;\nconst main = async (): Promise<void> => {\n    let values: i32[] = [1, 2];\n    let box: Box = { count: 0 };\n    values[await load()] = 3 + await load();\n    box.count = await load();\n    box.count += await load();\n    print(values[1] + box.count);\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_function_type_is_parenthesized_inside_an_optional_or_an_array() {
+    let function = Type::Function {
+        params: vec![Type::I32],
+        ret: Box::new(Type::Void),
+    };
+    assert_eq!(
+        Type::Optional(Box::new(function.clone())).to_string(),
+        "((i32) => void)?"
+    );
+    assert_eq!(
+        Type::Array(Box::new(function)).to_string(),
+        "((i32) => void)[]"
+    );
+    assert_eq!(Type::Optional(Box::new(Type::I32)).to_string(), "i32?");
+}
+
+fn only_diagnostic(source: &str, code: &str) -> AnalysisDiagnostic {
+    let diagnostics = analyze(source).diagnostics;
+    let mut matching = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == code);
+    let found = matching
+        .next()
+        .unwrap_or_else(|| panic!("expected {code}: {diagnostics:?}"));
+    assert!(matching.next().is_none(), "{diagnostics:?}");
+    found.clone()
+}
+
+#[test]
+fn a_mut_reference_without_a_place_is_refused_at_the_value() {
+    let head = "const bump = (count: &mut i32): void => {\n    count += 1;\n};\nconst pick = (count: &mut i32): &mut i32 => count;\n";
+    for (statement, value) in [
+        ("bump(pick(&mut total));", "pick(&mut total)"),
+        (
+            "bump(total > 0 ? &mut total : &mut other);",
+            "total > 0 ? &mut total : &mut other",
+        ),
+    ] {
+        let source = format!(
+            "{head}const main = (): void => {{\n    let total: i32 = 1;\n    let other: i32 = 2;\n    {statement}\n    print(total + other);\n}};\n"
+        );
+        let diagnostic = only_diagnostic(&source, "E3316");
+        let start = source.rfind(value).unwrap();
+        assert_eq!(diagnostic.range, start..start + value.len(), "{statement}");
+        assert!(
+            diagnostic.help[0].contains("&mut total"),
+            "{:?}",
+            diagnostic.help
+        );
+    }
+}
+
+#[test]
+fn a_mut_reference_binding_needs_an_initializer() {
+    let source = "const main = (): void => {\n    let alias: &mut i32;\n    print(1);\n};\n";
+    only_diagnostic(source, "E3316");
+}
+
+#[test]
+fn an_escaping_closure_cannot_capture_a_mut_reference() {
+    let source = "const counter = (count: &mut i32): (() => void) => {\n    return () => { count += 1; };\n};\nconst main = (): void => {\n    let total: i32 = 1;\n    const step = counter(&mut total);\n    step();\n};\n";
+    let diagnostic = only_diagnostic(source, "E3317");
+    assert!(
+        diagnostic.message.contains("`count`"),
+        "{}",
+        diagnostic.message
+    );
+    let capture = source.find("count += 1").unwrap();
+    assert_eq!(diagnostic.range, capture..capture + "count".len());
+}
+
+#[test]
+fn a_closure_that_stays_in_the_function_may_write_through_a_mut_reference() {
+    let source = "const add = (count: &mut i32, values: i32[]): void => {\n    const step = (): void => { count += 1; };\n    step();\n    print(values.length);\n};\nconst main = (): void => {\n    let total: i32 = 1;\n    add(&mut total, [1]);\n    print(total);\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn methods_and_operators_read_through_references() {
+    let source = "const read = (names: &Map<string, i32>, seen: &Set<i32>, text: &string, limit: &i32?): i32 => {\n    if (names.has(text.toUpperCase()) && seen.has(1)) {\n        return 1;\n    }\n    return limit ?? 0;\n};\nconst write = (names: &mut Map<string, i32>, limit: &mut i32?): void => {\n    names.set(\"a\", limit ?? 2);\n};\n";
+    let errors = analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_borrow_passed_to_a_call_ends_with_a_result_that_holds_no_reference() {
+    let source = "const first = (values: &i32[]): i32 => values[0];\nconst measured = (): i32 => {\n    const values: i32[] = [1];\n    return first(&values) + 1;\n};\nconst main = (): void => {\n    let total: i32 = 0;\n    for (let round: i32 = 0; round < 2; round += 1) {\n        const inner: i32[] = [round];\n        total += first(&inner);\n    }\n    print(total + measured());\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_reference_returned_through_a_call_still_cannot_outlive_its_source() {
+    let source = "const pick = (value: &i32): &i32 => value;\nconst leak = (): &i32 => {\n    const local: i32 = 1;\n    return pick(&local);\n};\n";
+    assert!(
+        analyze(source)
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0500"),
+        "a call that hands back its argument keeps the borrow"
+    );
+}
+
+#[test]
+fn a_compound_assignment_does_not_move_its_operand() {
+    let source = "const main = (): void => {\n    let text: string = \"a\";\n    const part = \"k\".repeat(2);\n    text += part;\n    text += part;\n    print(text + part);\n};\n";
+    let diagnostics = analyze(source).diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

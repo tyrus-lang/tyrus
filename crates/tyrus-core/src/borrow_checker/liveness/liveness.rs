@@ -190,9 +190,11 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                         expr_refs(value, names);
                     }
                 }
-                StmtKind::Assign { value, .. }
-                | StmtKind::Return(Some(value))
-                | StmtKind::Expr(value) => expr_refs(value, names),
+                StmtKind::Assign { name, value, .. } => {
+                    names.insert(name.clone());
+                    expr_refs(value, names);
+                }
+                StmtKind::Return(Some(value)) | StmtKind::Expr(value) => expr_refs(value, names),
                 StmtKind::IndexAssign { name, index, value } => {
                     names.insert(name.clone());
                     expr_refs(index, names);

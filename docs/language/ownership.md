@@ -51,6 +51,26 @@ You may have many immutable borrows or one mutable borrow, never both at the sam
 
 Inside an `async` function a borrow behaves the same way, with one added rule: it may not still be live at an `await`. Holding one across a suspension is rejected, "borrow `b` of `a` crosses `await`", which is also what makes borrows cheap there, since the state machine keeps the borrowed bytes in its frame and releases none of them.
 
+### Writing Through a Mutable Reference
+
+A `&mut T` parameter or binding points at the value it borrows, so every write through it reaches that value: assigning to it, assigning to one of its fields or elements, calling a mutating method such as `push`, or replacing it whole. No `mut` is needed on the parameter for this, since `mut` only makes a function's own copy writable. A `&mut` binding is passed on as it is, as in `transfer(account, 5)` inside a function that received `account: &mut Account`. Assigning to a `&mut T` binding takes a value of type `T`.
+
+<!-- @include: ../.fragments/language/ownership/writing-through-a-mutable-reference.md -->
+
+A shared reference `&T` only reads: writing through it is `E0384`, even when the parameter is declared `mut`. Declare it as `&mut T` and borrow the value with `&mut` to change it.
+
+::: danger error
+<!-- @include: ../.fragments/language/ownership/writing-through-a-shared-reference.md -->
+:::
+
+A `&mut` reference needs a place to write back to: a variable, a field or an element. Borrowing the result of an expression, such as a call or a ternary, is `E3316`. Store the value in a variable and borrow that variable.
+
+A closure that only runs inside the function that received the reference, such as one bound to a `const` and called there, writes through it like any other code. A closure that may outlive the function, because it is returned or stored, cannot capture a `&mut` reference, which is `E3317`:
+
+::: danger error
+<!-- @include: ../.fragments/language/ownership/mutable-reference-captured-by-a-closure.md -->
+:::
+
 ## Non-Lexical Lifetimes (NLL)
 
 Tyrus implements Non-Lexical Lifetimes (NLL). Instead of keeping borrows alive until the closing curly brace of their lexical block (`}`), the borrow checker builds a Control Flow Graph (CFG) and uses backward dataflow liveness analysis to release loans immediately after their last actual use.

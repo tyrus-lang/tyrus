@@ -650,7 +650,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -826,7 +826,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -928,7 +928,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -1000,7 +1000,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -1078,7 +1078,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Apply {
             name,
@@ -1180,7 +1180,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         let Type::Named(name) = object_type else {
             return None;
@@ -1429,6 +1429,10 @@ impl<'ctx> Codegen<'ctx> {
                     closure_temporaries.push(closure.into());
                 }
                 for (arg, param) in args.iter().zip(params.iter()) {
+                    if self.is_mut_ref_parameter(param) {
+                        call_args.push(self.emit_mut_ref_argument(arg)?.into());
+                        continue;
+                    }
                     let value = self.emit_expr_as(arg, param)?;
                     if self.is_temporary_closure_argument(arg, param) {
                         closure_temporaries.push(value);
@@ -1560,7 +1564,7 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 let object_type = self
-                    .expr_type_hint(object)
+                    .referent_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
                 if let ExprKind::StrLit(field) = index.kind()
                     && let Some(index) = self.struct_field_index(&object_type, field)
@@ -2024,7 +2028,9 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_async_arrow_fn(params, &return_type, body)
                 } else {
                     let confined = std::mem::take(&mut self.confined_closure_pending);
-                    self.emit_arrow_fn(params, ret_type, body, !confined)
+                    let (params, ret_type) =
+                        self.contextual_arrow_signature(expr, params, ret_type, body);
+                    self.emit_arrow_fn(&params, &ret_type, body, !confined)
                 }
             }
             Expr {
@@ -2156,7 +2162,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_in(&mut self, key: &Expr, object: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
-        let object_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
+        let object_ty = self
+            .referent_type_hint(object)
+            .map(|t| self.resolve_type(&t));
         match object_ty.as_ref().map(transparent_codegen_type) {
             Some(Type::Range(element)) => {
                 let element = element.as_ref().clone();
@@ -2262,7 +2270,9 @@ impl<'ctx> Codegen<'ctx> {
         key: &Expr,
         object: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let obj_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
+        let obj_ty = self
+            .referent_type_hint(object)
+            .map(|t| self.resolve_type(&t));
         let field_names: Vec<String> = match &obj_ty {
             Some(Type::Named(n)) => self
                 .interfaces
@@ -2401,6 +2411,28 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
         let mut result = self.emit_expr(base)?.into_struct_value();
         let mut field_plans: Vec<(usize, crate::ReleasePlan)> = Vec::new();
+        // The base keeps its own fields, so each one this update carries over
+        // is a copy of its own, as a field read from a binding is in a literal.
+        for (index, field) in fields.iter().enumerate() {
+            let storage_type = field_storage_type(field);
+            if values.iter().any(|(name, _)| *name == field.name)
+                || !self.object_field_copies_a_borrowed_place(base, &storage_type)
+            {
+                continue;
+            }
+            let shared = self
+                .builder
+                .build_extract_value(result, index as u32, &field.name)
+                .map_err(|error| error.to_string())?;
+            if let Some(owned) = self.emit_owned_object_field_clone(shared, &storage_type)? {
+                result = self
+                    .builder
+                    .build_insert_value(result, owned, index as u32, &field.name)
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                field_plans.push((index, crate::ReleasePlan::Deep));
+            }
+        }
         for (field_name, expression) in values {
             let index = fields
                 .iter()
@@ -3656,7 +3688,7 @@ impl<'ctx> Codegen<'ctx> {
             return false;
         }
         matches!(
-            self.expr_type_hint(object),
+            self.referent_type_hint(object),
             Some(Type::Named(ref name))
                 if name == "HttpClientResponse" || name == "HttpClientStreamResponse"
         )
@@ -3918,6 +3950,65 @@ impl<'ctx> Codegen<'ctx> {
             GRAPH_NEW_TARGET => Type::Graph(Box::new(pair().0), Box::new(pair().1)),
             _ => return None,
         })
+    }
+
+    /// Fills the parameters and return type an arrow left to inference, such
+    /// as `onMount(() => { ... })`, from the function type the checker gave
+    /// the expression in its context, or, for a return type alone, from what
+    /// the body returns.
+    fn contextual_arrow_signature(
+        &self,
+        expr: &Expr,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> (Vec<Param>, Type) {
+        let inferred = params
+            .iter()
+            .any(|parameter| matches!(parameter.ty, Type::Infer))
+            || matches!(ret_type, Type::Infer);
+        let contextual = inferred
+            .then(|| self.expr_type_hint(expr))
+            .flatten()
+            .and_then(|ty| match transparent_codegen_type(&ty) {
+                Type::Function { params: types, ret } if types.len() == params.len() => {
+                    Some((types.clone(), ret.as_ref().clone()))
+                }
+                _ => None,
+            });
+        let Some((types, ret)) = contextual else {
+            let parameters_typed = params
+                .iter()
+                .all(|parameter| !matches!(parameter.ty, Type::Infer));
+            if parameters_typed && matches!(ret_type, Type::Infer) {
+                let returned = crate::core::first_value_return(body).and_then(|value| {
+                    if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
+                        self.resolve_binding_type(&Type::Infer, Some(value)).ok()
+                    } else {
+                        self.expr_type_hint(value)
+                    }
+                });
+                return (params.to_vec(), returned.unwrap_or(Type::Void));
+            }
+            return (params.to_vec(), ret_type.clone());
+        };
+        let params = params
+            .iter()
+            .zip(types)
+            .map(|(parameter, ty)| {
+                let mut parameter = parameter.clone();
+                if matches!(parameter.ty, Type::Infer) {
+                    parameter.ty = ty;
+                }
+                parameter
+            })
+            .collect();
+        let ret_type = if matches!(ret_type, Type::Infer) {
+            ret
+        } else {
+            ret_type.clone()
+        };
+        (params, ret_type)
     }
 
     pub(super) fn field_type_on(&self, object_type: &Type, field: &str) -> Option<Type> {

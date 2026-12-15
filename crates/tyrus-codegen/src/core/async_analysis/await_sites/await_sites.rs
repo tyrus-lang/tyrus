@@ -457,22 +457,7 @@ impl Codegen<'_> {
         iterable: &Expr,
         loop_body: &[Stmt],
     ) -> Vec<AsyncAwaitSite> {
-        let iterable_type = self.expr_type_hint(iterable).or_else(|| {
-            let ExprKind::Ident(iterable_name) = iterable.kind() else {
-                return None;
-            };
-            body[..outer_index].iter().find_map(|previous| {
-                let StmtKind::VarDecl {
-                    name, ty, value, ..
-                } = previous.kind()
-                else {
-                    return None;
-                };
-                (name == iterable_name)
-                    .then(|| self.resolve_binding_type(ty, value.as_ref()).ok())
-                    .flatten()
-            })
-        });
+        let iterable_type = self.async_body_place_type(iterable, &body[..outer_index]);
         let element_type = iterable_type.and_then(|ty| match transparent_codegen_type(&ty) {
             Type::Array(element) => Some(self.resolve_type(element)),
             _ => None,
@@ -546,6 +531,33 @@ impl Codegen<'_> {
                 }
             })
             .unwrap_or_default()
+    }
+
+    /// Types a binding or a field path rooted at one, looking the binding up
+    /// among the statements that precede the loop when the scope does not know
+    /// it yet.
+    fn async_body_place_type(&self, place: &Expr, previous: &[Stmt]) -> Option<Type> {
+        if let Some(ty) = self.expr_type_hint(place) {
+            return Some(ty);
+        }
+        match place.kind() {
+            ExprKind::Ident(place_name) => previous.iter().rev().find_map(|statement| {
+                let StmtKind::VarDecl {
+                    name, ty, value, ..
+                } = statement.kind()
+                else {
+                    return None;
+                };
+                (name == place_name)
+                    .then(|| self.resolve_binding_type(ty, value.as_ref()).ok())
+                    .flatten()
+            }),
+            ExprKind::FieldAccess { object, field } => {
+                let object_type = self.async_body_place_type(object, previous)?;
+                self.field_type_on(&self.resolve_type(&object_type), field)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn async_try_await_sites(

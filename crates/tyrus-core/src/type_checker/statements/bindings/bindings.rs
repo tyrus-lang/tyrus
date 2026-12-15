@@ -27,6 +27,16 @@ impl TypeChecker {
                         span: statement.span,
                         ty: resolved_ty.clone(),
                     });
+                    if matches!(resolved_ty, Type::MutRef(_)) {
+                        self.error_with_help(
+                            "E3316",
+                            format!("`&mut` binding `{name}` must be initialized with the value it borrows"),
+                            Some(name),
+                            vec![format!(
+                                "borrow the value in the declaration, as in `const {name}: {resolved_ty} = &mut value;`"
+                            )],
+                        );
+                    }
                     self.declare(
                         name,
                         Symbol {
@@ -75,6 +85,7 @@ impl TypeChecker {
                     ty: resolved_ty.clone(),
                 });
                 self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
+                self.require_mut_ref_place(&resolved_ty, value);
                 self.require_integer_literal_fits(&resolved_ty, value);
                 if matches!(ty, Type::Infer)
                     && let ExprKind::ObjectLit(fields) = value.kind()
@@ -454,7 +465,10 @@ impl TypeChecker {
                     let help = self.immutable_assignment_help(name);
                     self.error_with_help(
                         "E0384",
-                        format!("cannot assign to immutable variable `{name}`"),
+                        self.immutable_assignment_message(
+                            name,
+                            format!("cannot assign to immutable variable `{name}`"),
+                        ),
                         Some(name),
                         help,
                     );
@@ -462,6 +476,10 @@ impl TypeChecker {
                 let actual = self.check_expr(value);
                 let ValueType::Known(target_ty) = &target.ty else {
                     return;
+                };
+                let target_ty = match target_ty {
+                    Type::MutRef(referent) => referent.as_ref(),
+                    other => other,
                 };
                 if matches!(op, crate::ast::AssignOp::Assign) {
                     self.require_assignable(target_ty, &actual, name, "E0308");
@@ -493,7 +511,10 @@ impl TypeChecker {
                     let help = self.immutable_assignment_help(name);
                     self.error_with_help(
                         "E0384",
-                        format!("cannot assign through immutable `{name}`"),
+                        self.immutable_assignment_message(
+                            name,
+                            format!("cannot assign through immutable `{name}`"),
+                        ),
                         Some(name),
                         help,
                     );
@@ -533,7 +554,11 @@ impl TypeChecker {
                     );
                 }
                 let actual = self.check_expr(value);
-                match target.ty {
+                let target_ty = match target.ty {
+                    ValueType::Known(Type::MutRef(referent)) => ValueType::Known(*referent),
+                    other => other,
+                };
+                match target_ty {
                     ValueType::Known(Type::Array(element)) => {
                         self.require_assignable(&element, &actual, name, "E0308");
                     }
@@ -585,7 +610,10 @@ impl TypeChecker {
                                 let help = self.immutable_assignment_help(root);
                                 self.error_with_help(
                                     "E0384",
-                                    format!("cannot assign through immutable `{root}`"),
+                                    self.immutable_assignment_message(
+                                        root,
+                                        format!("cannot assign through immutable `{root}`"),
+                                    ),
                                     Some(root),
                                     help,
                                 );

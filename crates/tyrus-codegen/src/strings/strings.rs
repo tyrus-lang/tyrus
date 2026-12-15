@@ -44,7 +44,7 @@ impl<'ctx> Codegen<'ctx> {
         let i32_type = self.context.i32_type();
 
         let s = match self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .and_then(|ty| self.payload_free_union_underlying(&ty))
         {
             Some((variants, _)) => {

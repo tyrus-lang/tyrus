@@ -93,7 +93,7 @@ impl<'ctx> Codegen<'ctx> {
                 (array_type, Some(view.element_type), Some(view.slot))
             }
             None => (
-                self.expr_type_hint(object)
+                self.referent_type_hint(object)
                     .ok_or_else(|| "error: cannot infer array receiver type".to_string())?,
                 None,
                 None,

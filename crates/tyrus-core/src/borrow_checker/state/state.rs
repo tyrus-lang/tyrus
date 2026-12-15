@@ -213,6 +213,13 @@ impl BorrowChecker {
         active_borrow: Option<ActiveBorrow>,
         is_parameter: bool,
     ) {
+        // Writes to a reference binding go to the value it points at: allowed
+        // through `&mut T`, refused through `&T`, whatever the binding's `mut`.
+        let mutable = match &ty {
+            Type::MutRef(_) => true,
+            Type::Ref(_) => false,
+            _ => mutable,
+        };
         let scope_level = self.current_scope_level();
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(

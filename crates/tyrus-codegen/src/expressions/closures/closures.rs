@@ -241,11 +241,8 @@ impl<'ctx> Codegen<'ctx> {
                 let param_idx = index as u32 + 1;
                 match &param.pattern {
                     ParamPattern::Name(name) => {
-                        let llvm_ty = self.llvm_type(&storage_type);
-                        let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
-                        let value = fn_val.get_nth_param(param_idx).unwrap();
-                        self.builder.build_store(alloca, value).unwrap();
-                        self.store_var(name, alloca, storage_type);
+                        let incoming = fn_val.get_nth_param(param_idx).unwrap();
+                        self.bind_named_parameter(name, incoming, &storage_type);
                     }
                     ParamPattern::Array(names) => {
                         let llvm_ty = self.llvm_type(&storage_type);

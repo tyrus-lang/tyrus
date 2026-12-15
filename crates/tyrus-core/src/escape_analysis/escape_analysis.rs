@@ -105,8 +105,10 @@ pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
     let mut confined = ConfinedClosures::default();
     for item in &program.items {
         match item {
-            Item::FnDecl { body, .. } => confined_in_body(body, &mut confined),
-            Item::Stmt(stmt) => confined_in_nested_bodies(stmt, &mut confined),
+            Item::FnDecl { body, is_async, .. } => {
+                confined_in_body(body, &mut confined, *is_async);
+            }
+            Item::Stmt(stmt) => confined_in_nested_bodies(stmt, &mut confined, false),
             Item::InterfaceDecl { .. }
             | Item::BehaviorInterfaceDecl { .. }
             | Item::TypeAlias { .. }
@@ -116,30 +118,37 @@ pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
     confined
 }
 
-fn confined_in_body(body: &[Stmt], confined: &mut ConfinedClosures) {
-    for stmt in body {
-        if let StmtKind::VarDecl { name, value, .. } = stmt.kind()
-            && is_synchronous_closure_literal(value.as_ref())
-            && !leaves_frame(name, body, Subject::Closure)
-        {
-            confined.spans.insert(stmt.span);
-            if let Some(literal) = value.as_ref() {
-                confined.literals.insert(literal.span);
+/// `in_async`: the body belongs to an async function. Its locals that live
+/// across an `await` are moved to the heap frame, while a confined closure keeps
+/// its environment on the stack of the segment that created it, which is gone
+/// once the function suspends; so no closure there is confined, as no array
+/// there is contained.
+fn confined_in_body(body: &[Stmt], confined: &mut ConfinedClosures, in_async: bool) {
+    if !in_async {
+        for stmt in body {
+            if let StmtKind::VarDecl { name, value, .. } = stmt.kind()
+                && is_synchronous_closure_literal(value.as_ref())
+                && !leaves_frame(name, body, Subject::Closure)
+            {
+                confined.spans.insert(stmt.span);
+                if let Some(literal) = value.as_ref() {
+                    confined.literals.insert(literal.span);
+                }
+                confined.names.push(name.clone());
             }
-            confined.names.push(name.clone());
         }
     }
     for stmt in body {
-        confined_in_nested_bodies(stmt, confined);
+        confined_in_nested_bodies(stmt, confined, in_async);
     }
 }
 
-fn confined_in_nested_bodies(stmt: &Stmt, confined: &mut ConfinedClosures) {
+fn confined_in_nested_bodies(stmt: &Stmt, confined: &mut ConfinedClosures, in_async: bool) {
     for nested in nested_bodies(stmt) {
-        confined_in_body(nested, confined);
+        confined_in_body(nested, confined, in_async);
     }
-    for (nested, _) in expression_bodies(stmt) {
-        confined_in_body(&nested, confined);
+    for (nested, is_async) in expression_bodies(stmt) {
+        confined_in_body(&nested, confined, in_async || is_async);
     }
 }
 

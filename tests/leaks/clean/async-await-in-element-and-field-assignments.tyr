@@ -1,0 +1,29 @@
+// An `await` in an element or field assignment moves to a binding of its own
+// before the statement, index first and value second, so the store happens
+// after the suspension: owned strings replace the previous element or field,
+// which must be released, and the awaited temporaries must not leak.
+
+interface Card {
+    title: string;
+    votes: i32;
+}
+
+const label = async (round: i32): Promise<string> => `card-${round}`;
+const slot = async (round: i32): Promise<i32> => round % 3;
+const weight = async (round: i32): Promise<i32> => round % 5;
+
+const main = async (): Promise<void> => {
+    let titles: string[] = ["a", "b", "c"];
+    let scores: i32[] = [0, 0, 0];
+    let card: Card = { title: "start", votes: 0 };
+    for (let round: i32 = 0; round < 200; round += 1) {
+        titles[await slot(round)] = await label(round);
+        scores[await slot(round)] = 1 + await weight(round);
+        card.title = await label(round + 1000);
+        card.votes += await weight(round);
+    }
+    print(titles.join(",")); // card-198,card-199,card-197
+    print(scores[0] + scores[1] + scores[2]); // 12
+    print(card.title); // card-1199
+    print(card.votes); // 400
+};

@@ -1,0 +1,55 @@
+// A literal field or an object update that reads a binding takes a copy of its
+// own. Replacing the field, directly or through a `&mut` reference, used to
+// release the string the binding still pointed at: a use-after-free in the
+// later read of `base`, and a double release at scope exit.
+// `pop() ?? fallback` hands its element to the result, which owns it.
+
+interface User {
+    name: string;
+    tags: string[];
+}
+
+const rename = (user: &mut User, round: i32): void => {
+    user.name = `renamed-${round}`;
+};
+
+const swapName = (user: &mut User, round: i32): string => {
+    const old = user.name;
+    user.name = `swapped-${round}`;
+    return old;
+};
+
+const takeLast = (names: &mut string[], round: i32): string => {
+    names.push(`last-${round}`);
+    return names.pop() ?? "none";
+};
+
+const rotate = (names: &mut string[], round: i32): void => {
+    names.push(`tail-${round}`);
+    names.shift();
+    names.pop();
+    names.unshift(`head-${round}`);
+};
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let round: i32 = 0; round < 200; round += 1) {
+        const base = `base-${round}`;
+        let first: User = { name: base, tags: [base, "static"] };
+        first.name = `first-${round}`;
+        let second: User = { name: base, tags: [base] };
+        rename(&mut second, round);
+        let third: User = { ...first, name: "static" };
+        third.tags.push(`third-${round}`);
+        rotate(&mut third.tags, round);
+        let local: string[] = [base, "static"];
+        rotate(&mut local, round);
+        total += takeLast(&mut local, round).length;
+        let text: string = base;
+        text += swapName(&mut second, round);
+        text += "!";
+        total += text.length;
+        total += first.name.length + second.name.length + third.tags.length;
+    }
+    print(total);
+};

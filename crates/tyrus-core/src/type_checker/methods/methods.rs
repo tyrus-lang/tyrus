@@ -17,7 +17,7 @@ impl TypeChecker {
                 Type::Map(Box::new(key.clone()), Box::new(value.clone())),
             ),
             "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
-            "getOrInsert" => (2, 2, Type::MutRef(Box::new(value.clone()))),
+            "getOrInsert" => (2, 2, value.clone()),
             "has" | "delete" => (1, 1, Type::Bool),
             "keys" => (0, 0, Type::Array(Box::new(key.clone()))),
             "values" => (0, 0, Type::Array(Box::new(value.clone()))),

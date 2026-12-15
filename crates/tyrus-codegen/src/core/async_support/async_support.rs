@@ -81,8 +81,9 @@ impl<'ctx> Codegen<'ctx> {
             left,
             ..
         } = expression.kind()
-            && let Some(Type::Optional(inner)) =
-                self.expr_type_hint(left).map(|ty| self.resolve_type(&ty))
+            && let Some(Type::Optional(inner)) = self
+                .referent_type_hint(left)
+                .map(|ty| self.resolve_type(&ty))
         {
             return !inner.is_copy() && self.async_owned_value_supported(&inner);
         }
@@ -568,10 +569,8 @@ impl<'ctx> Codegen<'ctx> {
                 iterable,
                 body,
                 ..
-            } if first_await_expression(iterable).is_none()
-                && matches!(iterable.kind(), ExprKind::Ident(_)) =>
-            {
-                let iterable_type = self.expr_type_hint(iterable)?;
+            } if first_await_expression(iterable).is_none() && async_iterable_place(iterable) => {
+                let iterable_type = self.async_control_iterable_type(iterable, contexts)?;
                 let Type::Array(element_type) = transparent_codegen_type(&iterable_type) else {
                     return None;
                 };
@@ -616,6 +615,38 @@ impl<'ctx> Codegen<'ctx> {
         let result = self.async_descend_control_block(outer_index, context_and_body.1, contexts);
         contexts.pop();
         result
+    }
+
+    /// Types the iterable of a nested `for...of` while the await sites are
+    /// collected. A loop over `column.cards` inside `for (const column of
+    /// columns)` names a binding that only the enclosing loop context knows.
+    fn async_control_iterable_type(
+        &self,
+        iterable: &Expr,
+        contexts: &[AsyncControlContext],
+    ) -> Option<Type> {
+        if let Some(ty) = self.expr_type_hint(iterable) {
+            return Some(ty);
+        }
+        match iterable.kind() {
+            ExprKind::Ident(name) => contexts
+                .iter()
+                .rev()
+                .find_map(|context| match context {
+                    AsyncControlContext::ForOf {
+                        name: binding,
+                        element_type,
+                        ..
+                    } if binding == name => Some(element_type.clone()),
+                    _ => None,
+                })
+                .or_else(|| self.async_prescan_types.get(name).cloned()),
+            ExprKind::FieldAccess { object, field } => {
+                let object_type = self.async_control_iterable_type(object, contexts)?;
+                self.field_type_on(&self.resolve_type(&object_type), field)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn async_if_both_branches_sites(

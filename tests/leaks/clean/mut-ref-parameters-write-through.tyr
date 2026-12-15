@@ -1,0 +1,71 @@
+// A `&mut T` parameter or local receives the address of the borrowed place,
+// so every write through it lands in the caller's value: an owned field
+// replaced, a whole struct replaced, an array grown, a counter forwarded to a
+// second function and a closure. The callee never owns what it points at, so
+// nothing may be released twice, and every replaced value must be released.
+
+interface Account {
+    owner: string;
+    tags: string[];
+    balance: i32;
+}
+
+const deposit = (amount: &mut i32, value: i32): void => {
+    amount += value;
+};
+
+const relabel = (account: &mut Account, round: i32): void => {
+    account.owner = `owner-${round}`;
+    account.tags.push(`tag-${round}`);
+    deposit(&mut account.balance, round);
+};
+
+const forward = (account: &mut Account, round: i32): void => {
+    relabel(account, round);
+};
+
+const reset = (account: &mut Account): void => {
+    account = { owner: "reset", tags: ["fresh"], balance: 0 };
+};
+
+const collect = (names: &mut string[], round: i32): void => {
+    names.push(`name-${round}`);
+    names[0] = `first-${round}`;
+};
+
+const extend = (text: &mut string, round: i32): void => {
+    text += `+${round}`;
+    const close = (): void => { text += "."; };
+    close();
+};
+
+const main = (): void => {
+    let total: i32 = 0;
+    let account: Account = { owner: "start", tags: [], balance: 0 };
+    let names: string[] = ["seed"];
+    const double = (value: &mut i32): void => {
+        value *= 2;
+    };
+    for (let round: i32 = 0; round < 300; round += 1) {
+        forward(&mut account, round);
+        collect(&mut names, round);
+        if (round % 100 === 99) {
+            total += account.balance + (account.tags.length as i32);
+            reset(&mut account);
+        }
+        let step: i32 = 1;
+        const alias: &mut i32 = &mut step;
+        alias += 1;
+        double(&mut step);
+        total += step;
+        let text: string = `text-${round}`;
+        extend(&mut text, round);
+        if (text.endsWith(".")) {
+            total += 1;
+        }
+    }
+    print(total); // 46652
+    print(account.owner); // reset
+    print(names.length); // 301
+    print(names[0]); // first-299
+};

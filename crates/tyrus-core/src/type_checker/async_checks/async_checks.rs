@@ -285,14 +285,18 @@ impl TypeChecker {
                 );
                 continue;
             }
-            if let Some(span) = first_await_in_statement(statement) {
-                let help = if statement_awaits_inside_a_loop(statement) {
+            if let Some(span) = first_unlowerable_await_in_statement(statement) {
+                let help = if matches!(statement.kind(), StmtKind::TryCatch { .. })
+                    && statement_awaits_inside_a_loop(statement)
+                {
                     vec![
                         "move the `try` inside the loop, around the `await` itself; note that this changes the behaviour, since a failure then ends one iteration instead of the loop".to_string(),
                         "or move the loop into a function of its own and `try` around the call to it, which keeps a failure ending the whole loop".to_string(),
                     ]
                 } else {
-                    Vec::new()
+                    vec![
+                        "bind the awaited value on a statement of its own, as in `const value = await ...;`, and use `value` where the `await` was; note that this runs the `await` before anything the expression evaluated ahead of it".to_string(),
+                    ]
                 };
                 self.error_at_with_help(
                     "E3002",
@@ -389,7 +393,8 @@ impl TypeChecker {
                 // A hidden local only carries an awaited value to the next
                 // statement; code generation knows the layout of every native
                 // interface, so it needs no import of its own.
-                if crate::await_hoist::is_hoisted_await_name(name)
+                if (crate::await_hoist::is_hoisted_await_name(name)
+                    || crate::await_hoist::is_hoisted_iterable_name(name))
                     && self.unimported_native_element(&ty).is_some()
                 {
                     continue;
@@ -419,6 +424,16 @@ impl TypeChecker {
                 // reported on the initializer; blaming the frame would point
                 // at the wrong cause.
                 if matches!(ty, Type::Unknown) {
+                    continue;
+                }
+                if crate::await_hoist::is_hoisted_iterable_name(name) {
+                    self.error_at(
+                        "E3088",
+                        format!(
+                            "the array this loop iterates has type `{ty}`, which requires owned frame storage that is not implemented yet"
+                        ),
+                        statement.span,
+                    );
                     continue;
                 }
                 if crate::await_hoist::is_hoisted_await_name(name) {
@@ -521,8 +536,6 @@ impl TypeChecker {
             | StmtKind::Expr(value)
             | StmtKind::ArrayDestructure { value, .. }
             | StmtKind::ObjectDestructure { value, .. } => first_await_dependency_in_expr(value),
-            StmtKind::IndexAssign { index, value, .. } => first_await_dependency_in_expr(index)
-                .or_else(|| first_await_dependency_in_expr(value)),
             StmtKind::Return(value) => value.as_ref().and_then(first_await_dependency_in_expr),
             _ => None,
         };

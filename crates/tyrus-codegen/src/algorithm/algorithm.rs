@@ -570,7 +570,7 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        let obj_ty = self.expr_type_hint(object)?;
+        let obj_ty = self.referent_type_hint(object)?;
         let (ty_name, element_ty) = match &obj_ty {
             Type::BinaryHeap(element) => ("BinaryHeap".to_string(), Some(element.as_ref().clone())),
             Type::BinomialHeap(element) => {

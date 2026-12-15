@@ -25,6 +25,8 @@ pub(crate) mod throw_regions;
 
 #[path = "layout/layout.rs"]
 mod layout;
+#[path = "mut_ref_params/mut_ref_params.rs"]
+mod mut_ref_params;
 
 #[path = "validation/validation.rs"]
 mod validation;
@@ -38,6 +40,8 @@ mod async_errors;
 mod async_frame;
 #[path = "async_segments/async_segments.rs"]
 mod async_segments;
+#[path = "async_shadowing/async_shadowing.rs"]
+mod async_shadowing;
 #[path = "async_support/async_support.rs"]
 mod async_support;
 #[path = "async_values/async_values.rs"]
@@ -1672,6 +1676,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn mark_owned_synchronous_value_with(&mut self, name: &str, plan: ReleasePlan) {
         if self.async_results.is_empty()
+            && !self.is_reference_binding(name)
             && let Some(scope) = self.owned_native_vars.last_mut()
         {
             scope.insert(name.to_string(), plan);
@@ -1679,7 +1684,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn promote_owned_synchronous_binding(&mut self, name: &str) {
-        if !self.async_results.is_empty() {
+        if !self.async_results.is_empty() || self.is_reference_binding(name) {
             return;
         }
         let Some(scope_index) = (0..self.vars.len())
@@ -2964,7 +2969,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn llvm_fn_type(&self, params: &[Type], ret_type: &Type) -> FunctionType<'ctx> {
-        let param_types: Vec<_> = params.iter().map(|ty| self.llvm_type(ty).into()).collect();
+        let param_types: Vec<_> = params
+            .iter()
+            .map(|ty| self.abi_parameter_type(ty))
+            .collect();
 
         match ret_type {
             Type::Void | Type::Never => self.context.void_type().fn_type(&param_types, false),
@@ -2979,11 +2987,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> FunctionType<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let mut param_types: Vec<BasicMetadataTypeEnum<'ctx>> = vec![pointer.into()];
-        param_types.extend(
-            params
-                .iter()
-                .map(|ty| BasicMetadataTypeEnum::from(self.llvm_type(ty))),
-        );
+        param_types.extend(params.iter().map(|ty| self.abi_parameter_type(ty)));
         match ret_type {
             Type::Void | Type::Never => self.context.void_type().fn_type(&param_types, false),
             ty => self.llvm_type(ty).fn_type(&param_types, false),
@@ -4200,13 +4204,8 @@ impl<'ctx> Codegen<'ctx> {
             {
                 match &parameter.pattern {
                     ParamPattern::Name(name) => {
-                        let alloca = self
-                            .builder
-                            .build_alloca(self.llvm_type(concrete_type), name)
-                            .unwrap();
-                        let value = function.get_nth_param(index as u32).unwrap();
-                        self.builder.build_store(alloca, value).unwrap();
-                        self.store_var(name, alloca, concrete_type.clone());
+                        let incoming = function.get_nth_param(index as u32).unwrap();
+                        let value = self.bind_named_parameter(name, incoming, concrete_type);
                         if super::validators::validators_imply_non_zero(&parameter.decorators) {
                             self.store_non_zero_var(name);
                         }
@@ -4454,11 +4453,9 @@ impl<'ctx> Codegen<'ctx> {
 
                     match &param.pattern {
                         ParamPattern::Name(param_name) => {
-                            let llvm_ty = self.llvm_type(&storage_type);
-                            let alloca = self.builder.build_alloca(llvm_ty, param_name).unwrap();
-                            let arg_val = fn_val.get_nth_param(fixed_param_count as u32).unwrap();
-                            self.builder.build_store(alloca, arg_val).unwrap();
-                            self.store_var(param_name, alloca, storage_type.clone());
+                            let incoming = fn_val.get_nth_param(fixed_param_count as u32).unwrap();
+                            let arg_val =
+                                self.bind_named_parameter(param_name, incoming, &storage_type);
                             if super::validators::validators_imply_non_zero(&param.decorators) {
                                 self.store_non_zero_var(param_name);
                             }
@@ -5787,7 +5784,9 @@ fn constant_basic_value(value: BasicValueEnum<'_>) -> bool {
     }
 }
 
-fn first_value_return(body: &[Stmt]) -> Option<&Expr> {
+pub(crate) use async_shadowing::source_binding_name;
+
+pub(crate) fn first_value_return(body: &[Stmt]) -> Option<&Expr> {
     fn in_expr(expr: &Expr) -> Option<&Expr> {
         match expr.kind() {
             ExprKind::If {
@@ -6462,6 +6461,16 @@ fn collect_nested_async_block<'a>(body: &'a [Stmt], statements: &mut Vec<&'a Stm
     for nested in body {
         statements.push(nested);
         collect_nested_async_statements(nested, statements);
+    }
+}
+
+/// A `for...of` iterable the resumable lowering can re-read: a binding or a
+/// field path rooted at one, whose array outlives the loop.
+fn async_iterable_place(iterable: &Expr) -> bool {
+    match iterable.kind() {
+        ExprKind::Ident(_) => true,
+        ExprKind::FieldAccess { object, .. } => async_iterable_place(object),
+        _ => false,
     }
 }
 

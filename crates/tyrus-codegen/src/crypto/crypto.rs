@@ -1120,7 +1120,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn crypto_call_target(&self, object: &Expr, method: &str) -> Option<&'static str> {
-        let obj_ty = self.expr_type_hint(object)?;
+        let obj_ty = self.referent_type_hint(object)?;
         let Type::Named(ty_name) = &obj_ty else {
             return None;
         };

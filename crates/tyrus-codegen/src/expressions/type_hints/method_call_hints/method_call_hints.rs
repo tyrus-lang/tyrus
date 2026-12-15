@@ -16,7 +16,7 @@ impl Codegen<'_> {
                 args,
                 ..
             } => {
-                if let Some(Type::Named(name)) = self.expr_type_hint(object) {
+                if let Some(Type::Named(name)) = self.referent_type_hint(object) {
                     let fields = if name == "DigestStream" {
                         Some(tyrus_core::crypto::digest_stream_methods())
                     } else {
@@ -140,7 +140,7 @@ impl Codegen<'_> {
                 }
                 if method == "toString"
                     && args.is_empty()
-                    && let Some(ty) = self.expr_type_hint(object)
+                    && let Some(ty) = self.referent_type_hint(object)
                 {
                     let scalar = transparent_codegen_type(&ty);
                     if matches!(scalar, Type::Str | Type::Bool)
@@ -150,7 +150,7 @@ impl Codegen<'_> {
                         return Some(Type::Str);
                     }
                 }
-                let object_type = self.expr_type_hint(object)?;
+                let object_type = self.referent_type_hint(object)?;
                 if method == "copy" && args.is_empty() {
                     return Some(object_type);
                 }
@@ -230,7 +230,7 @@ impl Codegen<'_> {
                     return match method.as_str() {
                         "get" => Some(Type::Optional(Box::new(value))),
                         "set" => Some(Type::Map(Box::new(key), Box::new(value))),
-                        "getOrInsert" => Some(Type::MutRef(Box::new(value))),
+                        "getOrInsert" => Some(value),
                         "has" | "delete" => Some(Type::Bool),
                         "keys" => Some(Type::Array(Box::new(key))),
                         "values" => Some(Type::Array(Box::new(value))),

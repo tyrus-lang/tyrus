@@ -8,17 +8,17 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
         {
             return (self.emit_http_router_method(object, method, args)).map(Some);
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpServer")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "HttpServer")
         {
             return (self.emit_http_server_method(object, method)).map(Some);
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "WebSocket")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "WebSocket")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let socket = self.emit_expr(object)?.into_pointer_value();
@@ -175,7 +175,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "ChildProcess")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "ChildProcess")
         {
             if !args.is_empty() {
                 return (Err(format!("error: ChildProcess.{method} expects 0 arguments")))
@@ -202,7 +202,7 @@ impl<'ctx> Codegen<'ctx> {
             .map(Some);
         }
 
-        if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher")
+        if matches!(&self.referent_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher")
             && method == "close"
             && args.is_empty()
         {
@@ -215,7 +215,7 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.bool_type().const_zero().into()));
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpStream")
+        if matches!(self.referent_type_hint(object), Some(Type::Named(ref name)) if name == "TcpStream")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let stream = self.emit_expr(object)?.into_pointer_value();

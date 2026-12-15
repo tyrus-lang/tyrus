@@ -470,7 +470,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let Type::Optional(receiver_type) = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .ok_or("error: cannot infer optional receiver type")?
         else {
             return Err("error: optional chaining requires an optional receiver".to_string());
@@ -718,7 +718,7 @@ impl<'ctx> Codegen<'ctx> {
 
         if method == "copy"
             && args.is_empty()
-            && let Some(receiver) = self.expr_type_hint(object)
+            && let Some(receiver) = self.referent_type_hint(object)
         {
             let resolved = self.resolve_type(&receiver);
             if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
@@ -787,7 +787,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         if self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Char))
             && let Some(result) = self.emit_char_method(object, method)
         {
@@ -796,7 +796,7 @@ impl<'ctx> Codegen<'ctx> {
 
         if method == "toString"
             && args.is_empty()
-            && let Some(ty) = self.expr_type_hint(object)
+            && let Some(ty) = self.referent_type_hint(object)
         {
             let scalar = transparent_codegen_type(&ty).clone();
             if matches!(scalar, Type::Str | Type::Bool)
@@ -816,10 +816,10 @@ impl<'ctx> Codegen<'ctx> {
             method,
             "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem"
         ) && self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::F32 | Type::F64))
         {
-            let ty = self.expr_type_hint(object).unwrap();
+            let ty = self.referent_type_hint(object).unwrap();
             let left = self.emit_expr_as(object, &ty)?.into_float_value();
             let right = self.emit_expr_as(&args[0], &ty)?.into_float_value();
             let result = match method {
@@ -872,7 +872,7 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
-        if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {
+        if let Some(Type::Map(key, value)) = self.referent_type_hint(object) {
             let result = self.emit_map_method(object, &key, &value, method, args)?;
             match method {
                 "get" => {
@@ -899,7 +899,7 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(result);
         }
 
-        if let Some(Type::Set(element)) = self.expr_type_hint(object) {
+        if let Some(Type::Set(element)) = self.referent_type_hint(object) {
             let result = self.emit_set_method(object, &element, method, args)?;
             if method == "values" {
                 self.record_owned_native_result(result, Type::Array(element));
@@ -908,8 +908,9 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         if method == "contains"
-            && let Some(Type::Range(element)) =
-                self.expr_type_hint(object).map(|ty| self.resolve_type(&ty))
+            && let Some(Type::Range(element)) = self
+                .referent_type_hint(object)
+                .map(|ty| self.resolve_type(&ty))
         {
             let range_value = self.emit_expr(object)?.into_struct_value();
             let needle = self.emit_expr_as(&args[0], &element)?;
@@ -917,7 +918,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         if matches!(
-            self.expr_type_hint(object)
+            self.referent_type_hint(object)
                 .as_ref()
                 .map(transparent_codegen_type),
             Some(Type::Array(_) | Type::Tuple(_))
@@ -991,7 +992,7 @@ impl<'ctx> Codegen<'ctx> {
                             // An array that owns its elements hands over the
                             // one it loses whichever name it is reached by.
                             let removes_owned_element = matches!(method, "pop" | "shift")
-                                && self.expr_type_hint(object).is_some_and(|ty| {
+                                && self.referent_type_hint(object).is_some_and(|ty| {
                                     matches!(
                                         transparent_codegen_type(&self.resolve_type(&ty)),
                                         Type::Array(element) if self.array_owns_elements(element)
@@ -1007,6 +1008,7 @@ impl<'ctx> Codegen<'ctx> {
                                                 | crate::ReleasePlan::Fields(_)
                                         )
                                     ) || self.string_array_ownership_slot(name).is_some()
+                                        || self.is_reference_binding(name)
                                         || self.async_frame_string_array_ownership(name).is_some()
                                 }
                                 None => false,
@@ -1025,9 +1027,9 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(result);
         }
 
-        let receiver_is_string = matches!(self.expr_type_hint(object), Some(Type::Str))
+        let receiver_is_string = matches!(self.referent_type_hint(object), Some(Type::Str))
             || self
-                .expr_type_hint(object)
+                .referent_type_hint(object)
                 .and_then(|ty| self.payload_free_union_underlying(&ty))
                 .is_some_and(|(_, underlying)| matches!(underlying, Type::Str));
         if receiver_is_string {
@@ -1126,7 +1128,7 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Regex)) {
+        if matches!(self.referent_type_hint(object), Some(Type::Regex)) {
             return self.emit_regex_method(object, method, args);
         }
 
@@ -1134,7 +1136,7 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
-        if let Some(ty) = self.expr_type_hint(object) {
+        if let Some(ty) = self.referent_type_hint(object) {
             let is_algorithm = matches!(
                 transparent_codegen_type(&ty),
                 Type::BinaryHeap(_)
@@ -1180,6 +1182,9 @@ impl<'ctx> Codegen<'ctx> {
             let mut arg_values = Vec::with_capacity(args.len());
             for (index, arg) in args.iter().enumerate() {
                 arg_values.push(match params.get(index) {
+                    Some(param) if self.is_mut_ref_parameter(param) => {
+                        self.emit_mut_ref_argument(arg)?
+                    }
                     Some(param) => self.emit_expr_as(arg, param)?,
                     None => self.emit_expr(arg)?,
                 });
@@ -1197,7 +1202,7 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        let Some(source_type) = self.expr_type_hint(object) else {
+        let Some(source_type) = self.referent_type_hint(object) else {
             return Ok(None);
         };
         let Some(source_fields) = self.declared_fields(&source_type) else {
@@ -1277,7 +1282,7 @@ impl<'ctx> Codegen<'ctx> {
         method: &str,
     ) -> Option<&ExtensionMethod> {
         let object_type = self
-            .expr_type_hint(object)
+            .referent_type_hint(object)
             .map(|ty| self.resolve_type(&ty))?;
         self.extension_methods.iter().rev().find(|extension| {
             extension.name == method && self.resolve_type(&extension.target) == object_type
@@ -1302,7 +1307,7 @@ impl<'ctx> Codegen<'ctx> {
         ) {
             return None;
         }
-        let receiver = self.resolve_type(&self.expr_type_hint(object)?);
+        let receiver = self.resolve_type(&self.referent_type_hint(object)?);
         let Type::Named(name) = &receiver else {
             return None;
         };
@@ -1834,7 +1839,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn method_field_signature(&self, object: &Expr, method: &str) -> Option<(Vec<Type>, Type)> {
-        let object_ty = self.resolve_type(&self.expr_type_hint(object)?);
+        let object_ty = self.resolve_type(&self.referent_type_hint(object)?);
         let fields = match object_ty {
             Type::Named(name) => self.interfaces.get(&name)?.clone(),
             Type::Object(fields) => fields,
@@ -1862,7 +1867,7 @@ impl<'ctx> Codegen<'ctx> {
         {
             return Some(self.emit_encoding_runtime_call(target, args));
         }
-        let obj_ty = self.expr_type_hint(object)?;
+        let obj_ty = self.referent_type_hint(object)?;
         let ty_name = match &obj_ty {
             Type::Named(name) => name.clone(),
             _ => return None,

@@ -774,3 +774,60 @@ fn archive_streams_reach_code_generation() {
         );
     }
 }
+
+#[test]
+fn shapes_fixed_for_async_and_reference_codegen_build_once_checked() {
+    for (label, source) in [
+        (
+            "unannotated-arrow-return",
+            r#"
+                const run = (callback: () => void): void => { callback(); };
+                const later = (setup: () => () => void): void => { setup()(); };
+                const main = (): void => {
+                    const show = () => { print(1); };
+                    show();
+                    run(() => { print(2); });
+                    later(() => { print(3); return () => { print(4); }; });
+                };
+            "#,
+        ),
+        (
+            "await-in-element-index",
+            r#"
+                const load = async (): Promise<i32> => 1;
+                const main = async (): Promise<void> => {
+                    let values: i32[] = [10, 20];
+                    values[await load()] = 3 + await load();
+                    values[0] = await load();
+                    print(values[0] + values[1]);
+                };
+            "#,
+        ),
+        (
+            "mut-reference-writes",
+            r#"
+                interface User { name: string; tags: string[]; }
+                const rename = (user: &mut User, count: &mut i32): void => {
+                    user.name = "b";
+                    user.tags.push("t");
+                    count += 1;
+                    user = { name: "c", tags: [] };
+                };
+                const main = (): void => {
+                    let user: User = { name: "a", tags: [] };
+                    let count: i32 = 0;
+                    rename(&mut user, &mut count);
+                    const alias: &mut i32 = &mut count;
+                    alias += 1;
+                    print(user.name);
+                    print(count);
+                };
+            "#,
+        ),
+    ] {
+        assert!(
+            check_implies_codegen(label, source),
+            "`{label}` did not load"
+        );
+    }
+}
