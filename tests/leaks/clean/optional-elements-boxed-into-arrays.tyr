@@ -1,0 +1,51 @@
+// An element of a `T?[]` written from a value that is not optional is boxed by
+// the coercion on the way in, and nothing registers that box. An array that
+// owns its elements keeps such a box when it owns its payload outright (a
+// number), and otherwise stores a clone and frees the box alone: the payload
+// may be a name the program still reads, like `name` and `row` below.
+interface Row { id: i64; title: string; }
+
+const text = (n: i32): string => {
+    return `optional element number ${n} long enough to allocate`;
+};
+
+const tick = async (): Promise<i32> => {
+    return 1;
+};
+
+const fill = (k: i32): string => {
+    const name: string = text(k);
+    const row: Row = { id: 1, title: text(5) };
+    let names: (string?)[] = [name, text(2), "literal"];
+    names.push(name);
+    names.push(text(3));
+    let rows: (Row?)[] = [row, { id: 2, title: text(4) }];
+    rows.push(row);
+    let numbers: (i32?)[] = [1, 2];
+    numbers.push(3);
+    return `${names[0] ?? ""} ${names[4] ?? ""} ${rows[2]?.title ?? ""} ${row.title} ${numbers[2] ?? 0}`;
+};
+
+const fillAsync = async (k: i32): Promise<string> => {
+    const ready: i32 = await tick();
+    const name: string = text(k + ready);
+    const row: Row = { id: 1, title: text(5) };
+    let names: (string?)[] = [name, text(2), "literal"];
+    names.push(name);
+    names.push(text(3));
+    let rows: (Row?)[] = [row, { id: 2, title: text(4) }];
+    rows.push(row);
+    let numbers: (i32?)[] = [1, 2];
+    numbers.push(3);
+    return `${names[0] ?? ""} ${names[4] ?? ""} ${rows[2]?.title ?? ""} ${row.title} ${numbers[2] ?? 0}`;
+};
+
+const main = async (): Promise<void> => {
+    let length: usize = 0;
+    for (let k: i32 = 0; k < 100; k += 1) {
+        length += fill(k).length;
+        length += (await fillAsync(k)).length;
+    }
+    console.log(length > 0);
+    console.log("assert:", true);
+};

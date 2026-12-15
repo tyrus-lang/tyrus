@@ -23,6 +23,7 @@ impl<'ctx> Codegen<'ctx> {
         match method {
             "push" | "unshift" => {
                 let owns_string_elements = appends_owned_string_elements;
+                let owns_elements = self.array_owns_elements(element);
                 let symbol = if owns_string_elements {
                     format!("tyrus_array_{method}_owned_string")
                 } else {
@@ -51,12 +52,14 @@ impl<'ctx> Codegen<'ctx> {
                     };
                     let arguments = match appended {
                         Some(value) => vec![array_slot.into(), value.into()],
-                        None => vec![
-                            array_slot.into(),
-                            self.array_method_value_ptr(source_expression, element)?
-                                .into(),
-                            element_size.into(),
-                        ],
+                        None => {
+                            let value = if owns_elements {
+                                self.emit_owned_array_element(source_expression, element)?
+                            } else {
+                                self.array_method_value_ptr(source_expression, element)?
+                            };
+                            vec![array_slot.into(), value.into(), element_size.into()]
+                        }
                     };
                     result = self
                         .builder
@@ -111,10 +114,20 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_store(inserted_slot, inserted_value)
                     .unwrap();
+                let owned_insert = if self.array_owns_elements(element) && args.len() > 2 {
+                    let copy = self.emit_owned_array_copy(inserted_value, element)?;
+                    Some(
+                        self.builder
+                            .build_load(llvm_array_type, copy, "array_splice_owned")
+                            .map_err(|error| error.to_string())?,
+                    )
+                } else {
+                    None
+                };
                 let inserted_data = self
                     .builder
                     .build_extract_value(
-                        inserted_value.into_struct_value(),
+                        owned_insert.unwrap_or(inserted_value).into_struct_value(),
                         0,
                         "array_splice_inserted_data",
                     )
@@ -174,6 +187,9 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(status, "splice", "array.splice")?;
+                if owned_insert.is_some() {
+                    self.emit_array_buffer_release(inserted_data)?;
+                }
                 self.builder
                     .build_load(llvm_array_type, output, "array_splice_result")
                     .map_err(|error| error.to_string())

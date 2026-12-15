@@ -988,7 +988,17 @@ impl<'ctx> Codegen<'ctx> {
                             let removal_root = matches!(method, "pop" | "shift")
                                 .then(|| tyrus_core::ast::place_root_ident(object))
                                 .flatten();
+                            // An array that owns its elements hands over the
+                            // one it loses whichever name it is reached by.
+                            let removes_owned_element = matches!(method, "pop" | "shift")
+                                && self.expr_type_hint(object).is_some_and(|ty| {
+                                    matches!(
+                                        transparent_codegen_type(&self.resolve_type(&ty)),
+                                        Type::Array(element) if self.array_owns_elements(element)
+                                    )
+                                });
                             let removal_transfers_element = match removal_root {
+                                _ if removes_owned_element => true,
                                 Some(name) => {
                                     matches!(
                                         self.owned_native_plan_for(name),

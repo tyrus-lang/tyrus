@@ -283,10 +283,27 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         let moved_from_awaited_handle = matches!(value.kind(), ExprKind::Await(_))
                             && crate::core::async_move_only_native_handle(&ty);
-                        let moved_owned_optional =
-                            matches!(transparent_codegen_type(&ty), Type::Optional(_))
-                                && self.take_owned_native_result(val).is_some();
-                        if moved_from_awaited_result
+                        let optional_plan =
+                            if matches!(transparent_codegen_type(&ty), Type::Optional(_)) {
+                                self.take_owned_native_result(val)
+                            } else {
+                                None
+                            };
+                        // `find` boxes a shallow copy of an element the array
+                        // still owns, and claims only the box: the slot gets a
+                        // clone of the element, and the box alone is freed.
+                        let borrowed_element_box =
+                            matches!(optional_plan, Some(crate::ReleasePlan::Value))
+                                && matches!(value.kind(),
+                            ExprKind::MethodCall { method, .. }
+                                if matches!(method.as_str(), "find" | "findLast"));
+                        let moved_owned_optional = optional_plan.is_some() && !borrowed_element_box;
+                        if borrowed_element_box {
+                            self.emit_async_clone_value_into(alloca, val, &ty)?;
+                            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[val.into()], "").unwrap();
+                        } else if moved_from_awaited_result
                             || moved_from_awaited_handle
                             || moved_owned_optional
                         {

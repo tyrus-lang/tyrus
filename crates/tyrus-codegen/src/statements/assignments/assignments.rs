@@ -278,6 +278,15 @@ impl<'ctx> Codegen<'ctx> {
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
+                if let Some(mode_slot) = self.string_array_ownership_slot(name) {
+                    self.normalize_string_array_for_mutation(
+                        fn_val,
+                        name,
+                        array_slot,
+                        mode_slot,
+                        &array_type,
+                    )?;
+                }
                 if let ExprKind::StrLit(field) = index.kind()
                     && let Some(field_index) = self.struct_field_index(&array_type, field)
                 {
@@ -367,11 +376,25 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                 };
+                if self.array_owns_elements(element) {
+                    let replacement = self.emit_owned_array_element(value, element)?;
+                    self.emit_async_drop_value_in_place(fn_val, target, element)?;
+                    let owned = self
+                        .builder
+                        .build_load(
+                            self.llvm_type(element),
+                            replacement,
+                            "array_index_replacement",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(target, owned)
+                        .map_err(|error| error.to_string())?;
+                    return Ok(());
+                }
                 let source_value = self.emit_expr_as(value, element)?;
                 let mut stored_value = source_value;
-                if self.async_frame_string_array_ownership(name).is_some()
-                    && matches!(transparent_codegen_type(element), Type::Str)
-                {
+                if matches!(transparent_codegen_type(element), Type::Str) {
                     stored_value = self.emit_string_clone(
                         source_value.into_struct_value(),
                         "async.string.array.element.clone",

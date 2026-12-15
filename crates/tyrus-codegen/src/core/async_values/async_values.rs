@@ -53,7 +53,19 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, retained).unwrap();
             }
             Type::Named(name) if name == "UdpSocket" => {
-                self.builder.build_store(destination, value).unwrap();
+                let retain = self.declare_libc_fn(
+                    "tyrus_net_udp_socket_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(retain, &[value.into()], "async.udp_socket.retain")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
             }
             Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
                 let retain = self.declare_libc_fn(
@@ -560,7 +572,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
-    pub(super) fn emit_async_array_element_drop(
+    pub(crate) fn emit_async_array_element_drop(
         &mut self,
         element: &Type,
     ) -> Result<FunctionValue<'ctx>, String> {

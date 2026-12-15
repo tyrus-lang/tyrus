@@ -20,6 +20,80 @@ impl<'ctx> Codegen<'ctx> {
             ..
         } = receiver;
         match method {
+            "fill" | "copyWithin" if self.array_owns_elements(element) => {
+                let filled = if method == "fill" {
+                    Some(self.emit_owned_array_element(&args[0], element)?)
+                } else {
+                    None
+                };
+                let length = self.array_length_from_slot(array_slot, llvm_array_type);
+                let mut bounds = Vec::new();
+                for (position, fallback) in [(1, i64_type.const_zero()), (2, length)] {
+                    bounds.push(match args.get(position) {
+                        Some(bound) => self.emit_expr_as(bound, &Type::I64)?.into_int_value(),
+                        None => fallback,
+                    });
+                }
+                let clone_element = self.emit_array_element_clone(element)?;
+                let drop_element = self.emit_async_array_element_drop(element)?;
+                let (symbol, source): (_, BasicMetadataValueEnum<'ctx>) = match filled {
+                    Some(value) => ("tyrus_array_fill_owned", value.into()),
+                    None => (
+                        "tyrus_array_copy_within_owned",
+                        self.emit_expr_as(&args[0], &Type::I64)?.into(),
+                    ),
+                };
+                let source_type = if filled.is_some() {
+                    pointer.into()
+                } else {
+                    i64_type.into()
+                };
+                let function = self.declare_libc_fn(
+                    symbol,
+                    &[
+                        pointer.into(),
+                        source_type,
+                        i64_type.into(),
+                        i64_type.into(),
+                        i64_type.into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    Some(i32_type.into()),
+                );
+                let status = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            source,
+                            bounds[0].into(),
+                            bounds[1].into(),
+                            element_size.into(),
+                            clone_element.as_global_value().as_pointer_value().into(),
+                            drop_element.as_global_value().as_pointer_value().into(),
+                        ],
+                        "array_mutation",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                if let Some(value) = filled {
+                    let function = self
+                        .builder
+                        .get_insert_block()
+                        .and_then(inkwell::basic_block::BasicBlock::get_parent)
+                        .ok_or("internal: array mutation outside function")?;
+                    self.emit_async_drop_value_in_place(function, value, element)?;
+                }
+                self.emit_abort_if_negative(status, method, "array.method")?;
+                self.builder
+                    .build_load(llvm_array_type, array_slot, "array_result")
+                    .map_err(|error| error.to_string())
+            }
             "reverse" | "fill" | "copyWithin" => {
                 let symbol = format!(
                     "tyrus_array_{}",

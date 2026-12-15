@@ -1,0 +1,419 @@
+// The async counterpart of `array-elements-owned-by-the-array.tyr`: the same
+// operations inside async functions whose locals live in the heap frame, where
+// the frame drop, not the end of a scope, releases what each array owns. An
+// element read back with `find` is a clone the frame releases on its own.
+
+interface Row { id: i64; title: string; }
+interface Group { name: string; rows: Row[]; }
+
+const text = (n: i32): string => {
+    return `row number ${n} with a title long enough to allocate`;
+};
+
+const make = (n: i32): Row => {
+    return { id: n as i64, title: text(n) };
+};
+
+const tick = async (): Promise<i32> => {
+    return 1;
+};
+
+const caseArrarr = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let m: i32[][] = [];
+    for (let i: i32 = 0; i < 3; i += 1) { m.push([i, i + 1]); }
+    m[0] = [9, 9];
+    print(m[0][0], m[2][1]);
+};
+
+const caseArrarrNamed = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let m: i32[][] = [];
+    let r: i32[] = [];
+    r.push(4);
+    m.push(r);
+    print(m[0][0]);
+};
+
+const caseConcat = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys = xs.concat(xs);
+    print(ys.length, ys[5].title);
+    for (const x of xs) { print(x.title); }
+};
+
+const caseFieldPush = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let g: Group = { name: text(1), rows: [] };
+    g.rows.push(make(2));
+    g.rows.push({ id: 3, title: text(3) });
+    print(g.name, g.rows[1].title);
+};
+
+const caseFill = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs.fill(make(9));
+    for (const x of xs) { print(x.title); }
+};
+
+const caseFilter = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys = xs.filter((x) => x.id > 1);
+    for (const x of ys) { print(x.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const caseFind = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const y = xs.find((x) => x.id === 2);
+    if (y) { print(y.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const caseIndexAssign = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs[1] = { id: 8, title: text(8) };
+    for (const x of xs) { print(x.title); }
+};
+
+const caseIndexAssignNamed = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const r: Row = make(6);
+    xs[0] = r;
+    for (const x of xs) { print(x.title); }
+};
+
+const caseLitMixedPush = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [{ id: 1, title: "static" }, make(2)];
+    xs.push(make(3));
+    for (const x of xs) { print(x.title); }
+};
+
+const caseLitNamed = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    const r: Row = make(4);
+    const xs: Row[] = [r];
+    for (const x of xs) { print(x.title); }
+};
+
+const caseLitStaticPush = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [{ id: 1, title: "static" }];
+    xs.push({ id: 2, title: text(2) });
+    for (const x of xs) { print(x.title); }
+};
+
+const caseLitStrfield = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    const t: string = text(4);
+    const xs: Row[] = [{ id: 1, title: t }];
+    for (const x of xs) { print(x.title); }
+};
+
+const caseLitTwoFields = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    const t: string = text(4);
+    const gs: Group[] = [{ name: t, rows: [make(1)] }];
+    print(gs[0].name, gs[0].rows[0].title);
+};
+
+const caseMap = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys: Row[] = xs.map((x): Row => ({ id: x.id, title: text(50) }));
+    for (const x of ys) { print(x.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const casePop = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const last = xs.pop();
+    if (last) { print(last.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const casePushCall = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    for (const x of xs) { print(x.title); }
+};
+
+const casePushCopyfield = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    const t: string = text(9);
+    xs.push({ id: 1, title: t.copy() });
+    print(t);
+    for (const x of xs) { print(x.title); }
+};
+
+const casePushLit = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    for (let i: i32 = 0; i < 4; i += 1) { xs.push({ id: 1, title: text(i) }); }
+    for (const x of xs) { print(x.title); }
+};
+
+const casePushNamed = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    const r: Row = make(5);
+    xs.push(r);
+    for (const x of xs) { print(x.title); }
+};
+
+const casePushNested = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let gs: Group[] = [];
+    for (let i: i32 = 0; i < 3; i += 1) {
+        let rs: Row[] = [];
+        rs.push({ id: 1, title: text(i) });
+        gs.push({ name: text(10), rows: rs });
+    }
+    for (const g of gs) { print(g.name, g.rows[0].title); }
+};
+
+const casePushStrfield = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    const t: string = text(9);
+    xs.push({ id: 1, title: t });
+    for (const x of xs) { print(x.title); }
+};
+
+const caseReassign = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs = [make(7)];
+    for (const x of xs) { print(x.title); }
+};
+
+const caseReassignEmpty = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs = [];
+    xs.push(make(7));
+    for (const x of xs) { print(x.title); }
+};
+
+const caseReverse = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs.reverse();
+    for (const x of xs) { print(x.title); }
+};
+
+const caseShiftDrop = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs.shift();
+    for (const x of xs) { print(x.title); }
+};
+
+const caseSlice = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys = xs.slice(0, 2);
+    for (const x of ys) { print(x.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const caseSpliceIns = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs.splice(1, 1, { id: 7, title: text(7) });
+    for (const x of xs) { print(x.title); }
+};
+
+const caseSpliceKeep = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const gone = xs.splice(0, 2);
+    print(gone[0].title, gone.length);
+    for (const x of xs) { print(x.title); }
+};
+
+const caseSpread = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys: Row[] = [...xs, make(4)];
+    for (const x of ys) { print(x.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const caseSpreadOnly = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys: Row[] = [...xs];
+    for (const x of ys) { print(x.title); }
+};
+
+const caseSpreadStr = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    const ss: string[] = [text(1), text(2)];
+    const ts: string[] = [...ss, text(3)];
+    print(ts[0], ts[2], ss[1]);
+};
+
+const caseStrIndexAssign = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let ss: string[] = [text(1), text(2)];
+    ss[0] = text(3);
+    print(ss[0], ss[1]);
+};
+
+const caseStrarr = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let m: string[][] = [];
+    for (let i: i32 = 0; i < 3; i += 1) { m.push([text(i), "s"]); }
+    print(m[0][0], m[2][1]);
+};
+
+const caseToreversed = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys = xs.toReversed();
+    for (const x of ys) { print(x.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const caseUnshift = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs.unshift({ id: 0, title: text(0) });
+    for (const x of xs) { print(x.title); }
+};
+
+const caseWith = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    const ys = xs.with(0, make(9));
+    for (const x of ys) { print(x.title); }
+    for (const x of xs) { print(x.title); }
+};
+
+const caseCopyWithin = async (): Promise<void> => {
+    const ready: i32 = await tick();
+    let xs: Row[] = [];
+    xs.push(make(1));
+    xs.push(make(2));
+    xs.push(make(3));
+    xs.copyWithin(0, 1);
+    for (const x of xs) { print(x.title); }
+};
+
+const main = async (): Promise<void> => {
+    for (let round: i32 = 0; round < 3; round += 1) {
+        await caseArrarr();
+        await caseArrarrNamed();
+        await caseConcat();
+        await caseFieldPush();
+        await caseFill();
+        await caseFilter();
+        await caseFind();
+        await caseIndexAssign();
+        await caseIndexAssignNamed();
+        await caseLitMixedPush();
+        await caseLitNamed();
+        await caseLitStaticPush();
+        await caseLitStrfield();
+        await caseLitTwoFields();
+        await caseMap();
+        await casePop();
+        await casePushCall();
+        await casePushCopyfield();
+        await casePushLit();
+        await casePushNamed();
+        await casePushNested();
+        await casePushStrfield();
+        await caseReassign();
+        await caseReassignEmpty();
+        await caseReverse();
+        await caseShiftDrop();
+        await caseSlice();
+        await caseSpliceIns();
+        await caseSpliceKeep();
+        await caseSpread();
+        await caseSpreadOnly();
+        await caseSpreadStr();
+        await caseStrIndexAssign();
+        await caseStrarr();
+        await caseToreversed();
+        await caseUnshift();
+        await caseWith();
+        await caseCopyWithin();
+    }
+    console.log(true);
+    console.log("assert:", true);
+};

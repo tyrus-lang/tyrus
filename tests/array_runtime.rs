@@ -1113,3 +1113,99 @@ fn array_equals_compares_elements_in_order() {
         "unexpected equality results"
     );
 }
+
+/// An array of values with heap contents owns each element it stores. Every
+/// way of writing one (`push`, `unshift`, index assignment, `splice`,
+/// `copyWithin`, `fill`, a spread) used to copy the element's bytes and leave
+/// its strings to the original owner, which released them at the end of the
+/// statement: the titles read back here were freed memory.
+#[test]
+fn arrays_of_objects_own_every_element_they_store() {
+    let output = run_program(
+        "array-owned-elements",
+        r#"interface Row { id: i64; title: string; }
+
+const title = (n: i32): string => {
+    return `row ${n}`;
+};
+
+const row = (n: i32): Row => {
+    return { id: n as i64, title: title(n) };
+};
+
+const titles = (rows: Row[]): string => {
+    return rows.map((r): string => r.title).join(",");
+};
+
+const main = (): void => {
+    let rows: Row[] = [];
+    for (let i: i32 = 1; i <= 4; i += 1) {
+        rows.push({ id: i as i64, title: title(i) });
+    }
+    console.log(titles(rows));
+    rows.unshift(row(0));
+    rows[2] = { id: 9, title: title(9) };
+    console.log(titles(rows));
+    rows.splice(1, 2, row(7));
+    console.log(titles(rows));
+    rows.copyWithin(0, 2);
+    console.log(titles(rows));
+    rows.fill(row(5), 2);
+    console.log(titles(rows));
+    const copy: Row[] = [...rows, row(6)];
+    rows = [];
+    console.log(titles(copy));
+};
+"#,
+    );
+    assert_eq!(
+        output,
+        "row 1,row 2,row 3,row 4\nrow 0,row 1,row 9,row 3,row 4\nrow 0,row 7,row 3,row 4\nrow 3,row 4,row 3,row 4\nrow 3,row 4,row 5,row 5\nrow 3,row 4,row 5,row 5,row 6\n",
+        "unexpected array contents"
+    );
+}
+
+/// The same ownership inside an async function, where the array lives in the
+/// heap frame. `find` and `findLast` hand back a copy of an element the array
+/// still owns; the frame keeps a clone of it, so releasing both is not a
+/// double free.
+#[test]
+fn async_arrays_of_objects_own_their_elements_and_find_returns_a_clone() {
+    let output = run_program(
+        "async-array-owned-elements",
+        r#"interface Row { id: i64; title: string; }
+
+const title = (n: i32): string => {
+    return `row ${n}`;
+};
+
+const tick = async (): Promise<i32> => {
+    return 1;
+};
+
+const collect = async (): Promise<string> => {
+    const step: i32 = await tick();
+    let rows: Row[] = [];
+    for (let i: i32 = 1; i <= 3; i += 1) {
+        rows.push({ id: i as i64, title: title(i + step) });
+    }
+    rows[0] = { id: 8, title: title(8) };
+    rows.fill({ id: 7, title: title(7) }, 2);
+    const found = rows.find((r) => r.id === 3);
+    const last = rows.findLast((r) => r.id === 7);
+    const names = rows.map((r): string => r.title).join(",");
+    return `${names} ${found?.title ?? "none"} ${last?.title ?? "none"}`;
+};
+
+const main = async (): Promise<void> => {
+    for (let round: i32 = 0; round < 2; round += 1) {
+        console.log(await collect());
+    }
+};
+"#,
+    );
+    assert_eq!(
+        output, "row 8,row 3,row 7 none row 7\nrow 8,row 3,row 7 none row 7\n",
+        "unexpected array contents"
+    );
+}

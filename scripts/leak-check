@@ -128,6 +128,15 @@ measure() {
         echo "build-failed"
         return
     fi
+    # The corpus once reported every case clean without running any of
+    # them: builds had moved to `target/debug/`, and a missing program leaves no
+    # report, which reads as zero bytes lost. Nothing below may treat the
+    # absence of a measurement as a clean one.
+    local program="./target/debug/leak-case"
+    if [[ ! -x "${root}/${program}" ]]; then
+        echo "not-run"
+        return
+    fi
     # A case that stops behaving is not a case that leaks less. The `catch` in
     # `throw-across-scope` once silently stopped catching, and every byte count
     # here stayed green because nothing read the output. Cases print their
@@ -142,7 +151,7 @@ measure() {
     # runtime it calls.
     local stdout
     stdout="$(cd "${root}" &&
-        ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 ./target/leak-case 2>/dev/null)"
+        ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 "${program}" 2>/dev/null)"
     if ! printf '%s\n' "${stdout}" | awk '
         /^assert: / { if ($0 != "assert: " previous) { exit 1 } }
         { previous = $0 }
@@ -155,10 +164,10 @@ measure() {
     if [[ ${backend} == "asan" ]]; then
         report="$(cd "${root}" &&
             ASAN_OPTIONS=detect_leaks=1:exitcode=0:detect_stack_use_after_return=1 \
-                ./target/leak-case 2>&1 >/dev/null)"
+                "${program}" 2>&1 >/dev/null)"
     else
         report="$(cd "${root}" &&
-            valgrind --leak-check=summary --error-exitcode=0 ./target/leak-case 2>&1 >/dev/null)"
+            valgrind --leak-check=summary --error-exitcode=0 "${program}" 2>&1 >/dev/null)"
     fi
 
     # Corruption outranks any byte count. Freeing twice is worse than leaking,
@@ -183,6 +192,10 @@ measure() {
         return
     fi
 
+    if ! printf '%s\n' "${report}" | grep -q 'ERROR SUMMARY:'; then
+        echo "not-run"
+        return
+    fi
     if printf '%s\n' "${report}" |
         grep -qE 'Invalid free|Invalid read|Invalid write|mismatched'; then
         echo "corrupt"
@@ -251,6 +264,9 @@ report_case() {
     elif [[ ${lost} == "build-failed" ]]; then
         echo "    BUILD FAILED  ${name}"
         failures+=("${name} (build failed)")
+    elif [[ ${lost} == "not-run" ]]; then
+        echo "    NOT RUN       ${name}: the program did not run under the leak tool"
+        failures+=("${name} did not run")
     elif [[ ${lost} == "corrupt" ]]; then
         echo "    CORRUPTED     ${name}: invalid free or invalid access"
         failures+=("${name} corrupted memory")

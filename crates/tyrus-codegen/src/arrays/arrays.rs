@@ -372,6 +372,199 @@ impl<'ctx> Codegen<'ctx> {
         Ok(data_phi.as_basic_value().into_pointer_value())
     }
 
+    /// Whether an array of `element` owns every element it holds, so that
+    /// storing one takes a reference of its own and losing one releases it.
+    ///
+    /// A `string` is left out because it answers the question itself: the value
+    /// says at run time whether it owns a buffer, and the string entry points of
+    /// the runtime already act on that. An object, an optional or a nested array
+    /// has nowhere to keep that answer. Which of its parts are allocations used
+    /// to be decided from the literal that created the array, and stopped being
+    /// true as soon as a `push` added an element of a different origin.
+    pub(crate) fn array_owns_elements(&self, element: &Type) -> bool {
+        let element = self.resolve_type(element);
+        !element.is_copy()
+            && !matches!(transparent_codegen_type(&element), Type::Str)
+            && self.async_owned_value_supported(&element)
+            && self.holds_owned_contents(&element, &mut HashSet::default())
+            && !self.holds_move_only_handle(&element, &mut HashSet::default())
+    }
+
+    /// Whether a value of `ty` has anything of its own to release. An object of
+    /// numbers and enums is copied by its bytes, and an array of it needs no
+    /// per-element drop.
+    fn holds_owned_contents(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
+        let ty = self.resolve_type(ty);
+        if ty.is_copy() {
+            return false;
+        }
+        match transparent_codegen_type(&ty) {
+            Type::Named(name) if self.enums.contains_key(name) => false,
+            Type::Named(name) => match self.interfaces.get(name.as_str()) {
+                Some(fields) if seen.insert(name.clone()) => fields.iter().any(|field| {
+                    field.optional || self.holds_owned_contents(&field_storage_type(field), seen)
+                }),
+                Some(_) => true,
+                None => true,
+            },
+            Type::Object(fields) => fields.iter().any(|field| {
+                field.optional || self.holds_owned_contents(&field_storage_type(field), seen)
+            }),
+            Type::Tuple(elements) => elements
+                .iter()
+                .any(|element| self.holds_owned_contents(element, seen)),
+            _ => true,
+        }
+    }
+
+    fn holds_move_only_handle(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
+        let ty = self.resolve_type(ty);
+        if crate::core::async_move_only_native_handle(&ty) {
+            return true;
+        }
+        match transparent_codegen_type(&ty) {
+            Type::Array(inner) | Type::Optional(inner) => self.holds_move_only_handle(inner, seen),
+            Type::Tuple(elements) | Type::Union(elements) => elements
+                .iter()
+                .any(|element| self.holds_move_only_handle(element, seen)),
+            Type::Result { success, error } => {
+                self.holds_move_only_handle(success, seen)
+                    || self.holds_move_only_handle(error, seen)
+            }
+            Type::Named(name) if seen.insert(name.clone()) => {
+                self.interfaces.get(name.as_str()).is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|field| self.holds_move_only_handle(&field.ty, seen))
+                })
+            }
+            Type::Object(fields) => fields
+                .iter()
+                .any(|field| self.holds_move_only_handle(&field.ty, seen)),
+            _ => false,
+        }
+    }
+
+    /// Evaluates `source` into a slot holding a value an array can keep.
+    ///
+    /// A temporary nothing else names is moved. Anything else is cloned, which
+    /// raises the count of each string rather than copying its text, and what
+    /// the expression left behind is released as usual: by the binding that
+    /// owns it, or at the end of the statement.
+    pub(crate) fn emit_owned_array_element(
+        &mut self,
+        source: &Expr,
+        element: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let slot = self.entry_alloca(self.llvm_type(element), "array_owned_element")?;
+        let value = self.emit_expr_as(source, element)?;
+        if self.take_wholly_owned_result(value) {
+            self.builder
+                .build_store(slot, value)
+                .map_err(|error| error.to_string())?;
+        } else if let Some(payload_is_copy) = self.boxed_by_coercion(value, source, element) {
+            self.store_boxed_by_coercion(slot, value, element, payload_is_copy)?;
+        } else {
+            self.emit_async_clone_value_into(slot, value, element)?;
+            self.emit_async_cleanup_source_expression(value, element, source)?;
+        }
+        Ok(slot)
+    }
+
+    /// `Some` when `value` is the box a coercion to `element` (`T?`) just made
+    /// around a value that was not optional, which nothing has registered: the
+    /// box is new, so it is the array's to keep or free. The flag says whether
+    /// the payload is plain data the box owns outright.
+    fn boxed_by_coercion(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        source: &Expr,
+        element: &Type,
+    ) -> Option<bool> {
+        let element = self.resolve_type(element);
+        let Type::Optional(payload) = transparent_codegen_type(&element) else {
+            return None;
+        };
+        if !value.is_pointer_value()
+            || matches!(source.kind(), ExprKind::Null | ExprKind::None)
+            || self
+                .pending_owned_native_results
+                .iter()
+                .any(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+        {
+            return None;
+        }
+        let source_type = self.expr_type_hint(source)?;
+        if matches!(
+            transparent_codegen_type(&self.resolve_type(&source_type)),
+            Type::Optional(_)
+        ) {
+            return None;
+        }
+        Some(!self.holds_owned_contents(payload, &mut HashSet::default()))
+    }
+
+    /// Stores a box made by a coercion: kept as it is when it owns its payload
+    /// outright, otherwise replaced by a clone, and only the box itself freed.
+    fn store_boxed_by_coercion(
+        &mut self,
+        slot: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        element: &Type,
+        payload_is_copy: bool,
+    ) -> Result<(), String> {
+        if payload_is_copy {
+            self.builder
+                .build_store(slot, value)
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+        self.emit_async_clone_value_into(slot, value, element)?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[value.into()], "")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Takes over a pending temporary when it owns everything it reaches. One
+    /// that owns only some of its parts stays pending.
+    fn take_wholly_owned_result(&mut self, value: BasicValueEnum<'ctx>) -> bool {
+        let wholly_owned = self
+            .pending_owned_native_results
+            .iter()
+            .any(|(pending, _, plan)| {
+                pending.as_value_ref() == value.as_value_ref()
+                    && matches!(plan, crate::ReleasePlan::Deep)
+            });
+        wholly_owned && self.forget_owned_native_result(value)
+    }
+
+    /// A copy of `source` whose elements belong to the copy.
+    pub(crate) fn emit_owned_array_copy(
+        &mut self,
+        source: BasicValueEnum<'ctx>,
+        element: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let array_type = Type::Array(Box::new(element.clone()));
+        let slot = self.entry_alloca(self.llvm_type(&array_type), "array_owned_copy")?;
+        self.emit_async_clone_value_into(slot, source, &array_type)?;
+        Ok(slot)
+    }
+
+    pub(crate) fn emit_array_buffer_release(
+        &mut self,
+        data: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[data.into()], "")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub(super) fn emit_array_literal(
         &mut self,
         values: &[Expr],
@@ -391,16 +584,38 @@ impl<'ctx> Codegen<'ctx> {
                 length: IntValue<'v>,
             },
         }
+        // The literal claims its elements only where the claim is recorded: a
+        // clone nobody is told about would leak.
+        let records_ownership = self.optional_chain_depth == 0
+            && (self.async_results.is_empty() || self.async_temporaries_tracked > 0);
+        let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
+        let owns_elements = records_ownership && self.array_owns_elements(element);
+        // A string array spreads clones even where nothing records the claim:
+        // an async frame decides by the shape of the literal alone that one with
+        // a spread owns its strings (`async_string_array_ownership_mode`).
+        let owns_spread = element_is_string || owns_elements;
         let mut segments = Vec::with_capacity(values.len());
         let mut fixed_count: u64 = 0;
+        let mut spread_buffers = Vec::new();
         for (index, value) in values.iter().enumerate() {
             if let ExprKind::Spread(inner) = value.kind() {
-                let source = self.emit_expr(inner)?.into_struct_value();
+                let mut source = self.emit_expr(inner)?.into_struct_value();
+                if owns_spread {
+                    let copy = self.emit_owned_array_copy(source.into(), element)?;
+                    source = self
+                        .builder
+                        .build_load(source.get_type(), copy, "spread_owned")
+                        .map_err(|error| error.to_string())?
+                        .into_struct_value();
+                }
                 let data = self
                     .builder
                     .build_extract_value(source, 0, "spread_data")
                     .unwrap()
                     .into_pointer_value();
+                if owns_spread {
+                    spread_buffers.push(data);
+                }
                 let length = self
                     .builder
                     .build_extract_value(source, 1, "spread_length")
@@ -451,13 +666,38 @@ impl<'ctx> Codegen<'ctx> {
         for (index, segment) in segments.iter_mut().enumerate() {
             if let Segment::Value(value) = segment {
                 value_elements += 1;
+                if owns_elements {
+                    if !self.take_wholly_owned_result(*value) {
+                        let slot =
+                            self.entry_alloca(element_type, "array_literal_owned_element")?;
+                        if let Some(payload_is_copy) =
+                            self.boxed_by_coercion(*value, &values[index], element)
+                        {
+                            self.store_boxed_by_coercion(slot, *value, element, payload_is_copy)?;
+                        } else {
+                            self.emit_async_clone_value_into(slot, *value, element)?;
+                        }
+                        *value = self
+                            .builder
+                            .build_load(element_type, slot, "array_literal_owned_value")
+                            .map_err(|error| error.to_string())?;
+                    }
+                    owned_elements += 1;
+                    owned_indices.push(index);
+                    continue;
+                }
                 if self.forget_owned_native_result(*value) {
                     owned_elements += 1;
                     owned_indices.push(index);
                     continue;
                 }
-                if matches!(transparent_codegen_type(element), Type::Str)
-                    && matches!(values[index].kind(), ExprKind::Ident(_))
+                if element_is_string
+                    && matches!(
+                        values[index].kind(),
+                        ExprKind::Ident(_)
+                            | ExprKind::FieldAccess { .. }
+                            | ExprKind::IndexAccess { .. }
+                    )
                 {
                     let shared =
                         self.emit_string_clone(value.into_struct_value(), "array.element.share")?;
@@ -495,6 +735,7 @@ impl<'ctx> Codegen<'ctx> {
         // this the empty literal was claimed by nobody and leaked its whole
         // buffer, which grew with everything later pushed into it.
         let claims_buffer = element.is_copy()
+            || owns_spread
             || (value_elements > 0 && owned_elements == 0)
             || (value_elements == 0 && !has_spread);
 
@@ -532,6 +773,10 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        for buffer in spread_buffers {
+            self.emit_array_buffer_release(buffer)?;
+        }
+
         let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
         let mut array = array_type.into_struct_type().get_undef();
         array = self
@@ -565,8 +810,7 @@ impl<'ctx> Codegen<'ctx> {
             // slot, so the plan recorded here is the only answer it ever gets,
             // and `Buffer` left every element it was given by a later `push` to
             // leak.
-            let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
-            let plan = if claims_elements || element_is_string {
+            let plan = if claims_elements || element_is_string || owns_elements {
                 crate::ReleasePlan::Deep
             } else if claims_mixed_elements {
                 crate::ReleasePlan::ArrayElements(owned_indices)

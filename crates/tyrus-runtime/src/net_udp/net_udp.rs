@@ -5,7 +5,7 @@ use crate::strings::alloc_string;
 use std::ffi::c_void;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::net::UdpSocket;
 use tokio::sync::{Mutex, watch};
@@ -17,6 +17,9 @@ pub struct UdpSocketHandle {
     socket: Arc<Mutex<UdpSocket>>,
     closed: AtomicBool,
     close_signal: watch::Sender<()>,
+    /// Every binding an async frame keeps of the socket holds one reference;
+    /// the last release closes it.
+    references: AtomicUsize,
 }
 
 #[repr(C)]
@@ -240,6 +243,7 @@ pub unsafe extern "C" fn tyrus_net_udp_bind(address: TyrusString) -> *mut TyrusP
                         socket: Arc::new(Mutex::new(socket)),
                         closed: AtomicBool::new(false),
                         close_signal,
+                        references: AtomicUsize::new(1),
                     }));
                     fulfill_udp_result::<*mut c_void>(
                         promise_address as *mut TyrusPromise,
@@ -459,9 +463,24 @@ pub unsafe extern "C" fn tyrus_net_udp_close(handle: *mut c_void) {
 pub unsafe extern "C" fn tyrus_net_udp_socket_free(handle: *mut c_void) {
     unsafe {
         if !handle.is_null() {
-            drop(Box::from_raw(handle.cast::<UdpSocketHandle>()));
+            let socket = handle.cast::<UdpSocketHandle>();
+            if crate::net_tcp::release_handle_reference(&(*socket).references) {
+                drop(Box::from_raw(socket));
+            }
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_net_udp_socket_retain(handle: *mut c_void) -> *mut c_void {
+    unsafe {
+        if !handle.is_null() {
+            (*handle.cast::<UdpSocketHandle>())
+                .references
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    handle
 }
 
 #[cfg(test)]
@@ -525,6 +544,28 @@ mod tests {
                 return None;
             }
             Some((*(*result).payload.ok).cast::<UdpSocketHandle>())
+        }
+    }
+
+    /// An async frame that keeps a socket bound from an `await` holds it in two
+    /// slots, the hidden result and the binding, and releases both. The socket
+    /// survives the first release and is freed by the last one.
+    #[test]
+    fn a_retained_socket_survives_until_its_last_release() {
+        let bind_address = TyrusString::literal("127.0.0.1:0");
+        let bound = unsafe { tyrus_net_udp_bind(bind_address.borrow()) };
+        let Some(handle) = (unsafe { promise_handle(bound) }) else {
+            unsafe { assert_error_result::<*mut c_void>(bound, "ERR_NET_PERMISSION") };
+            unsafe { crate::tyrus_promise_free(bound) };
+            return;
+        };
+        unsafe {
+            assert_eq!(tyrus_net_udp_socket_retain(handle.cast()), handle.cast());
+            assert_eq!((*handle).references.load(Ordering::SeqCst), 2);
+            tyrus_net_udp_socket_free(handle.cast());
+            assert_eq!((*handle).references.load(Ordering::SeqCst), 1);
+            assert!(!(*handle).closed.load(Ordering::SeqCst));
+            crate::tyrus_promise_free(bound);
         }
     }
 

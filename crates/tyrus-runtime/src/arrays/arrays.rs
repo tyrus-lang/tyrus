@@ -509,6 +509,16 @@ fn normalize_index(index: i64, length: usize) -> usize {
     }
 }
 
+/// The `(target, start, count)` that `copyWithin(target, start, end)` moves:
+/// both `target + count` and `start + count` stay within `length`.
+fn copy_within_span(target: i64, start: i64, end: i64, length: usize) -> (usize, usize, usize) {
+    let target = normalize_index(target, length);
+    let start = normalize_index(start, length);
+    let count =
+        (normalize_index(end, length).saturating_sub(start)).min(length.saturating_sub(target));
+    (target, start, count)
+}
+
 unsafe fn array_values_equal(left: *const u8, right: *const u8, size: usize, kind: i32) -> bool {
     unsafe {
         match kind {
@@ -1158,10 +1168,7 @@ pub unsafe extern "C" fn tyrus_array_copy_within(
         if validate_array(array, element_size).is_err() {
             return -1;
         }
-        let target = normalize_index(target, length);
-        let start = normalize_index(start, length);
-        let count =
-            (normalize_index(end, length).saturating_sub(start)).min(length.saturating_sub(target));
+        let (target, start, count) = copy_within_span(target, start, end, length);
         if count > 0 {
             std::ptr::copy(
                 array.data.add(start * element_size),
@@ -1169,6 +1176,86 @@ pub unsafe extern "C" fn tyrus_array_copy_within(
                 count * element_size,
             );
         }
+        0
+    }
+}
+
+/// Replaces a range of elements the array owns with clones of `value`, which
+/// stays the caller's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_array_fill_owned(
+    array: *mut TyrusArray,
+    value: *const c_void,
+    start: i64,
+    end: i64,
+    element_size: u64,
+    clone_element: TyrusArrayCloneElement,
+    drop_element: TyrusArrayDropElement,
+) -> i32 {
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array), Some(clone_element), Some(drop_element)) =
+            (array.as_mut(), clone_element, drop_element)
+        else {
+            return -1;
+        };
+        if value.is_null() || validate_array(array, element_size).is_err() {
+            return -1;
+        }
+        for index in normalize_index(start, array.length)..normalize_index(end, array.length) {
+            let slot = array.data.add(index * element_size).cast::<c_void>();
+            drop_element(slot);
+            clone_element(slot, value);
+        }
+        0
+    }
+}
+
+/// `copyWithin` for elements the array owns. The copies are made before any
+/// element is released, because the two ranges may overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_array_copy_within_owned(
+    array: *mut TyrusArray,
+    target: i64,
+    start: i64,
+    end: i64,
+    element_size: u64,
+    clone_element: TyrusArrayCloneElement,
+    drop_element: TyrusArrayDropElement,
+) -> i32 {
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array), Some(clone_element), Some(drop_element)) =
+            (array.as_mut(), clone_element, drop_element)
+        else {
+            return -1;
+        };
+        if validate_array(array, element_size).is_err() {
+            return -1;
+        }
+        let (target, start, count) = copy_within_span(target, start, end, array.length);
+        if count == 0 {
+            return 0;
+        }
+        let replacements = malloc(count * element_size).cast::<u8>();
+        if replacements.is_null() {
+            return -1;
+        }
+        for offset in 0..count {
+            clone_element(
+                replacements.add(offset * element_size).cast(),
+                array.data.add((start + offset) * element_size).cast(),
+            );
+        }
+        for offset in 0..count {
+            drop_element(array.data.add((target + offset) * element_size).cast());
+        }
+        std::ptr::copy_nonoverlapping(
+            replacements,
+            array.data.add(target * element_size),
+            count * element_size,
+        );
+        free(replacements.cast());
         0
     }
 }
@@ -2651,5 +2738,137 @@ mod tests {
             assert_eq!(result[1].id, 9);
             free(output.data.cast());
         }
+    }
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    struct OwnedCell {
+        value: *mut i64,
+    }
+
+    static LIVE_CELLS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+    unsafe extern "C" fn clone_cell(target: *mut c_void, source: *const c_void) {
+        unsafe {
+            let source = source.cast::<OwnedCell>().read();
+            let value = Box::into_raw(Box::new(*source.value));
+            LIVE_CELLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            target.cast::<OwnedCell>().write(OwnedCell { value });
+        }
+    }
+
+    unsafe extern "C" fn drop_cell(slot: *mut c_void) {
+        unsafe {
+            let cell = slot.cast::<OwnedCell>().read();
+            drop(Box::from_raw(cell.value));
+            LIVE_CELLS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn owned_cells(values: &[i64]) -> Vec<OwnedCell> {
+        values
+            .iter()
+            .map(|value| {
+                LIVE_CELLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                OwnedCell {
+                    value: Box::into_raw(Box::new(*value)),
+                }
+            })
+            .collect()
+    }
+
+    fn cell_values(cells: &[OwnedCell]) -> Vec<i64> {
+        cells.iter().map(|cell| unsafe { *cell.value }).collect()
+    }
+
+    /// Both entry points run in one test because they share the live counter:
+    /// every element replaced is dropped, every element written is a clone, and
+    /// what is left alive is exactly the array plus the caller's fill value.
+    #[test]
+    fn owned_fill_and_copy_within_clone_what_they_write_and_drop_what_they_replace() {
+        let mut cells = owned_cells(&[1, 2, 3, 4, 5]);
+        let mut array = TyrusArray {
+            data: cells.as_mut_ptr().cast(),
+            length: cells.len(),
+            capacity: cells.len(),
+        };
+        let size = std::mem::size_of::<OwnedCell>() as u64;
+        let fill = owned_cells(&[9]);
+        unsafe {
+            assert_eq!(
+                tyrus_array_copy_within_owned(
+                    &mut array,
+                    0,
+                    2,
+                    5,
+                    size,
+                    Some(clone_cell),
+                    Some(drop_cell)
+                ),
+                0
+            );
+            assert_eq!(cell_values(&cells), [3, 4, 5, 4, 5]);
+            assert_eq!(
+                tyrus_array_copy_within_owned(
+                    &mut array,
+                    1,
+                    0,
+                    3,
+                    size,
+                    Some(clone_cell),
+                    Some(drop_cell)
+                ),
+                0
+            );
+            assert_eq!(cell_values(&cells), [3, 3, 4, 5, 5]);
+            assert_eq!(
+                tyrus_array_fill_owned(
+                    &mut array,
+                    (&raw const fill[0]).cast(),
+                    -2,
+                    i64::MAX,
+                    size,
+                    Some(clone_cell),
+                    Some(drop_cell)
+                ),
+                0
+            );
+            assert_eq!(cell_values(&cells), [3, 3, 4, 9, 9]);
+            let distinct: std::collections::HashSet<_> =
+                cells.iter().map(|cell| cell.value).collect();
+            assert_eq!(distinct.len(), cells.len());
+            assert_eq!(LIVE_CELLS.load(std::sync::atomic::Ordering::SeqCst), 6);
+            for cell in cells.iter_mut().chain(fill.clone().iter_mut()) {
+                drop_cell((cell as *mut OwnedCell).cast());
+            }
+        }
+        assert_eq!(LIVE_CELLS.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn copy_within_span_clamps_to_both_ranges() {
+        assert_eq!(copy_within_span(0, 3, 10, 5), (0, 3, 2));
+        assert_eq!(copy_within_span(4, 0, 5, 5), (4, 0, 1));
+        assert_eq!(copy_within_span(-1, -3, -2, 5), (4, 2, 1));
+        assert_eq!(copy_within_span(1, 4, 2, 5), (1, 4, 0));
+        assert_eq!(copy_within_span(i64::MAX, i64::MIN, i64::MAX, 5), (5, 0, 0));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::copy_within_span;
+
+    /// `copyWithin` reads `count` elements from `start` and writes them at
+    /// `target`: for every argument and every length, both ranges stay inside
+    /// the array.
+    #[kani::proof]
+    fn copy_within_span_stays_inside_the_array() {
+        let length: usize = kani::any();
+        kani::assume(length <= i64::MAX as usize);
+        let (target, start, count) =
+            copy_within_span(kani::any(), kani::any(), kani::any(), length);
+        assert!(target <= length && start <= length);
+        assert!(count <= length - target);
+        assert!(count <= length - start);
     }
 }

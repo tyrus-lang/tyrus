@@ -160,6 +160,10 @@ impl<'ctx> Codegen<'ctx> {
     pub(crate) fn async_string_array_ownership_mode(&self, expression: &Expr) -> Option<u64> {
         if static_string_array_frame_literal(expression) {
             Some(1)
+        } else if matches!(expression.kind(), ExprKind::ArrayLit(values)
+            if values.iter().any(|value| matches!(value.kind(), ExprKind::Spread(_))))
+        {
+            Some(2)
         } else if self.async_owned_string_array_expression(expression)
             || self.owned_string_array_literal_expression(expression)
         {
@@ -2359,6 +2363,14 @@ impl<'ctx> Codegen<'ctx> {
         };
         if !matches!(method.as_str(), "pop" | "shift") {
             return false;
+        }
+        if self.expr_type_hint(object).is_some_and(|ty| {
+            matches!(
+                transparent_codegen_type(&self.resolve_type(&ty)),
+                Type::Array(element) if self.array_owns_elements(element)
+            )
+        }) {
+            return true;
         }
         if !self.expr_type_hint(object).is_some_and(|ty| {
             matches!(

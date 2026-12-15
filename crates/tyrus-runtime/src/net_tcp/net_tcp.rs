@@ -25,7 +25,7 @@ pub struct TcpStreamHandle {
 const TCP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const TCP_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
 
-fn release_handle_reference(references: &AtomicUsize) -> bool {
+pub(crate) fn release_handle_reference(references: &AtomicUsize) -> bool {
     if references.fetch_sub(1, Ordering::Release) == 1 {
         fence(Ordering::Acquire);
         true
