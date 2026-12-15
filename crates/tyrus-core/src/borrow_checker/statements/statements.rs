@@ -287,6 +287,8 @@ impl BorrowChecker {
                     var.active_borrow = active_borrow;
                     var.dead = false;
                     var.moved_fields.clear();
+                    var.availability = Availability::Available;
+                    var.captured_by = None;
                 }
                 self.refresh_persistent_borrows();
             }

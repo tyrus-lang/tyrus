@@ -58,8 +58,8 @@ Un array `const` es profundamente inmutable. Llamar a `push`, `sort`, `reverse` 
 
 | Miembro | Tipo | Comportamiento |
 | --- | --- | --- |
-| `length` | `usize` | Cantidad actual de elementos. |
-| `capacity` | `usize` | Almacenamiento nativo reservado; es una extensión de Tyrus. |
+| `length` | `usize` | Cantidad actual de elementos. Solo lectura: un array no tiene posiciones vacías, así que para quitar los elementos a partir del índice `n`, llame a `splice(n)`. |
+| `capacity` | `usize` | Almacenamiento nativo reservado; es una extensión de Tyrus. Solo lectura. |
 
 ## Métodos mutables
 

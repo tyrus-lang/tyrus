@@ -150,6 +150,7 @@
 | `E3117` | Invalid header name | Validation |
 | `E3118` | Protected response header | Validation |
 | `E3119` | Reply used after stream | Control flow |
+| `E3120` | Route registered twice | Validation |
 | `E3140` | Environment file not configured | Modules |
 | `E3141` | Undeclared environment variable | Name resolution |
 | `E3142` | Duplicate environment variable | Name resolution |

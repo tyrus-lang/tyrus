@@ -1188,6 +1188,46 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     rate_limit_ban: i64,
     rate_limit_ban_window_millis: i64,
 ) -> i32 {
+    crate::http::tyrus_http_clear_error();
+    let status = unsafe {
+        register_websocket_route(
+            router,
+            path,
+            handler,
+            origins,
+            protocols,
+            max_message_bytes,
+            pre_handlers,
+            pre_handlers_len,
+            rate_limit_max,
+            rate_limit_window_millis,
+            rate_limit_global_max,
+            rate_limit_ban,
+            rate_limit_ban_window_millis,
+        )
+    };
+    if status < 0 {
+        unsafe { crate::http::remember_route_error(router, "ERR_HTTP_WS_ROUTE_CONFIG") };
+    }
+    status
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn register_websocket_route(
+    router: *mut HttpRouter,
+    path: TyrusString,
+    handler: Option<WebSocketHandler>,
+    origins: *const TyrusStringArray,
+    protocols: *const TyrusStringArray,
+    max_message_bytes: i64,
+    pre_handlers: *const crate::types::HttpPreHandler,
+    pre_handlers_len: usize,
+    rate_limit_max: i64,
+    rate_limit_window_millis: i64,
+    rate_limit_global_max: i64,
+    rate_limit_ban: i64,
+    rate_limit_ban_window_millis: i64,
+) -> i32 {
     let (Some(router), Some(handler), Ok(path)) =
         (unsafe { router.as_mut() }, handler, text(&path))
     else {
@@ -1234,11 +1274,12 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
             )
         }),
     });
+    let axum_path = crate::http::axum_route_path(&path);
+    if !crate::http::reserve_route(router, "GET", &axum_path) {
+        return -1;
+    }
     let current = std::mem::take(&mut router.router);
-    router.router = current.route(
-        &crate::http::axum_route_path(&path),
-        websocket_route_service(route),
-    );
+    router.router = current.route(&axum_path, websocket_route_service(route));
     0
 }
 

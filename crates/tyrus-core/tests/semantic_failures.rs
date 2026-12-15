@@ -1,7 +1,13 @@
+#[path = "semantic_failures/builtin_length_failures.rs"]
+mod builtin_length_failures;
+#[path = "semantic_failures/closure_capture_failures.rs"]
+mod closure_capture_failures;
 #[path = "semantic_failures/db_model_failures.rs"]
 mod db_model_failures;
 #[path = "semantic_failures/entry_point_failures.rs"]
 mod entry_point_failures;
+#[path = "semantic_failures/http_route_failures.rs"]
+mod http_route_failures;
 #[path = "semantic_failures/type_name_failures.rs"]
 mod type_name_failures;
 

@@ -451,10 +451,12 @@ impl TypeChecker {
                     return;
                 };
                 if !target.mutable {
-                    self.error(
+                    let help = self.immutable_assignment_help(name);
+                    self.error_with_help(
                         "E0384",
                         format!("cannot assign to immutable variable `{name}`"),
                         Some(name),
+                        help,
                     );
                 }
                 let actual = self.check_expr(value);
@@ -488,10 +490,12 @@ impl TypeChecker {
                     return;
                 };
                 if !target.mutable {
-                    self.error(
+                    let help = self.immutable_assignment_help(name);
+                    self.error_with_help(
                         "E0384",
                         format!("cannot assign through immutable `{name}`"),
                         Some(name),
+                        help,
                     );
                 }
                 if let ExprKind::StrLit(field) = index.kind()
@@ -578,10 +582,12 @@ impl TypeChecker {
                                 return;
                             }
                             Some(sym) if !sym.mutable => {
-                                self.error(
+                                let help = self.immutable_assignment_help(root);
+                                self.error_with_help(
                                     "E0384",
                                     format!("cannot assign through immutable `{root}`"),
                                     Some(root),
+                                    help,
                                 );
                             }
                             _ => {}
@@ -596,6 +602,22 @@ impl TypeChecker {
                         "E2541",
                         format!("cannot assign to `{field}` through a readonly value"),
                         Some(field),
+                    );
+                    self.check_expr(value);
+                    return;
+                }
+
+                if let Some((owner, help)) = self.builtin_readonly_field(
+                    &object_ty,
+                    field,
+                    crate::ast::place_root_ident(object)
+                        .filter(|_| matches!(object.kind(), ExprKind::Ident(_))),
+                ) {
+                    self.error_with_help(
+                        "E2542",
+                        format!("cannot assign to readonly property `{field}` of {owner}"),
+                        Some(field),
+                        vec![help],
                     );
                     self.check_expr(value);
                     return;

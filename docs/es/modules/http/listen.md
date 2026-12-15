@@ -21,6 +21,10 @@ La variable de `onfail` contiene `HttpError`, con un `code` estable y un `messag
 
 <!-- @include: ../../../.fragments/modules/http/listen-catch.md -->
 
+Un router que rechazó una ruta en el registro no se inicia: `listen` falla con el primer rechazo en lugar de servir sin esa ruta. Dos rutas con el mismo método y camino, o dos caminos que nombran el mismo parámetro de forma distinta, se rechazan así; cuando ambos caminos son literales en el mismo router y en el mismo bloque, `tyrus check` ya las informa como [`E3120`](../../language/errors.md).
+
+<!-- @include: ../../../.fragments/modules/http/listen-error-codes.md -->
+
 ## Opciones
 
 Pase un objeto `ServerOptions` como segundo argumento de `listen`. Consulte [ServerOptions](./server-options.md) para ver las opciones disponibles.

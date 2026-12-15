@@ -235,6 +235,13 @@ pub(super) fn run() {
                     eprintln!("error: {error}\nRun `tyrus --help` for usage.");
                     process::exit(1);
                 });
+            if let Some(entry) = entry.as_deref()
+                && entry.extension().is_none()
+                && !dir.join(entry).exists()
+            {
+                eprintln!("{}", unknown_run_target(&dir, &entry.to_string_lossy()));
+                process::exit(1);
+            }
             let binary = cmd_build(
                 &dir,
                 release,

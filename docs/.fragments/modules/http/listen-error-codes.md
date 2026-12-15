@@ -9,6 +9,12 @@
 | `ERR_HTTP_LISTEN` | "\`requestTimeout\` must be greater than zero" |
 | `ERR_HTTP_LISTEN` | "\`maxConcurrentRequests\` must be greater than zero" |
 | `ERR_HTTP_LISTEN` | "\`maxConnections\` must be greater than zero" |
+| `ERR_HTTP_ROUTE_CONFLICT` | "two routes use the same method and path; remove one of them or give it another path" |
+| `ERR_HTTP_ROUTE_CONFLICT` | "two routes name the same path parameter differently; use one parameter name at each position of a path" |
+| `ERR_HTTP_ROUTE_CONFLICT` | "a route captures the rest of a path where another route has a path parameter; give one of them another path" |
+| `ERR_HTTP_ROUTE_CONFIG` | "route path must start with \`/\`" |
+| `ERR_HTTP_WS_ROUTE_CONFIG` | "WebSocket path must start with \`/\`" |
+| `ERR_HTTP_DOCS_CONFIG` | "docs path must start with \`/\`" |
 | `ERR_HTTP_TLS` | "the certificate file does not exist" |
 | `ERR_HTTP_TLS` | "the key file does not exist" |
 | `ERR_HTTP_TLS` | "the certificate file cannot be read" |

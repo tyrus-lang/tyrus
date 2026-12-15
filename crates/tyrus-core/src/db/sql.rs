@@ -1200,7 +1200,7 @@ fn validate_select_filters_and_order(
                     predicate.span.clone(),
                 ));
             }
-            if !types_compatible(&expected, &actual) {
+            if !parameter_type_compatible(&expected, &actual) {
                 let subject = predicate.placeholder.map_or_else(
                     || format!("literal for `{}`", column.name),
                     |index| format!("parameter {} for `{}`", index + 1, column.name),
@@ -1291,7 +1291,7 @@ fn validate_select_filters_and_order(
             .map(|index| parameter_types[index].clone())
             .or_else(|| predicate.literal_type.map(SqlLiteralType::logical_type));
         if let Some(actual) = actual
-            && !types_compatible(&expected, &actual)
+            && !parameter_type_compatible(&expected, &actual)
         {
             let subject = predicate.placeholder.map_or_else(
                 || format!("literal in HAVING expression `{}`", predicate.column),
@@ -1668,9 +1668,50 @@ fn types_compatible(expected: &Type, actual: &Type) -> bool {
     expected == actual
 }
 
+// Only for values sent to the database: a result column read into a narrower field would truncate.
+fn parameter_type_compatible(column: &Type, value: &Type) -> bool {
+    column == value
+        || matches!(
+            (column, value),
+            (Type::I64, Type::I32) | (Type::U64, Type::U32) | (Type::F64, Type::F32)
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_column_is_never_narrowed_into_its_field() {
+        assert!(!types_compatible(&Type::I64, &Type::I32));
+        assert!(!types_compatible(&Type::F64, &Type::F32));
+    }
+
+    #[test]
+    fn narrower_numbers_widen_into_wider_columns_without_loss() {
+        for (column, value) in [
+            (Type::I64, Type::I32),
+            (Type::U64, Type::U32),
+            (Type::F64, Type::F32),
+        ] {
+            assert!(
+                parameter_type_compatible(&column, &value),
+                "{value} into {column}"
+            );
+        }
+        for (column, value) in [
+            (Type::I32, Type::I64),
+            (Type::U32, Type::U64),
+            (Type::F32, Type::F64),
+            (Type::I64, Type::U32),
+            (Type::I64, Type::F64),
+        ] {
+            assert!(
+                !parameter_type_compatible(&column, &value),
+                "{value} into {column}"
+            );
+        }
+    }
     use crate::db::{DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
 
     fn field(name: &str, ty: Type) -> Field {

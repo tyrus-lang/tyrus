@@ -237,6 +237,7 @@ impl TypeChecker {
                     | "trace"
             );
             if is_route {
+                self.check_duplicate_http_route(object, method, args);
                 self.check_http_route_options(method, args);
                 return Some(ValueType::Known(Type::Result {
                     success: Box::new(Type::Void),

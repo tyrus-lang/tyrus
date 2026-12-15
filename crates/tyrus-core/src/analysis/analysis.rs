@@ -1210,6 +1210,7 @@ fn analyze_parsed_program(
                 subject: diagnostic.subject,
                 help: Vec::new(),
                 prefer_declaration: false,
+                related: Vec::new(),
                 span: None,
             });
     }
@@ -1254,6 +1255,7 @@ fn analyze_parsed_program(
             &mut sites,
         );
     }
+    attach_immutable_declarations(&mut diagnostics, &symbols, source);
 
     let comptime_facts = crate::comptime::analyze(&program, source);
     diagnostics.extend(comptime_facts.diagnostics.iter().map(|diagnostic| {
@@ -1323,25 +1325,38 @@ fn analyze_parsed_program(
     checker.set_resolved_symbols(&check_result.resolved_symbols);
     checker.set_resolved_bindings(&check_result.resolved_bindings);
     for message in checker.check_program(&projected_program) {
+        if duplicates_immutable_assignment(&diagnostics, &message) {
+            continue;
+        }
+        let move_site = checker.move_site(&message).map(|span| MoveSite {
+            range: span.to_range(),
+            by_capture: checker.moved_by_capture(&message),
+        });
         push_checker_diagnostic(
             &mut diagnostics,
-            &symbols,
-            &references,
-            &tokens,
+            CheckerContext {
+                symbols: &symbols,
+                references: &references,
+                tokens: &tokens,
+            },
             DiagnosticSeverity::Error,
             "E0500",
             message,
+            move_site,
         );
     }
     for message in checker.warnings() {
         push_checker_diagnostic(
             &mut diagnostics,
-            &symbols,
-            &references,
-            &tokens,
+            CheckerContext {
+                symbols: &symbols,
+                references: &references,
+                tokens: &tokens,
+            },
             DiagnosticSeverity::Warning,
             "W0500",
             message.clone(),
+            None,
         );
     }
 
@@ -2488,6 +2503,67 @@ impl<'a> NodeSpanCollector<'a> {
     }
 }
 
+pub const PARAMETER_DECLARED_HERE: &str = "is a parameter declared here";
+pub const CONST_DECLARED_HERE: &str = "is declared here with `const`";
+
+fn attach_immutable_declarations(
+    diagnostics: &mut [AnalysisDiagnostic],
+    symbols: &[Symbol],
+    source: &str,
+) {
+    for diagnostic in diagnostics
+        .iter_mut()
+        .filter(|diagnostic| diagnostic.code == "E0384" && diagnostic.related.is_empty())
+    {
+        let Some(name) = diagnostic.message.split('`').nth(1) else {
+            continue;
+        };
+        let use_start = diagnostic.range.start;
+        let Some(symbol) = symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.name == name
+                    && matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter)
+                    && symbol.scope.contains(&use_start)
+                    && symbol.declaration.end <= use_start
+            })
+            .min_by_key(|symbol| symbol.scope.len())
+        else {
+            continue;
+        };
+        let message = match symbol.kind {
+            SymbolKind::Parameter => format!("`{name}` {PARAMETER_DECLARED_HERE}"),
+            _ if source
+                .get(..symbol.declaration.start)
+                .is_some_and(|before| before.trim_end().ends_with("const")) =>
+            {
+                format!("`{name}` {CONST_DECLARED_HERE}")
+            }
+            _ => format!("`{name}` is declared here"),
+        };
+        diagnostic.related.push(AnalysisRelatedInformation {
+            range: symbol.declaration.clone(),
+            message,
+        });
+    }
+}
+
+// The type checker already reports an assignment through an immutable binding as E0384 at the
+// assignment; the borrow checker's copy has no range of its own and would point at the first
+// mention of the name.
+fn duplicates_immutable_assignment(diagnostics: &[AnalysisDiagnostic], message: &str) -> bool {
+    if !message.contains("cannot assign") || !message.contains("immutable") {
+        return false;
+    }
+    let Some(name) = message.split('`').nth(1) else {
+        return false;
+    };
+    let quoted = format!("`{name}`");
+    diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "E0384" && diagnostic.message.contains(&quoted))
+}
+
 fn checker_related_information(
     message: &str,
     references: &[Reference],
@@ -2821,14 +2897,18 @@ fn moved_value_fix_example(
     moved_name: &str,
     related: &[AnalysisRelatedInformation],
     symbols: &[Symbol],
+    tokens: &[SpannedToken],
 ) -> Option<String> {
-    let move_site = related.first()?.range.start;
+    let move_site = related.first()?.range.clone();
     let target = symbols
         .iter()
         .filter(|symbol| symbol.kind == SymbolKind::Variable)
-        .filter(|symbol| symbol.declaration.start < move_site)
-        .filter(|symbol| symbol.scope.contains(&move_site))
+        .filter(|symbol| symbol.declaration.start < move_site.start)
+        .filter(|symbol| symbol.scope.contains(&move_site.start))
         .max_by_key(|symbol| symbol.declaration.start)?;
+    if !initializes_with(tokens, &target.declaration, &move_site) {
+        return None;
+    }
     let borrowed_ty = match target.ty.strip_prefix("mut ") {
         Some(ty) => format!("mut &{ty}"),
         None => format!("&{}", target.ty),
@@ -2837,6 +2917,29 @@ fn moved_value_fix_example(
         "const {}: {} = &{};",
         target.name, borrowed_ty, moved_name
     ))
+}
+
+/// Whether the binding declared at `declaration` is initialized with exactly
+/// the expression at `value`, as in `const name = value;`: only then does
+/// borrowing at the move site keep the declaration's meaning.
+fn initializes_with(
+    tokens: &[SpannedToken],
+    declaration: &Range<usize>,
+    value: &Range<usize>,
+) -> bool {
+    let before_value = tokens
+        .iter()
+        .filter(|token| token.range.end <= value.start && token.range.start >= declaration.end)
+        .last();
+    let after_value = tokens.iter().find(|token| token.range.start >= value.end);
+    let in_declaration = tokens
+        .iter()
+        .filter(|token| token.range.start >= declaration.end && token.range.end <= value.start)
+        .filter(|token| token.token == Token::Eq)
+        .count();
+    matches!(before_value, Some(token) if token.token == Token::Eq)
+        && in_declaration == 1
+        && matches!(after_value, Some(token) if token.token == Token::Semicolon)
 }
 
 pub(crate) struct EnrichedDiagnostic {
@@ -2851,9 +2954,12 @@ fn enrich_duplicate_declaration(
     duplicate_range: &Range<usize>,
     symbols: &[Symbol],
 ) -> Option<EnrichedDiagnostic> {
-    let original = symbols
-        .iter()
-        .find(|s| s.name == subject && s.declaration != *duplicate_range)?;
+    let original = symbols.iter().find(|s| {
+        s.name == subject
+            && s.declaration != *duplicate_range
+            && !(duplicate_range.start <= s.declaration.start
+                && s.declaration.end <= duplicate_range.end)
+    })?;
     Some(EnrichedDiagnostic {
         range: duplicate_range.clone(),
         message: format!("identifier `{subject}` is declared more than once in this scope"),

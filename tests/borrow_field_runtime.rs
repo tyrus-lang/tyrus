@@ -118,6 +118,28 @@ function main(): void {
 }
 
 #[test]
+fn a_field_borrow_without_an_annotation_has_the_type_of_the_field() {
+    let project = BorrowProject::new(
+        r##"
+interface Place {
+    pathname: string;
+    hash: string;
+}
+
+const main = (): void => {
+    const current: Place = { pathname: "/home", hash: "#top" };
+    const path = &current.pathname;
+    print(path);
+    print(path.length);
+    print(`${path}|${current.hash}`);
+    print(current.pathname);
+};
+"##,
+    );
+    assert_eq!(project.build_and_run(), "/home\n5\n/home|#top\n/home\n");
+}
+
+#[test]
 fn assigning_the_root_while_a_field_is_borrowed_is_refused() {
     // The reference reads through `basket`, so `basket` is what stays borrowed.
     let project = BorrowProject::new(

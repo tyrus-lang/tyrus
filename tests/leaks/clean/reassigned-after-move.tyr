@@ -1,0 +1,38 @@
+// A binding whose value was moved out, then given a new value, used to stay "moved" in the
+// borrow checker, so the new value could not be read. The reassignment must neither free the
+// value now owned by the other binding nor leak the new one.
+const parse = (text: string): Result<string, string> => {
+    if (text === "") {
+        return Err("empty " + text);
+    }
+    return Ok("value " + text);
+};
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        let label = "a" + String(i);
+        let taken = label;
+        total += taken.length;
+        label = "b" + String(i);
+        total += label.length;
+
+        let names: string[] = ["x" + String(i)];
+        let moved = names;
+        total += moved.length;
+        names = ["y" + String(i), "z"];
+        total += names.length;
+
+        let result = parse(String(i));
+        match (result) {
+            Ok(value) => { total += value.length; }
+            Err(error) => { total += error.length; }
+        }
+        result = parse("");
+        match (result) {
+            Ok(value) => { total += value.length; }
+            Err(error) => { total += error.length; }
+        }
+    }
+    console.log(total);
+};

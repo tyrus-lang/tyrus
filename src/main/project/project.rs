@@ -5,6 +5,34 @@ use std::path::Path;
 use std::process::{self, Command, ExitStatus};
 use tyrus_core::env as tyrus_env;
 
+/// Explains a `tyrus run <name>` whose name is neither a script of the
+/// project nor a file, which is how `tyrus run dev` reads in a project with no
+/// `dev` script.
+pub(super) fn unknown_run_target(dir: &Path, name: &str) -> String {
+    let scripts = project::load_project(dir)
+        .ok()
+        .map(|config| {
+            let mut names = config.scripts.keys().cloned().collect::<Vec<_>>();
+            names.sort();
+            names
+        })
+        .filter(|names| !names.is_empty());
+    let note = match scripts {
+        Some(names) => format!(
+            "note: the scripts in `tyrus.json` are {}",
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        None => "note: this directory has no `tyrus.json` scripts".to_string(),
+    };
+    format!(
+        "error: `{name}` is neither a script in `tyrus.json` nor a file\n{note}\nhelp: run `tyrus run` with no argument to build and run `src/main.tyr`, or `tyrus dev` to rebuild and restart it on every change"
+    )
+}
+
 pub(super) fn run_project_script(
     dir: &Path,
     name: &str,

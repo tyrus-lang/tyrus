@@ -2104,8 +2104,9 @@ async function main(): Promise<void> {
         "expected `E0382` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
-        stdout.contains("value moved here") || stderr.contains("value moved here"),
-        "expected related information pointing at the move site:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stderr.contains("`owned` is captured here by a closure that takes ownership of it")
+            && stderr.contains("owned.copy()"),
+        "expected related information pointing at the capture and a copy help:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 

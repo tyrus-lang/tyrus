@@ -1697,3 +1697,198 @@ pub(super) fn a_missing_member_of_an_imported_native_interface_offers_no_import(
         .is_empty()
     );
 }
+
+#[test]
+pub(super) fn an_inferred_native_type_that_is_not_imported_explains_why_and_imports_it() {
+    let source = "import { createRouter } from \"tyrus:http\";\n\nconst main = (): void => {\n    const app = createRouter();\n    const server = app.listen(3000) onfail {\n        printError(server.message);\n        process.exit(1);\n    };\n    print(server.port());\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let (ty, _, _) = tyrus_core::module_loader::native_export_info("tyrus:http", "createRouter")
+        .expect("createRouter export");
+    let mut types = tyrus_core::collections::HashMap::default();
+    types.insert("createRouter".to_string(), ty);
+    let mut targets = tyrus_core::collections::HashMap::default();
+    if let Some(target) =
+        tyrus_core::module_loader::native_export_target("tyrus:http", "createRouter")
+    {
+        targets.insert("createRouter".to_string(), target);
+    }
+    let interfaces = tyrus_core::collections::HashMap::default();
+    let throws = tyrus_core::collections::HashMap::default();
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            import_throws: Some(&throws),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0412");
+    assert_eq!(
+        diagnostic.message,
+        "cannot find type `HttpServer` in this scope"
+    );
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "server.port()");
+    let analyzed = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0412")
+        .expect("E0412 diagnostic");
+    assert!(
+        analyzed.help.iter().any(|help| help.contains(
+            "also where the code never writes `HttpServer` and the type is only inferred"
+        )),
+        "{:?}",
+        analyzed.help
+    );
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action: {actions:#?}");
+    };
+    assert_eq!(action.title, "Import `HttpServer` from `tyrus:http`");
+    assert!(
+        fixed.starts_with("import { createRouter, HttpServer } from \"tyrus:http\";\n"),
+        "{fixed}"
+    );
+}
+
+#[test]
+pub(super) fn assigning_an_array_length_is_rewritten_to_splice() {
+    let source = "const main = (): void => {\n    let numbers: i32[] = [1, 2, 3];\n    numbers.length = 1;\n    print(numbers.length);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E2542");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "numbers.length = 1;");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action: {actions:#?}");
+    };
+    assert_eq!(action.title, "Replace with `numbers.splice(1)`");
+    assert_eq!(
+        fixed,
+        "const main = (): void => {\n    let numbers: i32[] = [1, 2, 3];\n    numbers.splice(1);\n    print(numbers.length);\n};\n"
+    );
+}
+
+#[test]
+pub(super) fn assigning_a_string_length_offers_no_splice() {
+    let source = "const main = (): void => {\n    let text = \"abc\";\n    text.length = 1;\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, _) = apply_quick_fix_from(&analysis, source, &uri, "E2542");
+    assert_eq!(
+        diagnostic.message,
+        "cannot assign to readonly property `length` of a `string`"
+    );
+    assert!(
+        actions.iter().all(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => !action.title.contains("splice"),
+            CodeActionOrCommand::Command(_) => true,
+        }),
+        "{actions:#?}"
+    );
+}
+
+#[test]
+pub(super) fn assigning_a_const_binding_declares_it_with_let() {
+    let source = "const main = (): void => {\n    const total = 1;\n    print(total);\n    total = 2;\n    print(total);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0384");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(start, source.find("total = 2").unwrap());
+    assert_eq!(&source[start..end], "total");
+    let related = diagnostic
+        .related_information
+        .as_ref()
+        .and_then(|related| related.first())
+        .expect("the declaration is related");
+    let declared = position_to_byte_offset(source, related.location.range.start);
+    assert_eq!(declared, source.find("total = 1").unwrap());
+    assert_eq!(related.message, "`total` is declared here with `const`");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action: {actions:#?}");
+    };
+    assert_eq!(action.title, "Declare `total` with `let`");
+    assert_eq!(
+        fixed,
+        "const main = (): void => {\n    let total = 1;\n    print(total);\n    total = 2;\n    print(total);\n};\n"
+    );
+}
+
+#[test]
+pub(super) fn assigning_through_a_parameter_makes_it_a_mut_parameter() {
+    let source = "interface User {\n    name: string;\n}\nconst rename = (id: i32, user: User): void => {\n    print(user.name);\n    user.name = \"b\";\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0384");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    assert_eq!(start, source.find("user.name = ").unwrap());
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action: {actions:#?}");
+    };
+    assert_eq!(action.title, "Make `user` a `mut` parameter");
+    assert!(
+        fixed.contains("const rename = (id: i32, mut user: User): void => {"),
+        "{fixed}"
+    );
+}
+
+#[test]
+pub(super) fn using_a_value_after_moving_one_of_its_fields_borrows_that_field() {
+    let source = "interface Place {\n    pathname: string;\n    hash: string;\n}\nconst describe = (place: &Place): string => place.hash;\nconst main = (): void => {\n    const current: Place = { pathname: \"/\", hash: \"#top\" };\n    const path = current.pathname;\n    print(path);\n    print(describe(&current));\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0382");
+    assert_eq!(
+        diagnostic.message,
+        "use of moved value: `current` (its field `pathname` was moved out)"
+    );
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(start, source.find("current));").unwrap());
+    assert_eq!(&source[start..end], "current");
+    let related = diagnostic
+        .related_information
+        .as_ref()
+        .and_then(|related| related.first())
+        .expect("the move site is related");
+    let moved_start = position_to_byte_offset(source, related.location.range.start);
+    let moved_end = position_to_byte_offset(source, related.location.range.end);
+    assert_eq!(&source[moved_start..moved_end], "current.pathname");
+    assert_eq!(
+        related.message,
+        "value moved here: `current.pathname` is moved out of `current`"
+    );
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action: {actions:#?}");
+    };
+    assert_eq!(
+        action.title,
+        "Borrow `current.pathname` instead of moving it"
+    );
+    assert!(
+        fixed.contains("    const path = &current.pathname;\n"),
+        "{fixed}"
+    );
+}
+
+#[test]
+pub(super) fn a_value_captured_by_a_closure_offers_no_borrow() {
+    let source = "const main = (): void => {\n    const label = \"item\" + String(1);\n    const render = (): string => `${label}!`;\n    print(render());\n    print(label);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, _) = apply_quick_fix_from(&analysis, source, &uri, "E0382");
+    assert_eq!(diagnostic.message, "use of moved value: `label`");
+    assert!(
+        actions.iter().all(|action| !matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action) if action.title.starts_with("Borrow")
+        )),
+        "{actions:#?}"
+    );
+}

@@ -1439,3 +1439,74 @@ fn store_types_accept_objects_and_arrays_but_reject_primitives() {
         invalid_analysis.diagnostics
     );
 }
+
+#[test]
+fn reassigning_a_moved_binding_makes_it_usable_again() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let label = "a" + String(1);
+            let taken = label;
+            print(taken);
+            label = "b" + String(2);
+            print(label);
+        };
+        "#,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_moved_binding_without_reassignment_stays_moved() {
+    let errors = errors_for(
+        r#"
+        const main = (): void => {
+            let label = "a" + String(1);
+            let taken = label;
+            print(taken);
+            print(label);
+        };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `label`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn borrowing_a_value_after_moving_one_of_its_fields_names_the_value_and_the_field() {
+    let errors = errors_for(
+        r#"
+        interface User { name: string; email: string; }
+        interface Holder { user: User; id: i32; }
+        const whole = (holder: &Holder): i32 => holder.id;
+        const part = (user: &User): string => user.email;
+        const main = (): void => {
+            const first: Holder = { user: { name: "a", email: "b" }, id: 1 };
+            const name = first.user.name;
+            print(name);
+            print(whole(&first));
+            const second: Holder = { user: { name: "c", email: "d" }, id: 2 };
+            const other = second.user.name;
+            print(other);
+            print(part(&second.user));
+            const third: Holder = { user: { name: "e", email: "f" }, id: 3 };
+            const taken = third.user.name;
+            print(taken);
+            const again = &third.user.name;
+            print(again);
+        };
+        "#,
+    );
+    assert_eq!(
+        errors,
+        vec![
+            "error: use of moved value: `first` (its field `user.name` was moved out)".to_string(),
+            "error: use of moved value: `second.user` (its field `name` was moved out)".to_string(),
+            "error: use of moved value: `third.user.name`".to_string(),
+        ]
+    );
+}

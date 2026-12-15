@@ -511,3 +511,24 @@ fn api_target_lint_config_contains_recommended_architecture_rules() {
     assert_eq!(value["api-no-verb-in-path"], "warn");
     tyrus_lint::config::LintConfig::from_json(&config).unwrap();
 }
+
+#[test]
+fn a_run_target_that_is_neither_a_script_nor_a_file_lists_the_scripts() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-unknown-run-target-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"app","version":"0.1.0"},"scripts":{"test":"tyrus test","fmt":"tyrus fmt"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        unknown_run_target(&root, "dev"),
+        "error: `dev` is neither a script in `tyrus.json` nor a file\nnote: the scripts in `tyrus.json` are `fmt`, `test`\nhelp: run `tyrus run` with no argument to build and run `src/main.tyr`, or `tyrus dev` to rebuild and restart it on every change"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}

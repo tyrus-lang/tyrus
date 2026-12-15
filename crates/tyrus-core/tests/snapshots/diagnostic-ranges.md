@@ -55,7 +55,7 @@ error[E0412]: cannot find type `HttpRouter` in this scope
   at 8:5
           const app: HttpRouter = createRouter();
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  help: `HttpRouter` is exported by `tyrus:http`; add `import { HttpRouter } from "tyrus:http";`
+  help: `HttpRouter` is exported by `tyrus:http`, and a type from a `tyrus:*` module is visible only where it is imported by name, also where the code never writes `HttpRouter` and the type is only inferred; add `import { HttpRouter } from "tyrus:http";`
 ```
 ```text
 error[E3108]: HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`
@@ -122,7 +122,7 @@ error[E0412]: cannot find type `EncodingError` in this scope
   at 4:21
           } catch (error: EncodingError) {
                           ^^^^^^^^^^^^^
-  help: `EncodingError` is exported by `tyrus:encoding`; add `import { EncodingError } from "tyrus:encoding";`
+  help: `EncodingError` is exported by `tyrus:encoding`, and a type from a `tyrus:*` module is visible only where it is imported by name, also where the code never writes `EncodingError` and the type is only inferred; add `import { EncodingError } from "tyrus:encoding";`
 ```
 
 ## E3165: an invalid field before a valid one
@@ -237,15 +237,12 @@ const main = (): void => {
 error[E0384]: cannot assign to immutable variable `limit`
   at 3:5
           limit = 2;
-          ^^^^^^^^^^
-  help: declare `limit` with `let` to allow assignment
-```
-```text
-error[E0500]: cannot assign to immutable variable `limit` (declared with `const`)
-  at 3:5
-          limit = 2;
           ^^^^^
-  help: declare `limit` with `let` to allow mutation
+  related: `limit` is declared here with `const`
+  at 2:11
+          const limit: i32 = 1;
+                ^^^^^
+  help: declare `limit` with `let` to allow assignment
 ```
 
 ## E0599: unknown method, called before a valid method on the same value
@@ -303,7 +300,7 @@ const main = (): void => {
 error[E0061]: function `add` expects at least 2 argument(s), but 1 were provided
   at 4:17
           console.log(add(1));
-                      ^^^^^^
+                      ^^^
 ```
 
 ## E0716: force unwrap of an optional, with a later guarded use
@@ -468,7 +465,7 @@ const main = (): void => {
 error[E0308]: type mismatch for `sum`: expected `i32`, found `usize`
   at 6:9
               sum += i;
-              ^^^^^^^^^
+              ^^^
   related: value of type `usize` found here
   at 6:16
               sum += i;
@@ -588,8 +585,12 @@ error[E0382]: use of moved value: `basket.items`
   at 9:17
           console.log(basket.items.length);
                       ^^^^^^^^^^^^
+  related: value moved here; borrow `basket.items` instead if it must remain usable
+  at 7:29
+          const taken: string[] = basket.items;
+                                  ^^^^^^^^^^^^
   help: borrow `basket.items` at the move site if it must remain usable later
-  help: for example: `&basket.items`
+  help: for example: `const taken: &string[] = &basket.items;`
 ```
 
 ## E0308: a union return, wrong first and right afterwards

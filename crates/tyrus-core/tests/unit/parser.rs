@@ -3858,3 +3858,45 @@ fn parses_jsx_colon_and_hyphen_attributes() {
     assert_eq!(elem.attributes[2].name, "bind:checked");
     assert_eq!(elem.attributes[3].name, "data-testid");
 }
+
+fn arrow_return_type(source: &str) -> Type {
+    let program = parse(source);
+    program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::FnDecl { name, ret_type, .. } if name == "f" => Some(ret_type.clone()),
+            _ => None,
+        })
+        .expect("`f` should be a function")
+}
+
+#[test]
+fn a_parenthesized_function_return_type_leaves_the_arrow_its_body() {
+    let ret = arrow_return_type(
+        "const f = (a: i32): (() => void) => {\n    let [x, y] = [a, 2];\n    return () => { print(x + y); };\n};\n",
+    );
+    assert!(
+        matches!(&ret, Type::Function { params, ret } if params.is_empty() && **ret == Type::Void),
+        "{ret:?}"
+    );
+}
+
+#[test]
+fn a_parenthesized_array_of_functions_is_a_return_type() {
+    let ret = arrow_return_type("const f = (): ((n: i32) => i32)[] => [(n: i32): i32 => n + 1];\n");
+    assert!(
+        matches!(&ret, Type::Array(inner) if matches!(**inner, Type::Function { .. })),
+        "{ret:?}"
+    );
+}
+
+#[test]
+fn an_unnamed_parameter_function_type_is_still_a_return_type() {
+    let ret =
+        arrow_return_type("const f = (): (i32) => string => (n: i32): string => String(n);\n");
+    assert!(
+        matches!(&ret, Type::Function { params, ret } if params == &vec![Type::I32] && **ret == Type::Str),
+        "{ret:?}"
+    );
+}

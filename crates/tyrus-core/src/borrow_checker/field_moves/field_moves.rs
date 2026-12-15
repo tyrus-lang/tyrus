@@ -83,6 +83,12 @@ impl BorrowChecker {
                 return;
             }
             self.record_field_move(&root, &path, object, field);
+            if self
+                .lookup(&root)
+                .is_some_and(|var| var.moved_fields.iter().any(|moved| *moved == path))
+            {
+                self.field_move_sites.insert((root, path), value.span);
+            }
             return;
         }
         let owner = crate::ast::place_path(object)
@@ -124,7 +130,8 @@ impl BorrowChecker {
             .find(|moved| paths_overlap(moved, path))
             .cloned();
         if let Some(moved) = already_moved {
-            self.error(format!("error: use of moved value: `{root}.{moved}`"));
+            let message = format!("error: use of moved value: `{root}.{moved}`");
+            self.moved_field_error(root, &moved, message);
             return;
         }
         if self.is_captured_by_pending_finalizer(root) {
@@ -210,6 +217,7 @@ impl BorrowChecker {
                 && let Some(v) = self.lookup_mut(src)
             {
                 v.availability = Availability::Moved;
+                v.captured_by = None;
             }
         }
     }

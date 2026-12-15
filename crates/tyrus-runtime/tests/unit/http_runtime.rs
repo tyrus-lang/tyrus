@@ -3694,3 +3694,77 @@ async fn observed_responses_call_hooks_after_the_body_finishes() {
     );
     assert_eq!(RESPONSE_HOOK_CALLS.load(Ordering::SeqCst), 1);
 }
+
+unsafe fn register_health_route(router: *mut HttpRouter, path: &'static str) -> i32 {
+    let path = TyrusString::literal(path);
+    unsafe {
+        tyrus_http_router_get(
+            router,
+            path.borrow(),
+            Some(health_handler),
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            -1,
+            0,
+            ptr::null(),
+            0,
+        )
+    }
+}
+
+fn listen_error(router: *mut HttpRouter) -> (String, String) {
+    let server = unsafe { crate::http::tyrus_http_router_listen(router, 0, ptr::null()) };
+    assert!(
+        server.is_null(),
+        "a router with a refused route must not listen"
+    );
+    let mut error = crate::abi::HttpErrorTaken {
+        code: TyrusString::null(),
+        message: TyrusString::null(),
+    };
+    unsafe { crate::http::tyrus_http_take_error(&mut error) };
+    unsafe {
+        (
+            error.code.as_str().to_string(),
+            error.message.as_str().to_string(),
+        )
+    }
+}
+
+#[test]
+fn a_duplicate_route_makes_listen_fail_instead_of_aborting() {
+    let router = tyrus_http_router_new();
+    unsafe {
+        assert_eq!(register_health_route(router, "/users/:id"), 0);
+        assert_eq!(register_health_route(router, "/users/:id"), -1);
+        assert_eq!(register_health_route(router, "/users/:name"), -1);
+    }
+    assert_eq!(
+        listen_error(router),
+        (
+            "ERR_HTTP_ROUTE_CONFLICT".to_string(),
+            crate::http::route_table::DUPLICATE_ROUTE.to_string()
+        )
+    );
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[test]
+fn a_refused_route_path_is_reported_by_listen() {
+    let router = tyrus_http_router_new();
+    unsafe {
+        assert_eq!(register_health_route(router, "health"), -1);
+        assert_eq!(register_health_route(router, "/health"), 0);
+    }
+    assert_eq!(
+        listen_error(router),
+        (
+            "ERR_HTTP_ROUTE_CONFIG".to_string(),
+            "route path must start with `/`".to_string()
+        )
+    );
+    unsafe { tyrus_http_router_free(router) };
+}

@@ -1295,6 +1295,7 @@ impl TypeChecker {
                     subject: Some(field.to_string()),
                     help: vec![format!("add `{named}` to the import from `tyrus:http`")],
                     prefer_declaration: false,
+                    related: Vec::new(),
                 });
                 self.check_expr(options);
                 return;

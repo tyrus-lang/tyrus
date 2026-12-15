@@ -95,6 +95,12 @@ impl Codegen<'_> {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        if let ExprKind::Borrow {
+            place: Some(place), ..
+        } = expr.kind()
+        {
+            return self.declared_expr_type_hint(place);
+        }
         if let ExprKind::MethodCall {
             object,
             method,

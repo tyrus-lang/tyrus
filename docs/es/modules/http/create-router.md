@@ -66,6 +66,14 @@ Un controller importado puede dejar sin tipo los dos parámetros del handler. La
 
 <!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 
+La ruta puede registrarse en el nivel superior de un módulo o dentro de una función, como la que exporta un módulo de rutas.
+
+## Handlers en el mismo módulo
+
+Un handler declarado en el mismo módulo que su ruta también puede dejar sus parámetros sin tipo, y la ruta los proporciona de la misma forma. Se aplican las mismas reglas: un handler inferido tiene un único contrato de ruta, y un handler usado por rutas con esquemas diferentes necesita tipos explícitos en sus parámetros o un handler separado para cada ruta.
+
+<!-- @include: ../../../.fragments/modules/http/same-module-handler.md -->
+
 ## Dirección del cliente y proxies de confianza
 
 El rate limit de una ruta se indexa por la dirección del cliente, y esa dirección es el peer de la conexión. `app.trustedProxies([...], identityHeader?)` lista los peers cuyas cabeceras de reenvío el servidor cree, como direcciones (`10.0.0.1`) o redes en formato CIDR (`10.0.0.0/8`).
@@ -84,7 +92,7 @@ Detrás de un proxy listado el servidor lee las cabeceras de reenvío en su luga
 
 `shutdownTimeout` limita cuánto espera `close`. Después del plazo, se cierran las conexiones que siguen abiertas. Sin `shutdownTimeout`, la espera no tiene límite. Un cierre que termina solicitudes en curso informa `ERR_HTTP_SHUTDOWN_TIMEOUT`; cerrar un handle no válido informa `ERR_HTTP_SHUTDOWN`.
 
-<!-- @include: ../../../.fragments/modules/http/create-router/error-handling.md -->
+<!-- @include: ../../../.fragments/modules/http/listen-catch.md -->
 
 ## Configuración de ruta
 

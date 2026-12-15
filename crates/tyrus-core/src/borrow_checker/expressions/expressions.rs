@@ -65,7 +65,8 @@ impl BorrowChecker {
                         .find(|moved| paths_overlap(moved, &path))
                         .cloned();
                     if let Some(moved) = moved {
-                        self.error(format!("error: use of moved value: `{root}.{moved}`"));
+                        let message = format!("error: use of moved value: `{root}.{moved}`");
+                        self.moved_field_error(&root, &moved, message);
                     } else {
                         self.check_binding_state(&root);
                     }
@@ -85,15 +86,26 @@ impl BorrowChecker {
                     self.error(format!("error: use of undeclared variable `{name}`"));
                 }
                 Some(v) if v.availability == Availability::Moved => {
-                    self.error(format!("error: use of moved value: `{name}`"));
+                    let captured_by = v.captured_by;
+                    let message = format!("error: use of moved value: `{name}`");
+                    if let Some(closure) = captured_by {
+                        self.error_move_sites
+                            .entry(message.clone())
+                            .or_insert(closure);
+                        self.closure_capture_errors.insert(message.clone());
+                    }
+                    self.error(message);
                 }
                 Some(v) if v.availability == Availability::Dropped => {
                     self.error(format!("error: use of dropped value: `{name}`"));
                 }
-                Some(v) if !v.moved_fields.is_empty() => self.error(format!(
-                    "error: use of moved value: `{name}` (its field `{}` was moved out)",
-                    v.moved_fields[0]
-                )),
+                Some(v) if !v.moved_fields.is_empty() => {
+                    let moved = v.moved_fields[0].clone();
+                    let message = format!(
+                        "error: use of moved value: `{name}` (its field `{moved}` was moved out)"
+                    );
+                    self.moved_field_error(name, &moved, message);
+                }
                 Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
                     "error: cannot use `{name}` while it is mutably borrowed"
                 )),
@@ -119,7 +131,21 @@ impl BorrowChecker {
                         })
                         .cloned();
                     if let Some(moved) = moved {
-                        self.error(format!("error: use of moved value: `{name}.{moved}`"));
+                        let message = match &borrowed {
+                            None => format!(
+                                "error: use of moved value: `{name}` (its field `{moved}` was moved out)"
+                            ),
+                            Some(path) => match moved
+                                .strip_prefix(path.as_str())
+                                .and_then(|rest| rest.strip_prefix('.'))
+                            {
+                                Some(rest) => format!(
+                                    "error: use of moved value: `{name}.{path}` (its field `{rest}` was moved out)"
+                                ),
+                                None => format!("error: use of moved value: `{name}.{moved}`"),
+                            },
+                        };
+                        self.moved_field_error(name, &moved, message);
                         return;
                     }
                 }
@@ -299,6 +325,7 @@ impl BorrowChecker {
                         && matches!(var.ty, Type::Str)
                     {
                         var.availability = Availability::Moved;
+                        var.captured_by = None;
                     }
                 }
             }
@@ -495,9 +522,17 @@ impl BorrowChecker {
                             if v.availability != Availability::Available
                                 || !v.moved_fields.is_empty()
                             {
-                                self.error(format!(
+                                let captured_by = v.captured_by;
+                                let message = format!(
                                     "error: use of moved value: `{name}` (captured by closure)"
-                                ));
+                                );
+                                if let Some(closure) = captured_by {
+                                    self.error_move_sites
+                                        .entry(message.clone())
+                                        .or_insert(closure);
+                                    self.closure_capture_errors.insert(message.clone());
+                                }
+                                self.error(message);
                             } else if v.borrow == BorrowState::Mutable && !ty.is_copy() {
                                 self.error(format!(
                                     "error: cannot move `{name}` into closure while it is mutably borrowed"
@@ -574,6 +609,7 @@ impl BorrowChecker {
                             }
                             if let Some(v) = self.lookup_mut(name) {
                                 v.availability = Availability::Moved;
+                                v.captured_by = Some(expr.span);
                             }
                         }
                     }

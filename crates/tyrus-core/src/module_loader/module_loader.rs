@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 mod http_handler_context;
 #[path = "native_modules/native_modules.rs"]
 mod native_modules;
-use http_handler_context::HandlerContext;
+use http_handler_context::{HandlerContext, HandlerTarget};
 pub(crate) use native_modules::*;
 pub use native_modules::{
     native_export_analysis_info, native_export_behavior, native_export_enum, native_export_info,
@@ -282,7 +282,17 @@ pub fn contextualize_http_controller(
     };
     let mut routes = Vec::new();
     collect_route_modules(&root.join("src/routes"), &mut routes)?;
+    let entry = root.join("src/main.tyr");
+    if entry.is_file() {
+        routes.push(entry);
+    }
     for route in routes {
+        let Ok(route) = route.canonicalize() else {
+            continue;
+        };
+        if route == path {
+            continue;
+        }
         let source = fs::read_to_string(&route).map_err(|error| error.to_string())?;
         let (_, route_program) = crate::analysis::parse_for_analysis(&source).map_err(|_| {
             format!(
@@ -292,6 +302,7 @@ pub fn contextualize_http_controller(
         })?;
         loader.prepare_http_handler_contexts(&route, &route_program)?;
     }
+    loader.prepare_http_handler_contexts(&path, program)?;
     let Some(contexts) = loader.handler_contexts.get(&path) else {
         return Ok(None);
     };
@@ -433,7 +444,7 @@ struct ModuleLoader<'a> {
     items: Vec<Item>,
     module_graph: Vec<ModuleGraphModule>,
     auto_route_exports: Vec<String>,
-    handler_contexts: HashMap<PathBuf, HashMap<String, HandlerContext>>,
+    handler_contexts: HashMap<PathBuf, HashMap<HandlerTarget, HandlerContext>>,
     next_module_id: usize,
     validator_targets: HashSet<String>,
 
@@ -652,6 +663,10 @@ impl ModuleLoader<'_> {
                 }
             })?;
         crate::db::apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
+        // Reserved before the route contexts: preparing them can resolve schema modules, and the
+        // entry module must keep `ENTRY_MODULE_ID`.
+        let module_id = self.next_module_id;
+        self.next_module_id += 1;
         self.prepare_http_handler_contexts(path, &program)?;
         if let Some(contexts) = self.handler_contexts.get(path) {
             http_handler_context::apply_handler_contexts(&mut program, contexts);
@@ -681,8 +696,6 @@ impl ModuleLoader<'_> {
             exports: Vec::new(),
         });
 
-        let module_id = self.next_module_id;
-        self.next_module_id += 1;
         let mut symbols = HashMap::default();
         let mut import_types = HashMap::default();
         let mut import_interfaces = HashMap::default();

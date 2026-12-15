@@ -43,5 +43,3 @@ app.get("/users/:id", {
 
 app.listen(3000);
 ```
-
-When an imported controller leaves its two handler parameter types out, the route supplies them from `params`, `query`, `headers`, `cookies`, `body`, and `response`. The `req` fields and the `res.status(...).send(...)` body are checked against those schemas without importing their types into the controller. Explicit parameter annotations remain supported. One inferred controller cannot serve routes with different request or response contracts; declare a shared explicit contract or use a separate controller for each route.

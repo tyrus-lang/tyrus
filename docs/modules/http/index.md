@@ -11,6 +11,8 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 
 <!-- @include: ../../.fragments/modules/http/index/imports.md -->
 
+An interface exported by `tyrus:http`, such as `HttpServer` or `HttpReply`, must be imported by name wherever a value has its type, also when the code never writes the name and the type is only inferred: `const server = app.listen(3000)` needs `HttpServer` imported to call `server.port()`, and an inline `handler: (request, reply) => ...` needs `HttpReply`. Without the import, the checker reports `cannot find type` at the value and the editor offers a Quick Fix that adds the import.
+
 ## Exported Items
 
 | Item | Signature | Purpose |

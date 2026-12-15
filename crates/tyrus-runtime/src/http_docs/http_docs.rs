@@ -536,6 +536,20 @@ pub unsafe extern "C" fn tyrus_http_router_docs(
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
 ) -> i32 {
+    crate::http::tyrus_http_clear_error();
+    let status = unsafe { register_docs_routes(router, options, pre_handlers, pre_handlers_len) };
+    if status < 0 {
+        unsafe { crate::http::remember_route_error(router, "ERR_HTTP_DOCS_CONFIG") };
+    }
+    status
+}
+
+unsafe fn register_docs_routes(
+    router: *mut HttpRouter,
+    options: *const DocsOptions,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
+) -> i32 {
     let (Some(router), Some(options)) = (unsafe { router.as_mut() }, unsafe { options.as_ref() })
     else {
         crate::http::set_http_error("ERR_HTTP_DOCS_CONFIG", "router or docs options are invalid");
@@ -588,6 +602,17 @@ pub unsafe extern "C" fn tyrus_http_router_docs(
             unsafe { std::slice::from_raw_parts(pre_handlers, pre_handlers_len) }.to_vec()
         },
     });
+    let suffixes = [
+        "",
+        "/openapi.json",
+        "/swagger-ui.css",
+        "/swagger-ui-bundle.js",
+    ];
+    for suffix in suffixes {
+        if !crate::http::reserve_route(router, "GET", &format!("{base}{suffix}")) {
+            return -1;
+        }
+    }
     let mut current = std::mem::take(&mut router.router);
     for (suffix, asset) in [
         ("", DocsAsset::Page),

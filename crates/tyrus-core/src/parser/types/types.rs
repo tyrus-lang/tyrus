@@ -51,6 +51,7 @@ impl Parser {
     }
 
     pub(super) fn parse_type_flagged(&mut self, allow_optional: bool) -> Result<Type, String> {
+        let group_parenthesized = std::mem::take(&mut self.group_parenthesized_type);
         if matches!(self.peek(), Some(Token::Readonly)) {
             self.advance();
             let inner = self.parse_type()?;
@@ -110,7 +111,7 @@ impl Parser {
                 return Err(self.stash_intersection_union_error(operator));
             }
             self.expect(&Token::RParen)?;
-            if !matches!(self.peek(), Some(Token::Arrow))
+            if (group_parenthesized || !matches!(self.peek(), Some(Token::Arrow)))
                 && params.len() == 1
                 && !parameter_list_only
             {

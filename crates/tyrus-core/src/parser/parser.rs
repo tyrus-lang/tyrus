@@ -109,6 +109,7 @@ pub struct Parser {
     cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Indices of `Token::Unrecognized` read as JSX text, the only place such text is valid.
     pub(super) jsx_text_tokens: HashSet<usize>,
+    pub(super) group_parenthesized_type: bool,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
@@ -278,6 +279,7 @@ impl Parser {
             await_operand: false,
             cancellation: None,
             jsx_text_tokens: HashSet::default(),
+            group_parenthesized_type: false,
         }
     }
 

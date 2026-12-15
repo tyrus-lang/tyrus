@@ -2323,7 +2323,7 @@ export interface User {
 import { User } from "./models/User";
 
 const main = async (): Promise<void> => {
-    const user = await User.findOne({ id: 1 as i64 }) onfail {
+    const user = await User.findOne({ id: 1 }) onfail {
         printError(user.code);
         return;
     };

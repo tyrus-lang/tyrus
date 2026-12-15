@@ -8,116 +8,125 @@ pub(super) struct HandlerContext {
     pub(super) targets: HashMap<String, String>,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum HandlerTarget {
+    Export(String),
+    Local(String),
+}
+
+const ROUTE_METHODS: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "head", "options", "connect", "trace", "query",
+];
+
 impl ModuleLoader<'_> {
     pub(super) fn prepare_http_handler_contexts(
         &mut self,
         path: &Path,
         program: &Program,
     ) -> Result<(), String> {
-        for item in &program.items {
-            let body = match item {
-                Item::Stmt(Stmt {
-                    kind:
-                        StmtKind::VarDecl {
-                            value:
-                                Some(Expr {
-                                    kind: ExprKind::ArrowFn { body, .. },
-                                    ..
-                                }),
-                            ..
-                        },
-                    ..
-                }) => body,
-                Item::FnDecl { body, .. } => body,
-                _ => continue,
+        for statement in route_registration_statements(program) {
+            let StmtKind::Expr(Expr {
+                kind: ExprKind::MethodCall { method, args, .. },
+                ..
+            }) = statement.kind()
+            else {
+                continue;
             };
-            for statement in body {
-                let StmtKind::Expr(Expr {
-                    kind: ExprKind::MethodCall { method, args, .. },
+            if !ROUTE_METHODS.contains(&method.as_str()) {
+                continue;
+            }
+            let Some(Expr {
+                kind: ExprKind::ObjectLit(options),
+                ..
+            }) = args.get(1)
+            else {
+                continue;
+            };
+            let Some((
+                _,
+                Expr {
+                    kind: ExprKind::Ident(handler),
                     ..
-                }) = statement.kind()
-                else {
-                    continue;
-                };
-                if !matches!(
-                    method.as_str(),
-                    "get"
-                        | "post"
-                        | "put"
-                        | "patch"
-                        | "delete"
-                        | "head"
-                        | "options"
-                        | "connect"
-                        | "trace"
-                        | "query"
-                ) {
-                    continue;
-                }
-                let Some(Expr {
-                    kind: ExprKind::ObjectLit(options),
-                    ..
-                }) = args.get(1)
-                else {
-                    continue;
-                };
-                let Some((
-                    _,
-                    Expr {
-                        kind: ExprKind::Ident(handler),
-                        ..
-                    },
-                )) = options.iter().find(|(name, _)| name == "handler")
-                else {
-                    continue;
-                };
-                let Some(import) = program.imports.iter().find(|import| {
-                    import
-                        .specifiers
-                        .iter()
-                        .any(|specifier| specifier.local == *handler)
-                }) else {
-                    continue;
-                };
-                if import.source.starts_with("tyrus:") {
-                    continue;
-                }
-                let Some(specifier) = import
+                },
+            )) = options.iter().find(|(name, _)| name == "handler")
+            else {
+                continue;
+            };
+            let import = program.imports.iter().find(|import| {
+                import
                     .specifiers
                     .iter()
-                    .find(|specifier| specifier.local == *handler)
+                    .any(|specifier| specifier.local == *handler)
+            });
+            let Some(import) = import else {
+                if !function_needs_route_context(program, handler) {
+                    continue;
+                }
+                let Some(context) = self.route_handler_context(path, program, options, false)?
                 else {
                     continue;
                 };
-                let Some(context) = self.route_handler_context(path, program, options)? else {
-                    continue;
-                };
-                let dependency = resolve_import_path_in_project(
-                    &self.root,
-                    &self.imports,
+                self.record_handler_context(
+                    path.to_path_buf(),
+                    HandlerTarget::Local(handler.clone()),
+                    context,
+                    handler,
                     path,
-                    &import.source,
                 )?;
-                if self.cache.contains_key(&dependency) {
-                    continue;
-                }
-                if !export_needs_route_context(&dependency, &specifier.imported)? {
-                    continue;
-                }
-                let contexts = self.handler_contexts.entry(dependency.clone()).or_default();
-                if let Some(existing) = contexts.get(&specifier.imported) {
-                    if existing != &context {
-                        return Err(format!(
-                            "error: imported HTTP handler `{handler}` is used by routes with different request or response contracts in `{}`",
-                            path.display()
-                        ));
-                    }
-                } else {
-                    contexts.insert(specifier.imported.clone(), context);
-                }
+                continue;
+            };
+            if import.source.starts_with("tyrus:") {
+                continue;
             }
+            let Some(specifier) = import
+                .specifiers
+                .iter()
+                .find(|specifier| specifier.local == *handler)
+            else {
+                continue;
+            };
+            let Some(context) = self.route_handler_context(path, program, options, true)? else {
+                continue;
+            };
+            let dependency =
+                resolve_import_path_in_project(&self.root, &self.imports, path, &import.source)?;
+            if self.cache.contains_key(&dependency) {
+                continue;
+            }
+            if !export_needs_route_context(&dependency, &specifier.imported)? {
+                continue;
+            }
+            self.record_handler_context(
+                dependency,
+                HandlerTarget::Export(specifier.imported.clone()),
+                context,
+                handler,
+                path,
+            )?;
         }
         Ok(())
+    }
+
+    fn record_handler_context(
+        &mut self,
+        module: PathBuf,
+        target: HandlerTarget,
+        context: HandlerContext,
+        handler: &str,
+        route_module: &Path,
+    ) -> Result<(), String> {
+        let contexts = self.handler_contexts.entry(module).or_default();
+        match contexts.get(&target) {
+            Some(existing) if existing != &context => Err(format!(
+                "error: HTTP handler `{handler}` is used by routes with different request or response contracts in `{}`; give `{handler}` explicit parameter types or use a separate handler for each route",
+                route_module.display()
+            )),
+            Some(_) => Ok(()),
+            None => {
+                contexts.insert(target, context);
+                Ok(())
+            }
+        }
     }
 
     fn route_handler_context(
@@ -125,6 +134,7 @@ impl ModuleLoader<'_> {
         path: &Path,
         program: &Program,
         options: &[(String, Expr)],
+        resolve_imported_schemas: bool,
     ) -> Result<Option<HandlerContext>, String> {
         let mut request = Vec::new();
         let mut response = Vec::new();
@@ -168,6 +178,10 @@ impl ModuleLoader<'_> {
         }
         let mut interfaces = HashMap::default();
         let mut targets = HashMap::default();
+        // A handler in the route module already sees the schemas the module imports.
+        if !resolve_imported_schemas {
+            names.clear();
+        }
         for name in names {
             let Some((import, specifier)) = program.imports.iter().find_map(|import| {
                 import
@@ -205,18 +219,24 @@ impl ModuleLoader<'_> {
 
 pub(super) fn apply_handler_contexts(
     program: &mut Program,
-    contexts: &HashMap<String, HandlerContext>,
+    contexts: &HashMap<HandlerTarget, HandlerContext>,
 ) {
-    for (exported, context) in contexts {
-        let Some(local) = program.exports.iter().find_map(|export| match export {
-            ExportDecl::Named {
-                exported: name,
-                local,
-                ..
-            } if name == exported => Some(local.clone()),
-            _ => None,
-        }) else {
-            continue;
+    for (target, context) in contexts {
+        let local = match target {
+            HandlerTarget::Local(local) => local.clone(),
+            HandlerTarget::Export(exported) => {
+                let Some(local) = program.exports.iter().find_map(|export| match export {
+                    ExportDecl::Named {
+                        exported: name,
+                        local,
+                        ..
+                    } if name == exported => Some(local.clone()),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                local
+            }
         };
         let Some(item) = program
             .items
@@ -332,8 +352,36 @@ fn export_needs_route_context(path: &Path, exported: &str) -> Result<bool, Strin
     }) else {
         return Ok(false);
     };
+    Ok(function_needs_route_context(&program, local))
+}
+
+fn route_registration_statements(program: &Program) -> Vec<&Stmt> {
+    let mut statements = Vec::new();
+    for item in &program.items {
+        match item {
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        value:
+                            Some(Expr {
+                                kind: ExprKind::ArrowFn { body, .. },
+                                ..
+                            }),
+                        ..
+                    },
+                ..
+            })
+            | Item::FnDecl { body, .. } => statements.extend(body.iter()),
+            Item::Stmt(statement) => statements.push(statement),
+            _ => {}
+        }
+    }
+    statements
+}
+
+fn function_needs_route_context(program: &Program, name: &str) -> bool {
     let params = program.items.iter().find_map(|item| {
-        if item_name(item) != Some(local.as_str()) {
+        if item_name(item) != Some(name) {
             return None;
         }
         match item {
@@ -353,7 +401,7 @@ fn export_needs_route_context(path: &Path, exported: &str) -> Result<bool, Strin
             _ => None,
         }
     });
-    Ok(params.is_some_and(|params| {
+    params.is_some_and(|params| {
         params.len() == 2 && params.iter().any(|param| matches!(param.ty, Type::Infer))
-    }))
+    })
 }

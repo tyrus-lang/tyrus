@@ -35,6 +35,8 @@ mod calls;
 mod expressions;
 #[path = "http/http.rs"]
 mod http;
+#[path = "http_route_registry/http_route_registry.rs"]
+mod http_route_registry;
 #[path = "jsx_accessibility.rs"]
 mod jsx_accessibility;
 #[path = "methods/methods.rs"]
@@ -78,6 +80,7 @@ pub struct CheckDiagnostic {
     pub subject: Option<String>,
     pub help: Vec<String>,
     pub prefer_declaration: bool,
+    pub related: Vec<(Span, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -419,6 +422,7 @@ pub struct TypeChecker {
     /// `is_join_handle_consumed`.
     awaited_promise_names: Vec<HashMap<String, Span>>,
     mutex_guard_names: Vec<HashSet<String>>,
+    http_routes: Vec<Vec<http_route_registry::RegisteredRoute>>,
     exhaustive_matches: HashSet<Span>,
 }
 
@@ -1648,6 +1652,11 @@ impl TypeChecker {
                 closure_span,
                 name.clone(),
             );
+            if let Some(last) = self.diagnostics.last_mut() {
+                last.help = vec![format!(
+                    "read `{name}` into a binding of the function directly around this closure, such as `const own = {name}.copy();` for a value that is not Copy, and capture that binding instead"
+                )];
+            }
         }
 
         let expected_function = match expected {
@@ -3627,21 +3636,13 @@ impl TypeChecker {
                 );
                 continue;
             }
-            match crate::module_loader::native_interface_module(&name) {
-                Some(module) => self.error_at_with_help(
-                    "E0412",
-                    format!("cannot find type `{name}` in this scope"),
-                    span,
-                    vec![format!(
-                        "`{name}` is exported by `{module}`; add `import {{ {name} }} from \"{module}\";`"
-                    )],
-                ),
-                None => self.error_at(
-                    "E0412",
-                    format!("cannot find type `{name}` in this scope"),
-                    span,
-                ),
-            }
+            let help = native_type_import_help(&name);
+            self.error_at_with_help(
+                "E0412",
+                format!("cannot find type `{name}` in this scope"),
+                span,
+                help,
+            );
         }
         resolved
     }
@@ -3957,6 +3958,54 @@ impl TypeChecker {
                 .iter()
                 .any(|expected| expected.name == actual.name)
         })
+    }
+
+    pub(super) fn immutable_assignment_help(&self, name: &str) -> Vec<String> {
+        let parameter = self
+            .lookup(name)
+            .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Parameter));
+        if parameter {
+            vec![format!(
+                "`{name}` is a parameter, and parameters are immutable; write `mut {name}` in the parameter list to change this function's own copy"
+            )]
+        } else {
+            vec![format!("declare `{name}` with `let` to allow assignment")]
+        }
+    }
+
+    fn builtin_readonly_field(
+        &self,
+        object_ty: &ValueType,
+        field: &str,
+        receiver: Option<&str>,
+    ) -> Option<(&'static str, String)> {
+        let settled = match object_ty {
+            ValueType::Array(_) => concrete_value_type(object_ty).map(ValueType::Known)?,
+            other => other.clone(),
+        };
+        let receiver = receiver.unwrap_or("array");
+        match (transparent_value_type(&settled), field) {
+            (Some(Type::Array(_)), "length") => Some((
+                "an array",
+                format!(
+                    "an array has no empty slots, so `length` follows its elements; to remove the elements from index `n` on, call `{receiver}.splice(n)`"
+                ),
+            )),
+            (Some(Type::Array(_)), "capacity") => Some((
+                "an array",
+                "`capacity` reports the storage the array has reserved and is managed by the runtime"
+                    .to_string(),
+            )),
+            (Some(Type::Str), "length") => Some((
+                "a `string`",
+                "a `string` is immutable; build a new one, for example with `slice`".to_string(),
+            )),
+            (Some(Type::Tuple(_)), "length") => Some((
+                "a tuple",
+                "a tuple has a fixed number of elements".to_string(),
+            )),
+            _ => None,
+        }
     }
 
     fn field_is_readonly(&self, object_ty: &ValueType, field: &str) -> bool {
@@ -4649,6 +4698,7 @@ impl TypeChecker {
         self.joined_handle_names.push(HashMap::default());
         self.awaited_promise_names.push(HashMap::default());
         self.mutex_guard_names.push(HashSet::default());
+        self.http_routes.push(Vec::new());
         self.finalizer_scopes.push(Vec::new());
     }
 
@@ -4694,6 +4744,7 @@ impl TypeChecker {
         self.joined_handle_names.pop();
         self.awaited_promise_names.pop();
         self.mutex_guard_names.pop();
+        self.http_routes.pop();
     }
 
     fn register_finalizer(
@@ -5399,14 +5450,16 @@ impl TypeChecker {
     }
 
     fn error_at(&mut self, code: &'static str, message: String, span: Span) {
+        let help = default_help(code, &message);
         self.diagnostics.push(CheckDiagnostic {
             code,
             severity: CheckSeverity::Error,
             message,
             span: (!span.is_dummy()).then_some(span),
             subject: None,
-            help: Vec::new(),
+            help,
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 
@@ -5425,19 +5478,22 @@ impl TypeChecker {
             subject: Some(subject),
             help: Vec::new(),
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
         let span = self.current_span();
+        let help = default_help(code, &message);
         self.diagnostics.push(CheckDiagnostic {
             code,
             severity: CheckSeverity::Error,
             message,
             span,
             subject: subject.map(str::to_string),
-            help: Vec::new(),
+            help,
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 
@@ -5459,6 +5515,7 @@ impl TypeChecker {
             subject: subject.map(str::to_string),
             help: Vec::new(),
             prefer_declaration: true,
+            related: Vec::new(),
         });
     }
 
@@ -5472,6 +5529,7 @@ impl TypeChecker {
             subject: subject.map(str::to_string),
             help: Vec::new(),
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 
@@ -5484,6 +5542,7 @@ impl TypeChecker {
             subject: None,
             help: Vec::new(),
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 
@@ -5502,6 +5561,7 @@ impl TypeChecker {
             subject: None,
             help,
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 
@@ -5551,3 +5611,22 @@ impl TypeChecker {
 #[cfg(test)]
 #[path = "../../tests/unit/type_checker.rs"]
 mod tests;
+
+fn native_type_import_help(name: &str) -> Vec<String> {
+    match crate::module_loader::native_interface_module(name) {
+        Some(module) => vec![format!(
+            "`{name}` is exported by `{module}`, and a type from a `tyrus:*` module is visible only where it is imported by name, also where the code never writes `{name}` and the type is only inferred; add `import {{ {name} }} from \"{module}\";`"
+        )],
+        None => Vec::new(),
+    }
+}
+
+fn default_help(code: &str, message: &str) -> Vec<String> {
+    match message
+        .strip_prefix("cannot find type `")
+        .and_then(|rest| rest.split('`').next())
+    {
+        Some(name) if code == "E0412" => native_type_import_help(name),
+        _ => Vec::new(),
+    }
+}

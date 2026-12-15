@@ -25,6 +25,20 @@ Primitive values such as `i32`, `i64`, `f32`, `f64`, and `boolean` are Copy and 
 
 Function calls pass read-only arguments without consuming ordinary non-Copy caller bindings. Explicit references are available when an API needs to expose borrowing.
 
+### Moving a Field
+
+Binding a non-Copy field, as in `const path = current.pathname;`, moves that field out of `current`. The other fields stay usable, but `current` as a whole does not: passing `&current` or calling a method on it afterward is `E0382`, which points at the use and labels the expression that moved the field. Reading a field in place, as an argument to `print`, in a template string, or as JSX text, does not move it. To keep the whole value usable, borrow the field instead of moving it; the editor offers this as a Quick Fix:
+
+<!-- @include: ../.fragments/language/ownership/moving-a-field.md -->
+
+### Closures Own What They Capture
+
+A closure that can outlive the statement that creates it takes ownership of every non-Copy binding it mentions, so the binding is moved when the closure is created. Using it afterward is `E0382` with the mention inside the closure labeled as the capture. Use the binding before the closure is created, or give the closure its own copy:
+
+<!-- @include: ../.fragments/language/ownership/closure-captures.md -->
+
+A closure captures only from the function directly around it. A binding two functions out, such as a component's value read inside a callback nested in another callback, is `E0435`; read it into a binding of the function in the middle, with `.copy()` for a value that is not Copy, and capture that binding, or pass the value down as a parameter.
+
 ## Borrowing
 
 <!-- @include: ../.fragments/language/ownership/borrowing.md -->

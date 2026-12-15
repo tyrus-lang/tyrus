@@ -66,6 +66,14 @@ An imported controller can leave its two handler parameter types out. The route 
 
 <!-- @include: ../../.fragments/modules/http/named-handler.md -->
 
+The route can be registered at the top level of a module or inside a function, such as the one a routes module exports.
+
+## Handlers in the same module
+
+A handler declared in the same module as its route can leave its parameter types out too, and the route supplies them the same way. The same rules apply: one inferred handler has one route contract, and a handler used by routes with different schemas needs explicit parameter types or a separate handler for each route.
+
+<!-- @include: ../../.fragments/modules/http/same-module-handler.md -->
+
 ## Client address and trusted proxies
 
 A route's rate limit is keyed by the client's address, and that address is the connection's peer. `app.trustedProxies([...], identityHeader?)` lists the peers whose forwarding headers the server believes, as addresses (`10.0.0.1`) or networks in CIDR form (`10.0.0.0/8`).
@@ -84,7 +92,7 @@ Behind a listed proxy the server reads the forwarding headers instead: it walks 
 
 `shutdownTimeout` bounds how long `close` waits. Past the deadline, connections still open are ended. Without a `shutdownTimeout`, the wait is unbounded. A close that cuts live requests reports `ERR_HTTP_SHUTDOWN_TIMEOUT`; closing an invalid handle reports `ERR_HTTP_SHUTDOWN`.
 
-<!-- @include: ../../.fragments/modules/http/create-router/error-handling.md -->
+<!-- @include: ../../.fragments/modules/http/listen-catch.md -->
 
 ## Route configuration
 

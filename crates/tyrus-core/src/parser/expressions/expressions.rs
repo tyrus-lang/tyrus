@@ -1117,6 +1117,30 @@ impl Parser {
         Ok(bindings)
     }
 
+    // `(): (() => void) => body`: read as a function type, the parenthesized return type would
+    // take the arrow's own `=>` and parse the body as an object type. When that leaves no `=>`
+    // for the arrow, the parentheses only group the return type.
+    fn parse_arrow_return_type(&mut self) -> Result<Type, String> {
+        let start = self.pos;
+        let pending_error = self.pending_error.clone();
+        let first = self.parse_type();
+        let arrow_follows = matches!(self.peek(), Some(Token::Arrow | Token::Throws));
+        if (first.is_ok() && arrow_follows)
+            || !matches!(self.tokens.get(start), Some(Token::LParen))
+        {
+            return first;
+        }
+        self.pos = start;
+        self.pending_error = pending_error;
+        self.group_parenthesized_type = true;
+        let grouped = self.parse_type();
+        self.group_parenthesized_type = false;
+        match grouped {
+            Ok(ty) if matches!(self.peek(), Some(Token::Arrow | Token::Throws)) => Ok(ty),
+            _ => first,
+        }
+    }
+
     pub(super) fn parse_arrow_fn_parts(&mut self) -> Result<ParsedFunctionParts, String> {
         let __stmt_start = self.start_span();
         let type_params = self.parse_type_params()?;
@@ -1131,7 +1155,7 @@ impl Parser {
             if matches!(self.peek(), Some(Token::Arrow)) {
                 Type::Infer
             } else {
-                self.parse_type()?
+                self.parse_arrow_return_type()?
             }
         } else {
             Type::Infer

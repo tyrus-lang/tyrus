@@ -3,6 +3,10 @@ use crate::backend::InitializationOptions;
 
 #[path = "archive_fixes/archive_fixes.rs"]
 mod archive_fixes;
+#[path = "array_length_fixes/array_length_fixes.rs"]
+mod array_length_fixes;
+#[path = "immutable_fixes/immutable_fixes.rs"]
+mod immutable_fixes;
 
 impl Backend {
     async fn add_alias_import_sources(&self, uri: &Url, exports: &mut [IndexedExport]) {
@@ -2632,6 +2636,26 @@ fn quick_fixes_for_diagnostics_with_analysis(
             push_import_native_type_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E0384") {
+            immutable_fixes::push_immutable_binding_code_action(
+                &mut actions,
+                uri,
+                source,
+                diagnostic,
+            );
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E2542")
+            && diagnostic.message == array_length_fixes::ARRAY_LENGTH_ASSIGNMENT
+        {
+            array_length_fixes::push_array_length_splice_code_action(
+                &mut actions,
+                uri,
+                source,
+                diagnostic,
+            );
+            continue;
+        }
         if (diagnostic_code_is(diagnostic, "E0609") || diagnostic_code_is(diagnostic, "E0599"))
             && let Some(name) = unimported_native_member_owner(&diagnostic.message)
         {
@@ -2920,8 +2944,13 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
     source: &str,
     diagnostic: &Diagnostic,
 ) {
-    let Some(moved_name) = diagnostic.message.split('`').nth(1) else {
+    let mut quoted = diagnostic.message.split('`').skip(1).step_by(2);
+    let Some(root) = quoted.next() else {
         return;
+    };
+    let moved_name = match quoted.next() {
+        Some(field) if diagnostic.message.contains("was moved out") => format!("{root}.{field}"),
+        _ => root.to_string(),
     };
     let Some(move_site) = diagnostic.related_information.as_ref().and_then(|related| {
         related

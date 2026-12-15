@@ -256,6 +256,7 @@ pub struct HttpAccessLog {
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,
+    pub(super) routes: crate::http::RouteTable,
     pub(super) response_hooks: std::sync::Arc<std::sync::Mutex<Vec<HttpResponseHook>>>,
     pub(super) config: std::sync::Arc<std::sync::RwLock<HttpServerConfig>>,
     pub(super) openapi_fragments: crate::http_docs::RouteFragments,

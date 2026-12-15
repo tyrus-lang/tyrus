@@ -21,6 +21,10 @@ The `onfail` binding contains `HttpError`, with a stable `code` and a readable `
 
 <!-- @include: ../../.fragments/modules/http/listen-catch.md -->
 
+A router that refused a route at registration does not start: `listen` fails with the first refusal instead of serving without that route. Two routes with the same method and path, or two paths that name one parameter differently, are refused this way; when both paths are literals on the same router in one block, `tyrus check` already reports them as [`E3120`](../../language/errors.md).
+
+<!-- @include: ../../.fragments/modules/http/listen-error-codes.md -->
+
 ## Options
 
 Pass a `ServerOptions` object as the second argument to `listen`. See [ServerOptions](./server-options.md) for the available settings.

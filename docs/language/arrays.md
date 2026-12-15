@@ -58,8 +58,8 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 
 | Member | Type | Behavior |
 | --- | --- | --- |
-| `length` | `usize` | Current number of elements. |
-| `capacity` | `usize` | Reserved native storage; this is a Tyrus extension. |
+| `length` | `usize` | Current number of elements. Read-only: an array has no empty slots, so to remove the elements from index `n` on, call `splice(n)`. |
+| `capacity` | `usize` | Reserved native storage; this is a Tyrus extension. Read-only. |
 
 ## Mutable methods
 

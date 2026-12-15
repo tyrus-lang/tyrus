@@ -61,16 +61,38 @@ pub(crate) fn push_refined_diagnostic(
         env_schema,
     } = inputs;
     let node = diagnostic.span.map(Span::to_range);
-    let mut range = diagnostic
+    let within_node = diagnostic
         .subject
         .as_deref()
-        .and_then(|subject| {
-            find_subject_range(subject, symbols, references, diagnostic.prefer_declaration)
+        .filter(|_| !diagnostic.prefer_declaration)
+        .zip(node.as_ref())
+        .and_then(|(subject, node)| {
+            references
+                .iter()
+                .find(|reference| {
+                    reference.name == subject
+                        && node.start <= reference.range.start
+                        && reference.range.end <= node.end
+                })
+                .map(|reference| reference.range.clone())
+        });
+    let mut range = within_node
+        .or_else(|| {
+            diagnostic.subject.as_deref().and_then(|subject| {
+                find_subject_range(subject, symbols, references, diagnostic.prefer_declaration)
+            })
         })
         .or_else(|| node.clone())
         .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, tokens));
     let mut message = diagnostic.message;
-    let mut related = Vec::new();
+    let mut related: Vec<AnalysisRelatedInformation> = diagnostic
+        .related
+        .iter()
+        .map(|(span, message)| AnalysisRelatedInformation {
+            range: span.to_range(),
+            message: message.clone(),
+        })
+        .collect();
     let mut help = diagnostic.help.clone();
     if matches!(
         diagnostic.code,
@@ -149,6 +171,7 @@ pub(crate) fn push_refined_diagnostic(
         range = precise;
     }
     if diagnostic.code == "E0428"
+        && message.contains("more than once")
         && let Some(subject) = &diagnostic.subject
         && let Some(enriched) = enrich_duplicate_declaration(subject, &range, symbols)
     {

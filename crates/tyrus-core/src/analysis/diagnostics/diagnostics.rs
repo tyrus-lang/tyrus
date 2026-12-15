@@ -1,14 +1,31 @@
 use super::*;
 
+/// Where the borrow checker saw a reported value move: the moving
+/// expression, or the closure that took it by capturing it.
+pub(crate) struct MoveSite {
+    pub(crate) range: Range<usize>,
+    pub(crate) by_capture: bool,
+}
+
+pub(crate) struct CheckerContext<'a> {
+    pub(crate) symbols: &'a [Symbol],
+    pub(crate) references: &'a [Reference],
+    pub(crate) tokens: &'a [SpannedToken],
+}
+
 pub(crate) fn push_checker_diagnostic(
     diagnostics: &mut Vec<AnalysisDiagnostic>,
-    symbols: &[Symbol],
-    references: &[Reference],
-    tokens: &[SpannedToken],
+    context: CheckerContext<'_>,
     severity: DiagnosticSeverity,
     code: &str,
     message: String,
+    move_site: Option<MoveSite>,
 ) {
+    let CheckerContext {
+        symbols,
+        references,
+        tokens,
+    } = context;
     let message = normalize_checker_message(message);
     let code = checker_diagnostic_code(code, &message);
     if let Some(name) = checker_undeclared_variable_name(&message)
@@ -80,7 +97,50 @@ pub(crate) fn push_checker_diagnostic(
         None
     };
     let quoted = field_move.or(moved_path).unwrap_or(quoted);
-    let mut related = checker_related_information(&message, references);
+    let moved_value = message
+        .contains("use of moved value")
+        .then(|| message.split('`').nth(1))
+        .flatten();
+    let captured = move_site.as_ref().is_some_and(|site| site.by_capture);
+    let move_site = move_site.map(|site| match (site.by_capture, moved_value) {
+        (true, Some(name)) => references
+            .iter()
+            .find(|reference| {
+                reference.name == name
+                    && reference.range.start >= site.range.start
+                    && reference.range.end <= site.range.end
+            })
+            .map_or(site.range, |reference| reference.range.clone()),
+        _ => site.range,
+    });
+    let mut related = match (partially_moved_field(&message), moved_value, move_site) {
+        (None, Some(name), Some(site)) if captured => vec![AnalysisRelatedInformation {
+            range: site,
+            message: format!("`{name}` is captured here by a closure that takes ownership of it"),
+        }],
+        (Some((root, field)), _, site) => {
+            let before =
+                &tokens[..tokens.partition_point(|token| token.range.start < quoted.start)];
+            let moved = format!("{root}.{field}");
+            site.or_else(|| {
+                moved
+                    .rsplit_once('.')
+                    .and_then(|(owner, last)| locate_last_field_access(before, owner, last))
+            })
+            .map(|range| {
+                vec![AnalysisRelatedInformation {
+                    range,
+                    message: format!("value moved here: `{moved}` is moved out of `{root}`"),
+                }]
+            })
+            .unwrap_or_default()
+        }
+        (None, Some(moved), Some(site)) => vec![AnalysisRelatedInformation {
+            range: site,
+            message: format!("value moved here; borrow `{moved}` instead if it must remain usable"),
+        }],
+        _ => checker_related_information(&message, references),
+    };
     if code == "E3082"
         && let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end)
     {
@@ -97,7 +157,12 @@ pub(crate) fn push_checker_diagnostic(
             message: "this finalizer keeps the captured value live until scope exit".to_string(),
         });
     }
-    let help = checker_help(&code, &message, &related, symbols);
+    let help = match moved_value {
+        Some(name) if captured => vec![format!(
+            "use `{name}` before the closure that captures it is created, or let the closure capture its own copy made with `{name}.copy()`"
+        )],
+        _ => checker_help(&code, &message, &related, symbols, tokens),
+    };
     diagnostics.push(AnalysisDiagnostic {
         code,
         range: quoted,
@@ -153,6 +218,7 @@ pub(crate) fn checker_help(
     message: &str,
     related: &[AnalysisRelatedInformation],
     symbols: &[Symbol],
+    tokens: &[SpannedToken],
 ) -> Vec<String> {
     match code {
         "E3278" => {
@@ -230,13 +296,25 @@ pub(crate) fn checker_help(
         let Some(name) = name else {
             return Vec::new();
         };
-        let mut help = vec![format!(
-            "borrow `{name}` at the move site if it must remain usable later"
-        )];
-        if let Some(example) = moved_value_fix_example(name, related, symbols) {
+        let (moved, mut help) = match partially_moved_field(message) {
+            Some((root, field)) => {
+                let moved = format!("{root}.{field}");
+                let help = format!(
+                    "borrow `{moved}` at the move site if `{root}` must remain usable later"
+                );
+                (moved, vec![help])
+            }
+            None => (
+                name.to_string(),
+                vec![format!(
+                    "borrow `{name}` at the move site if it must remain usable later"
+                )],
+            ),
+        };
+        if let Some(example) = moved_value_fix_example(&moved, related, symbols, tokens) {
             help.push(format!("for example: `{example}`"));
         } else {
-            help.push(format!("for example: `&{name}`"));
+            help.push(format!("for example: `&{moved}`"));
         }
         return help;
     }
@@ -468,4 +546,14 @@ pub(crate) fn render_diagnostic_label(
     } else {
         format!("{header}\n{body}")
     }
+}
+
+/// Splits "use of moved value: `root` (its field `field` was moved out)" into
+/// its root binding and the field path that was moved.
+pub(crate) fn partially_moved_field(message: &str) -> Option<(&str, &str)> {
+    if !message.contains("use of moved value") || !message.contains("was moved out") {
+        return None;
+    }
+    let mut quoted = message.split('`').skip(1).step_by(2);
+    Some((quoted.next()?, quoted.next()?))
 }

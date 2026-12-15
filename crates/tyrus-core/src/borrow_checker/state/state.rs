@@ -15,6 +15,7 @@ pub(crate) struct VarState {
     pub(super) known_non_null: bool,
     pub(super) dead: bool,
     pub(super) moved_fields: Vec<String>,
+    pub(super) captured_by: Option<crate::span::Span>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +228,7 @@ impl BorrowChecker {
                     known_non_null: false,
                     dead: false,
                     moved_fields: Vec::new(),
+                    captured_by: None,
                 },
             );
         }
@@ -292,6 +294,19 @@ impl BorrowChecker {
             }
         }
         None
+    }
+
+    /// Reports a use of the field `moved` of `root` after it was moved out,
+    /// remembering where that move happened.
+    pub(super) fn moved_field_error(&mut self, root: &str, moved: &str, message: String) {
+        if let Some(site) = self
+            .field_move_sites
+            .get(&(root.to_string(), moved.to_string()))
+            .copied()
+        {
+            self.error_move_sites.entry(message.clone()).or_insert(site);
+        }
+        self.error(message);
     }
 
     pub(super) fn error(&mut self, msg: impl Into<String>) {

@@ -372,6 +372,7 @@ impl TypeChecker {
             subject: diagnostic.subject,
             help: Vec::new(),
             prefer_declaration: false,
+            related: Vec::new(),
         });
     }
 

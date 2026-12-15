@@ -66,6 +66,14 @@ Um controller importado pode deixar sem tipo os dois parâmetros do handler. A r
 
 <!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 
+A rota pode ser registrada no topo de um módulo ou dentro de uma função, como a que um módulo de rotas exporta.
+
+## Handlers no mesmo módulo
+
+Um handler declarado no mesmo módulo da sua rota também pode deixar os parâmetros sem tipo, e a rota os fornece da mesma forma. As mesmas regras valem: um handler inferido tem um único contrato de rota, e um handler usado por rotas com schemas diferentes precisa de tipos explícitos nos parâmetros ou de um handler separado para cada rota.
+
+<!-- @include: ../../../.fragments/modules/http/same-module-handler.md -->
+
 ## Endereço do cliente e proxies confiáveis
 
 O rate limit de uma rota é chaveado pelo endereço do cliente, e esse endereço é o peer da conexão. `app.trustedProxies([...], identityHeader?)` lista os peers cujos headers de encaminhamento o servidor acredita, como endereços (`10.0.0.1`) ou redes em formato CIDR (`10.0.0.0/8`).
@@ -84,7 +92,7 @@ Atrás de um proxy listado o servidor lê os headers de encaminhamento no lugar:
 
 `shutdownTimeout` limita quanto tempo `close` espera. Passado o prazo, as conexões ainda abertas são encerradas. Sem `shutdownTimeout`, a espera não tem limite. Um fechamento que encerra requisições em andamento informa `ERR_HTTP_SHUTDOWN_TIMEOUT`; fechar um handle inválido informa `ERR_HTTP_SHUTDOWN`.
 
-<!-- @include: ../../../.fragments/modules/http/create-router/error-handling.md -->
+<!-- @include: ../../../.fragments/modules/http/listen-catch.md -->
 
 ## Configuração de rota
 

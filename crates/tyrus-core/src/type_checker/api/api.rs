@@ -69,6 +69,7 @@ impl TypeChecker {
             joined_handle_names: vec![HashMap::default()],
             awaited_promise_names: vec![HashMap::default()],
             mutex_guard_names: vec![HashSet::default()],
+            http_routes: vec![Vec::new()],
         }
     }
 
@@ -544,11 +545,29 @@ impl TypeChecker {
                         fields.clone()
                     };
                     if self.interfaces.insert(name.clone(), merged).is_some() {
-                        self.error(
-                            "E0428",
-                            format!("interface `{name}` is declared more than once"),
-                            Some(name),
-                        );
+                        if crate::builtin_interfaces::ambient_builtin_interfaces()
+                            .contains_key(name)
+                        {
+                            self.error_with_help(
+                                "E0428",
+                                format!(
+                                    "interface `{name}` is already declared by the language"
+                                ),
+                                Some(name),
+                                vec![format!(
+                                    "`{name}` is a built-in interface visible in every module, so a declaration cannot reuse its name; rename this interface, for example to `{name}Body`"
+                                )],
+                            );
+                            if let Some(last) = self.diagnostics.last_mut() {
+                                last.prefer_declaration = true;
+                            }
+                        } else {
+                            self.error(
+                                "E0428",
+                                format!("interface `{name}` is declared more than once"),
+                                Some(name),
+                            );
+                        }
                     }
                     if !from_type_alias {
                         self.data_interfaces.insert(name.clone());

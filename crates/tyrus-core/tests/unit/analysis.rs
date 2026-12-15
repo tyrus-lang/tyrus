@@ -3934,3 +3934,171 @@ fn text_outside_the_language_in_code_is_an_invalid_token_at_its_range() {
     assert_eq!(diagnostic.message, "invalid token `€`");
     assert_eq!(diagnostic.help.len(), 1);
 }
+
+fn immutable_assignment_diagnostics(source: &str) -> Vec<AnalysisDiagnostic> {
+    analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.message.contains("cannot assign"))
+        .collect()
+}
+
+#[test]
+fn assigning_through_a_parameter_is_reported_once_at_the_assignment() {
+    let source = "interface User {\n    name: string;\n}\nconst rename = (user: User): void => {\n    print(user.name);\n    user.name = \"b\";\n};\n";
+    let diagnostics = immutable_assignment_diagnostics(source);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic.code, "E0384");
+    let assignment = source.find("user.name = ").unwrap();
+    assert_eq!(diagnostic.range, assignment..assignment + "user".len());
+    assert_eq!(
+        diagnostic.help,
+        vec!["`user` is a parameter, and parameters are immutable; write `mut user` in the parameter list to change this function's own copy".to_string()]
+    );
+}
+
+#[test]
+fn assigning_to_const_bindings_is_reported_once_per_assignment() {
+    let source = "const main = (): void => {\n    const total = 1;\n    print(total);\n    total = 2;\n    const values: i32[] = [1];\n    print(values[0]);\n    values[0] = 3;\n};\n";
+    let diagnostics = immutable_assignment_diagnostics(source);
+    let codes = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, vec!["E0384", "E0384"], "{diagnostics:?}");
+    let total = source.find("total = 2").unwrap();
+    assert_eq!(diagnostics[0].range, total..total + "total".len());
+    let values = source.find("values[0] = 3").unwrap();
+    assert_eq!(diagnostics[1].range, values..values + "values".len());
+    assert_eq!(
+        diagnostics[0].help,
+        vec!["declare `total` with `let` to allow assignment".to_string()]
+    );
+}
+
+#[test]
+fn a_route_registered_twice_is_reported_at_its_path_with_the_first_registration() {
+    let route = "app.get(\"/health\", { response: { 200: Health }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });";
+    let source = format!(
+        "enum HttpStatus {{ Ok = 200 }}\ninterface Health {{ ok: boolean; }}\nconst app: HttpRouter = __tyrus_http_createRouter();\nconst register = (): void => {{\n    {route}\n    {route}\n}};\nconst main = (): void => {{\n    register();\n    print(app);\n}};\n"
+    );
+    let diagnostics: Vec<_> = analyze(&source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3120")
+        .collect();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let first = source.find("\"/health\"").unwrap();
+    let second = source.rfind("\"/health\"").unwrap();
+    assert_eq!(diagnostics[0].range, second..second + "\"/health\"".len());
+    assert_eq!(diagnostics[0].related.len(), 1);
+    assert_eq!(
+        diagnostics[0].related[0].range,
+        first..first + "\"/health\"".len()
+    );
+    assert_eq!(
+        diagnostics[0].related[0].message,
+        "`GET /health` is first registered here"
+    );
+}
+
+#[test]
+fn a_moved_field_is_related_to_the_expression_that_moved_it() {
+    let source = "interface Place {\n    pathname: string;\n    hash: string;\n}\nconst describe = (place: &Place): string => place.hash;\nconst main = (): void => {\n    const current: Place = { pathname: \"/\", hash: \"#top\" };\n    const path = current.pathname;\n    print(current.pathname.length);\n    print(path);\n    print(describe(&current));\n};\n";
+    let diagnostics: Vec<_> = analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0382")
+        .collect();
+    let move_site = source.find("current.pathname;").unwrap();
+    let move_range = move_site..move_site + "current.pathname".len();
+    let read = source.find("current.pathname.length").unwrap();
+    let borrow = source.find("current));").unwrap();
+    let summary: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic.range.start,
+                diagnostic
+                    .related
+                    .first()
+                    .map(|related| related.range.clone()),
+                diagnostic.help.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                read,
+                Some(move_range.clone()),
+                vec![
+                    "borrow `current.pathname` at the move site if it must remain usable later"
+                        .to_string(),
+                    "for example: `const path: &string = &current.pathname;`".to_string(),
+                ]
+            ),
+            (
+                borrow,
+                Some(move_range),
+                vec![
+                    "borrow `current.pathname` at the move site if `current` must remain usable later"
+                        .to_string(),
+                    "for example: `const path: &string = &current.pathname;`".to_string(),
+                ]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_value_moved_by_a_closure_capture_points_at_the_capture_and_suggests_a_copy() {
+    let source = "const main = (): void => {\n    const label = \"item\" + String(1);\n    const render = (): string => `${label}!`;\n    print(render());\n    print(label);\n};\n";
+    let diagnostics: Vec<_> = analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0382")
+        .collect();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    let use_site = source.rfind("label").unwrap();
+    assert_eq!(diagnostic.range, use_site..use_site + "label".len());
+    let capture = source.find("${label}").unwrap() + 2;
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(
+        diagnostic.related[0].range,
+        capture..capture + "label".len()
+    );
+    assert_eq!(
+        diagnostic.related[0].message,
+        "`label` is captured here by a closure that takes ownership of it"
+    );
+    assert_eq!(
+        diagnostic.help,
+        vec!["use `label` before the closure that captures it is created, or let the closure capture its own copy made with `label.copy()`".to_string()]
+    );
+}
+
+#[test]
+fn declaring_a_built_in_interface_name_points_at_the_name_without_a_false_previous_declaration() {
+    let source = "interface ValidationError {\n    code: string;\n}\nconst main = (): void => {\n    const error: ValidationError = { code: \"bad\" };\n    print(error.code);\n};\n";
+    let diagnostics: Vec<_> = analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0428")
+        .collect();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let name = source.find("ValidationError").unwrap();
+    assert_eq!(diagnostics[0].range, name..name + "ValidationError".len());
+    assert_eq!(
+        diagnostics[0].message,
+        "interface `ValidationError` is already declared by the language"
+    );
+    assert!(diagnostics[0].related.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].help,
+        vec!["`ValidationError` is a built-in interface visible in every module, so a declaration cannot reuse its name; rename this interface, for example to `ValidationErrorBody`".to_string()]
+    );
+}

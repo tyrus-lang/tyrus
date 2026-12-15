@@ -91,6 +91,7 @@ impl Analyzer {
                     subject: Some(name.clone()),
                     help: Vec::new(),
                     prefer_declaration: true,
+                    related: Vec::new(),
                     span: None,
                 });
             }
@@ -379,6 +380,7 @@ impl Analyzer {
                 subject: Some(name.to_string()),
                 help: Vec::new(),
                 prefer_declaration: true,
+                related: Vec::new(),
                 span: None,
             });
         }

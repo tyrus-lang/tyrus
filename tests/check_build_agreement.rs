@@ -458,3 +458,41 @@ const main = () => {
 "##,
     );
 }
+
+#[test]
+fn http_handlers_declared_beside_their_route_are_typed_by_it() {
+    let mut root = project(
+        "http-local-inferred-handler",
+        "api",
+        r#"import { createRouter, HttpRouter, HttpServer, HttpStatus } from "tyrus:http";
+
+interface UserParams {
+    id: string;
+}
+
+interface UserResponse {
+    id: string;
+}
+
+const getUser = async (req, res) => {
+    res.status(HttpStatus.Ok).send({ id: req.params.id });
+};
+
+const app: HttpRouter = createRouter();
+
+app.get("/users/:id", {
+    params: UserParams,
+    response: { 200: UserResponse },
+    handler: getUser,
+});
+
+const main = async (): Promise<void> => {
+    const server: HttpServer = app.listen(0) onfail {
+        printError(`${server.code}: ${server.message}`);
+        process.exit(1);
+    };
+};
+"#,
+    );
+    check_and_build(&mut root);
+}

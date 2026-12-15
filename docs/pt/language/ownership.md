@@ -25,6 +25,20 @@ Valores primitivos como `i32`, `i64`, `f32`, `f64` e `boolean` são Copy e conti
 
 Chamadas de função passam argumentos read-only sem consumir bindings comuns non-Copy do chamador, mantendo APIs usuais concisas. Referências explícitas estão disponíveis quando uma API precisa expor borrowing.
 
+### Mover um campo
+
+Associar um campo non-Copy a um binding, como em `const path = current.pathname;`, move esse campo para fora de `current`. Os outros campos continuam utilizáveis, mas `current` como um todo não: passar `&current` ou chamar um método dele depois é `E0382`, que aponta o uso e marca a expressão que moveu o campo. Ler um campo no lugar, como argumento de `print`, numa template string ou como texto JSX, não o move. Para manter o valor inteiro utilizável, empreste o campo em vez de movê-lo; o editor oferece isso como Quick Fix:
+
+<!-- @include: ../../.fragments/language/ownership/moving-a-field.md -->
+
+### Closures possuem o que capturam
+
+Um closure que pode sobreviver à instrução que o cria toma posse de todo binding non-Copy que menciona, então o binding é movido quando o closure é criado. Usá-lo depois é `E0382`, com a menção dentro do closure marcada como a captura. Use o binding antes de criar o closure, ou dê ao closure a sua própria cópia:
+
+<!-- @include: ../../.fragments/language/ownership/closure-captures.md -->
+
+Um closure só captura da função imediatamente ao seu redor. Um binding duas funções acima, como um valor de um componente lido dentro de um callback aninhado em outro callback, é `E0435`; leia-o para um binding da função intermediária, com `.copy()` para um valor que não é Copy, e capture esse binding, ou passe o valor adiante como parâmetro.
+
 ## Borrowing
 
 <!-- @include: ../../.fragments/language/ownership/borrowing.md -->

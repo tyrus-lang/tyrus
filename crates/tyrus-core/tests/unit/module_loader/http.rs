@@ -561,3 +561,271 @@ fn resolves_native_http_status_import() {
     ));
     fs::remove_dir_all(root).unwrap();
 }
+
+fn write_inferred_handler_project(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("tyrus-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{ "project": { "name": "handlers", "version": "0.1.0", "target": "api" } }"#,
+    )
+    .unwrap();
+    for (path, source) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    root
+}
+
+const INFERRED_HANDLER_SCHEMAS: &str = "export interface UserParams { id: string; }\nexport interface UserResponse { id: string; }\nexport interface ApiError { code: string; message: string; }\n";
+
+const LOCAL_INFERRED_HANDLER_MAIN: &str = r#"
+    import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+    import { UserParams, UserResponse } from "./schemas";
+    const getUser = async (req, res) => {
+        res.status(HttpStatus.Ok).send({ id: req.params.id });
+    };
+    const app: HttpRouter = createRouter();
+    app.get("/users/:id", {
+        params: UserParams,
+        response: { 200: UserResponse },
+        handler: getUser,
+    });
+    const main = (): void => {
+        app.listen(3000);
+    };
+"#;
+
+#[test]
+fn a_handler_declared_beside_its_route_receives_the_route_types() {
+    let root = write_inferred_handler_project(
+        "local-http-handler-context",
+        &[
+            ("src/schemas.tyr", INFERRED_HANDLER_SCHEMAS),
+            ("src/main.tyr", LOCAL_INFERRED_HANDLER_MAIN),
+        ],
+    );
+    let result = load_program(&root.join("src/main.tyr"), None);
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        result.is_ok(),
+        "unexpected diagnostics: {}",
+        result.err().unwrap_or_default()
+    );
+}
+
+#[test]
+fn a_handler_declared_beside_its_route_is_checked_against_the_route_contract() {
+    let root = write_inferred_handler_project(
+        "local-http-handler-contract",
+        &[
+            ("src/schemas.tyr", INFERRED_HANDLER_SCHEMAS),
+            (
+                "src/main.tyr",
+                r#"
+                    import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+                    import { ApiError, UserParams } from "./schemas";
+                    const getUser = async (req, res) => {
+                        res.status(HttpStatus.InternalServerError).send({ message: "Could not load user" });
+                    };
+                    const app: HttpRouter = createRouter();
+                    app.get("/users/:id", {
+                        params: UserParams,
+                        response: { 500: ApiError },
+                        handler: getUser,
+                    });
+                "#,
+            ),
+        ],
+    );
+    let error = load_program(&root.join("src/main.tyr"), None).unwrap_err();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(error.contains("E3105"), "unexpected diagnostics: {error}");
+}
+
+#[test]
+fn an_imported_handler_receives_the_types_of_a_top_level_route() {
+    let root = write_inferred_handler_project(
+        "top-level-route-http-handler-context",
+        &[
+            ("src/schemas.tyr", INFERRED_HANDLER_SCHEMAS),
+            (
+                "src/controllers/user.tyr",
+                r#"
+                    import { HttpStatus } from "tyrus:http";
+                    export const getUser = async (req, res) => {
+                        res.status(HttpStatus.Ok).send({ id: req.params.id });
+                    };
+                "#,
+            ),
+            (
+                "src/main.tyr",
+                r#"
+                    import { createRouter, HttpRouter } from "tyrus:http";
+                    import { UserParams, UserResponse } from "./schemas";
+                    import { getUser } from "./controllers/user";
+                    const app: HttpRouter = createRouter();
+                    app.get("/users/:id", {
+                        params: UserParams,
+                        response: { 200: UserResponse },
+                        handler: getUser,
+                    });
+                    const main = (): void => {
+                        app.listen(3000);
+                    };
+                "#,
+            ),
+        ],
+    );
+    let result = load_program(&root.join("src/main.tyr"), None);
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        result.is_ok(),
+        "unexpected diagnostics: {}",
+        result.err().unwrap_or_default()
+    );
+}
+
+#[test]
+fn a_local_handler_shared_by_routes_with_different_contracts_is_rejected() {
+    let root = write_inferred_handler_project(
+        "local-http-handler-conflict",
+        &[
+            ("src/schemas.tyr", INFERRED_HANDLER_SCHEMAS),
+            (
+                "src/main.tyr",
+                r#"
+                    import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+                    import { ApiError, UserParams, UserResponse } from "./schemas";
+                    const getUser = async (req, res) => {
+                        res.status(HttpStatus.Ok).send({ id: req.params.id });
+                    };
+                    const app: HttpRouter = createRouter();
+                    app.get("/users/:id", {
+                        params: UserParams,
+                        response: { 200: UserResponse },
+                        handler: getUser,
+                    });
+                    app.get("/accounts/:id", {
+                        params: UserParams,
+                        response: { 200: ApiError },
+                        handler: getUser,
+                    });
+                "#,
+            ),
+        ],
+    );
+    let error = load_program(&root.join("src/main.tyr"), None).unwrap_err();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        error.contains(
+            "HTTP handler `getUser` is used by routes with different request or response contracts"
+        ) && error.contains("give `getUser` explicit parameter types"),
+        "unexpected error: {error}"
+    );
+}
+
+fn contextualized_handler_params(root: &std::path::Path, file: &str, handler: &str) -> Vec<Type> {
+    let path = root.join(file);
+    let source = fs::read_to_string(&path).unwrap();
+    let (_, mut program) = crate::analysis::parse_for_analysis(&source).ok().unwrap();
+    crate::module_loader::contextualize_http_controller(&path, &mut program)
+        .unwrap()
+        .expect("the editor should contextualize the handler");
+    program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::FnDecl { name, params, .. } if name == handler => {
+                Some(params.iter().map(|param| param.ty.clone()).collect())
+            }
+            _ => None,
+        })
+        .expect("the handler should be a function of the module")
+}
+
+#[test]
+fn the_editor_types_a_handler_declared_beside_its_route() {
+    let root = write_inferred_handler_project(
+        "editor-local-http-handler-context",
+        &[
+            ("src/schemas.tyr", INFERRED_HANDLER_SCHEMAS),
+            ("src/main.tyr", LOCAL_INFERRED_HANDLER_MAIN),
+        ],
+    );
+    let params = contextualized_handler_params(&root, "src/main.tyr", "getUser");
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        params.iter().all(|ty| !matches!(ty, Type::Infer)),
+        "parameters stayed inferred: {params:?}"
+    );
+}
+
+#[test]
+fn the_editor_types_a_controller_used_by_a_route_in_main() {
+    let root = write_inferred_handler_project(
+        "editor-main-route-http-handler-context",
+        &[
+            ("src/schemas.tyr", INFERRED_HANDLER_SCHEMAS),
+            (
+                "src/controllers/user.tyr",
+                r#"
+                    import { HttpStatus } from "tyrus:http";
+                    export const getUser = async (req, res) => {
+                        res.status(HttpStatus.Ok).send({ id: req.params.id });
+                    };
+                "#,
+            ),
+            (
+                "src/main.tyr",
+                r#"
+                    import { createRouter, HttpRouter } from "tyrus:http";
+                    import { UserParams, UserResponse } from "./schemas";
+                    import { getUser } from "./controllers/user";
+                    const app: HttpRouter = createRouter();
+                    app.get("/users/:id", {
+                        params: UserParams,
+                        response: { 200: UserResponse },
+                        handler: getUser,
+                    });
+                "#,
+            ),
+        ],
+    );
+    let params = contextualized_handler_params(&root, "src/controllers/user.tyr", "getUser");
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        params.iter().all(|ty| !matches!(ty, Type::Infer)),
+        "parameters stayed inferred: {params:?}"
+    );
+}
+
+#[test]
+fn an_inferred_reply_type_that_is_not_imported_explains_why_at_the_parameter() {
+    let source = r#"import { createRouter, HttpStatus } from "tyrus:http";
+interface HealthResponse {
+    ok: boolean;
+}
+const app = createRouter();
+app.get("/health", {
+    response: { 200: HealthResponse },
+    handler: (request, reply) => {
+        reply.status(HttpStatus.Ok).send({ ok: true });
+    },
+});
+"#;
+    let root = write_inferred_handler_project("inferred-reply-import", &[("src/main.tyr", source)]);
+    let error = load_program(&root.join("src/main.tyr"), None).unwrap_err();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        error.contains("cannot find type `HttpReply` in this scope"),
+        "unexpected error: {error}"
+    );
+    assert!(error.contains("main.tyr:8:24"), "unexpected range: {error}");
+    assert!(
+        error.contains("also where the code never writes `HttpReply` and the type is only inferred; add `import { HttpReply } from \"tyrus:http\";`"),
+        "unexpected help: {error}"
+    );
+}

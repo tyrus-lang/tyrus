@@ -1,3 +1,6 @@
+#[path = "route_table/route_table.rs"]
+pub(crate) mod route_table;
+
 use super::*;
 use crate::abi::TyrusArray;
 use crate::temporal::{Duration as TemporalDuration, Instant};
@@ -861,6 +864,31 @@ thread_local! {
 
 pub(crate) fn set_http_error(code: &'static str, message: &'static str) {
     LAST_HTTP_ERROR.with(|slot| slot.set(Some((code, message))));
+}
+
+pub(crate) use route_table::RouteTable;
+
+/// Keeps the error a refused route registration left pending on `router`,
+/// so `listen` reports it instead of serving without the route.
+pub(crate) unsafe fn remember_route_error(router: *mut HttpRouter, fallback: &'static str) {
+    let (code, message) = LAST_HTTP_ERROR
+        .with(std::cell::Cell::get)
+        .unwrap_or((fallback, "route registration was rejected"));
+    set_http_error(code, message);
+    if let Some(router) = unsafe { router.as_mut() } {
+        router.routes.record_error(code, message);
+    }
+}
+
+/// Reserves `method` on `axum_path`, or records why the router refuses it.
+pub(crate) fn reserve_route(router: &mut HttpRouter, method: &str, axum_path: &str) -> bool {
+    match router.routes.reserve(method, axum_path) {
+        Ok(()) => true,
+        Err(message) => {
+            set_http_error(route_table::ROUTE_CONFLICT, message);
+            false
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -2211,6 +2239,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     Box::into_raw(Box::new(HttpRouter {
         router: Router::new(),
         cors: None,
+        routes: RouteTable::default(),
         response_hooks: Arc::new(Mutex::new(Vec::new())),
         config: Arc::new(std::sync::RwLock::new(HttpServerConfig::default())),
         openapi_fragments: Arc::new(Mutex::new(Vec::new())),
@@ -2332,8 +2361,11 @@ unsafe fn add_route(
                 request,
             )
         };
-        let current = std::mem::take(&mut router.router);
         let axum_path = axum_route_path(&path);
+        if !reserve_route(router, method.as_str(), &axum_path) {
+            return -1;
+        }
+        let current = std::mem::take(&mut router.router);
         router.router = if is_query_method(&method) {
             current.route(
                 &axum_path,
@@ -2402,6 +2434,7 @@ macro_rules! route_function {
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
         ) -> i32 {
+            tyrus_http_clear_error();
             let status = unsafe {
                 add_route(
                     router,
@@ -2420,7 +2453,7 @@ macro_rules! route_function {
                 )
             };
             if status < 0 {
-                set_http_error("ERR_HTTP_ROUTE_CONFIG", "route registration was rejected");
+                unsafe { remember_route_error(router, "ERR_HTTP_ROUTE_CONFIG") };
             }
             status
         }
@@ -2655,6 +2688,10 @@ unsafe fn bind_http_server(
             return None;
         }
     };
+    if let Some((code, message)) = router.routes.first_error() {
+        set_http_error(code, message);
+        return None;
+    }
     if unsafe { apply_server_options(router, options) } != 0 {
         return None;
     }

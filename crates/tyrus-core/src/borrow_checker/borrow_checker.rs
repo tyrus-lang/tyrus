@@ -47,6 +47,9 @@ pub struct BorrowChecker {
     pub(crate) resolved_bindings: HashMap<String, Type>,
     pub(crate) reactive_bindings: HashSet<String>,
     pub(crate) current_liveness: Option<HashMap<crate::span::Span, HashSet<String>>>,
+    pub(crate) field_move_sites: HashMap<(String, String), crate::span::Span>,
+    pub(crate) error_move_sites: HashMap<String, crate::span::Span>,
+    pub(crate) closure_capture_errors: HashSet<String>,
 }
 impl Default for BorrowChecker {
     fn default() -> Self {
@@ -73,6 +76,9 @@ impl BorrowChecker {
             resolved_bindings: HashMap::default(),
             reactive_bindings: HashSet::default(),
             current_liveness: None,
+            field_move_sites: HashMap::default(),
+            error_move_sites: HashMap::default(),
+            closure_capture_errors: HashSet::default(),
         }
     }
 
@@ -93,6 +99,18 @@ impl BorrowChecker {
 
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The expression that moved the field an error reports as moved, for the
+    /// rendered error `message`.
+    pub fn move_site(&self, message: &str) -> Option<crate::span::Span> {
+        self.error_move_sites.get(message).copied()
+    }
+
+    /// Whether the value the rendered error `message` reports as moved was
+    /// taken by a closure capturing it, at the span `move_site` returns.
+    pub fn moved_by_capture(&self, message: &str) -> bool {
+        self.closure_capture_errors.contains(message)
     }
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
