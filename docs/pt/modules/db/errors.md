@@ -36,6 +36,7 @@ Operações de banco retornam `Promise<Result<T, DbError>>`. Aguarde cada chamad
 | `ERR_DB_FEATURE_UNSUPPORTED` | O backend configurado não oferece suporte ao recurso de banco solicitado. |
 | `ERR_DB_SQLITE_BUSY` | SQLite não obteve o bloqueio necessário antes do timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | Uma restrição do banco recusou a alteração. |
+| `ERR_DB_SQLITE_MISSING_TABLE` | Uma instrução referenciou uma tabela que não existe no banco SQLite aberto pelo programa, normalmente porque as migrações não foram aplicadas nele ou porque o programa foi iniciado em outro diretório de trabalho. |
 | `ERR_DB_EXECUTE_FAILED` | O backend de banco configurado recusou ou não conseguiu executar o comando. |
 | `ERR_DB_INVALID_PARAMETERS` | Os parâmetros não puderam ser codificados como valores suportados. |
 | `ERR_DB_PARAMETER_LIMIT` | Uma instrução tentou vincular mais de 999 parâmetros. |

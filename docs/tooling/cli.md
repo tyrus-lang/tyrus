@@ -74,7 +74,7 @@ Generated projects include `fmt`, `lint`, and `test` entries under `scripts` in 
 
 ## Database Schema Commands
 
-Configure a project-relative SQLite path in `tyrus.json`. The configuration has no credential fields, and database and snapshot paths must resolve inside the project directory.
+Configure a project-relative SQLite path in `tyrus.json`. The configuration has no credential fields, and database and snapshot paths must resolve inside the project directory. A compiled program resolves a relative `database.path` against its working directory when it starts, not against the folder where it was built, so a binary copied to another machine opens the database next to where it runs. `tyrus run`, `tyrus dev`, `tyrus test`, and seed programs start in the project directory. The same rule applies to the `database.tls` certificate files.
 
 <!-- @include: ../.fragments/tooling/cli/db-config.md -->
 

@@ -2303,3 +2303,135 @@ const main = async (): Promise<void> => {
         "the forwarded database promise must decode into an empty successful Result"
     );
 }
+
+#[test]
+fn built_programs_resolve_the_sqlite_path_against_their_working_directory() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src/models")).unwrap();
+    fs::write(
+        project.path().join("src/models/User.tyr"),
+        r#"@model("users", { timestamps: false })
+export interface User {
+    name: string;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { DbError } from "tyrus:db";
+import { User } from "./models/User";
+
+const main = async (): Promise<void> => {
+    const user = await User.findOne({ id: 1 as i64 }) onfail {
+        printError(user.code);
+        return;
+    };
+    if (user) {
+        print(user.name);
+    }
+};
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["db", "migrate", "generate", "initial_users"][..],
+        &["db", "migrate", "apply"],
+        &["db", "introspect"],
+        &["build"],
+    ] {
+        let output = project.command(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let deploy = project.path().with_extension("deploy");
+    let empty = project.path().with_extension("empty");
+    for dir in [&deploy, &empty] {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::copy(project.database(), deploy.join("data.sqlite")).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        create_database(
+            &project.database(),
+            "INSERT INTO users (name) VALUES ('Ada')",
+        )
+        .await;
+        create_database(
+            &deploy.join("data.sqlite"),
+            "INSERT INTO users (name) VALUES ('Grace')",
+        )
+        .await;
+    });
+    let binary = deploy.join("db-test");
+    fs::copy(
+        project.path().join("target/debug").join(if cfg!(windows) {
+            "db-test.exe"
+        } else {
+            "db-test"
+        }),
+        &binary,
+    )
+    .unwrap();
+
+    let run = |dir: &Path| Command::new(&binary).current_dir(dir).output().unwrap();
+    let from_project = run(project.path());
+    assert_eq!(String::from_utf8_lossy(&from_project.stdout), "Ada\n");
+    let from_deploy = run(&deploy);
+    assert_eq!(
+        String::from_utf8_lossy(&from_deploy.stdout),
+        "Grace\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&from_deploy.stderr)
+    );
+    let from_empty = run(&empty);
+    assert_eq!(String::from_utf8_lossy(&from_empty.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&from_empty.stderr).trim(),
+        "ERR_DB_SQLITE_MISSING_TABLE"
+    );
+
+    let ir = fs::read_to_string(project.path().join("target/debug/db-test.ll")).unwrap();
+    assert!(!ir.contains(&*project.path().to_string_lossy()));
+    for dir in [&deploy, &empty] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn migrate_generate_refuses_models_unreachable_from_the_entry_point() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src/models")).unwrap();
+    fs::write(
+        project.path().join("src/models/User.tyr"),
+        r#"@model("users", { timestamps: false })
+export interface User {
+    name: string;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        "const main = (): void => {\n    print(\"ready\");\n};\n",
+    )
+    .unwrap();
+
+    let output = project.command(&["db", "migrate", "generate", "initial_users"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no `@model` declarations are reachable from `src/main.tyr`"),
+        "stderr: {stderr}"
+    );
+    let migrations = project.path().join("db/migrations");
+    assert!(
+        !migrations.exists() || fs::read_dir(&migrations).unwrap().next().is_none(),
+        "an empty migration file was written"
+    );
+}

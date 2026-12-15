@@ -74,7 +74,7 @@ Los proyectos generados incluyen las entradas `fmt`, `lint` y `test` bajo `scrip
 
 ## Comandos del schema de la base
 
-Configura en `tyrus.json` una ruta SQLite relativa al proyecto. La configuración no tiene campos de credenciales y las rutas de la base y del snapshot deben permanecer dentro del directorio del proyecto.
+Configura en `tyrus.json` una ruta SQLite relativa al proyecto. La configuración no tiene campos de credenciales y las rutas de la base y del snapshot deben permanecer dentro del directorio del proyecto. Un programa compilado resuelve un `database.path` relativo contra su directorio de trabajo al iniciar, y no contra la carpeta donde se compiló, por lo que un binario copiado a otra máquina abre la base desde donde se ejecuta. `tyrus run`, `tyrus dev`, `tyrus test` y los programas de seed inician en el directorio del proyecto. La misma regla se aplica a los archivos de certificado de `database.tls`.
 
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 

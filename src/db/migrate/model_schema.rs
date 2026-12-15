@@ -108,6 +108,9 @@ pub(in crate::db) fn generate_model_schema(
         }
         seen.push(table);
     }
+    if models.is_empty() {
+        return Ok(String::new());
+    }
     Ok(models
         .into_iter()
         .map(|(_, sql)| sql)

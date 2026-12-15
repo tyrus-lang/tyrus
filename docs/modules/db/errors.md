@@ -36,6 +36,7 @@ Database operations return `Promise<Result<T, DbError>>`. Await each call to rec
 | `ERR_DB_FEATURE_UNSUPPORTED` | The configured backend does not support the requested database feature. |
 | `ERR_DB_SQLITE_BUSY` | SQLite could not acquire the required lock before the timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | A database constraint rejected the change. |
+| `ERR_DB_SQLITE_MISSING_TABLE` | A statement referenced a table that does not exist in the SQLite database the program opened, usually because migrations were not applied to it or the program started in a different working directory. |
 | `ERR_DB_EXECUTE_FAILED` | The configured database backend rejected or could not execute the statement. |
 | `ERR_DB_INVALID_PARAMETERS` | Parameters could not be encoded as supported database values. |
 | `ERR_DB_PARAMETER_LIMIT` | A statement attempted to bind more than 999 parameters. |

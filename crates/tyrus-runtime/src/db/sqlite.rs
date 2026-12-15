@@ -468,6 +468,12 @@ fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> DbRuntim
                 message: "SQLite database is busy",
             };
         }
+        if database_error.message().starts_with("no such table") {
+            return DbRuntimeError {
+                code: "ERR_DB_SQLITE_MISSING_TABLE",
+                message: "SQLite table does not exist; apply the migrations to the database this program opens, a relative `database.path` resolves against the working directory",
+            };
+        }
     }
 
     match operation {
@@ -491,7 +497,7 @@ impl DbRuntimeError {
     fn connection() -> Self {
         Self {
             code: "ERR_DB_CONNECTION_FAILED",
-            message: "SQLite connection failed",
+            message: "SQLite database could not be opened; a relative `database.path` resolves against the working directory",
         }
     }
 
@@ -1079,6 +1085,24 @@ mod tests {
         let error = SqliteDatabase::open(&path).await.err().unwrap();
         assert_eq!(error.code, "ERR_DB_CONNECTION_FAILED");
         assert!(!error.message.contains(&path));
+    }
+
+    #[tokio::test]
+    async fn sqlite_missing_tables_report_a_dedicated_code_without_the_table_name() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        for result in [
+            db.query_many(&statement("SELECT id FROM secret_accounts", vec![]))
+                .await
+                .map(|_| ()),
+            db.execute(&statement("INSERT INTO secret_accounts VALUES (1)", vec![]))
+                .await
+                .map(|_| ()),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, "ERR_DB_SQLITE_MISSING_TABLE");
+            assert!(!error.message.contains("secret_accounts"));
+        }
+        db.close().await;
     }
 
     #[tokio::test]

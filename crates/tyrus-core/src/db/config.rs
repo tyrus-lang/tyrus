@@ -246,7 +246,18 @@ impl DatabaseConfig {
         resolve_confined_path(project_root, Path::new(&self.path), "database.path")
     }
 
+    /// Target for the CLI's own database work, with paths resolved against the project root.
     pub fn runtime_target(&self, project_root: &Path) -> Result<String, String> {
+        self.encode_target(project_root, TargetPaths::Absolute)
+    }
+
+    /// Target embedded in a compiled program. Paths stay project-relative so the program resolves
+    /// them against its working directory when it runs, not against the folder it was built in.
+    pub fn program_target(&self, project_root: &Path) -> Result<String, String> {
+        self.encode_target(project_root, TargetPaths::Relative)
+    }
+
+    fn encode_target(&self, project_root: &Path, paths: TargetPaths) -> Result<String, String> {
         self.validate()?;
         let pool = self
             .pool
@@ -256,20 +267,20 @@ impl DatabaseConfig {
         let target = match self.backend {
             DatabaseBackend::Sqlite => serde_json::json!({
                 "backend": "sqlite",
-                "path": self.resolve_database_path(project_root)?.to_string_lossy(),
+                "path": self.target_database_path(project_root, paths)?,
                 "sqlite": self.sqlite.as_ref().map(DatabaseSqliteConfig::resolve).unwrap_or_default(),
             }),
             DatabaseBackend::Postgresql => serde_json::json!({
                 "backend": "postgresql",
                 "connectionEnv": self.connection_env.as_deref(),
                 "pool": pool,
-                "tls": self.resolve_tls_target(project_root)?,
+                "tls": self.resolve_tls_target(project_root, paths)?,
             }),
             DatabaseBackend::Mysql => serde_json::json!({
                 "backend": "mysql",
                 "connectionEnv": self.connection_env.as_deref(),
                 "pool": pool,
-                "tls": self.resolve_tls_target(project_root)?,
+                "tls": self.resolve_tls_target(project_root, paths)?,
             }),
             DatabaseBackend::Mongodb => serde_json::json!({
                 "backend": "mongodb",
@@ -281,41 +292,50 @@ impl DatabaseConfig {
                     "queryTimeoutMs": pool.query_timeout_ms,
                     "idleTimeoutMs": pool.idle_timeout_ms,
                 },
-                "tls": self.resolve_tls_target(project_root)?,
+                "tls": self.resolve_tls_target(project_root, paths)?,
             }),
         };
         serde_json::to_string(&target)
             .map_err(|_| "could not encode the database runtime target".to_string())
     }
 
-    fn resolve_tls_target(&self, project_root: &Path) -> Result<serde_json::Value, String> {
-        let ca_file = self
-            .tls
-            .as_ref()
-            .and_then(|tls| tls.ca_file.as_deref())
-            .map(|path| {
-                resolve_confined_path(project_root, Path::new(path), "database.tls.caFile")
-                    .map(|resolved| resolved.to_string_lossy().into_owned())
+    fn target_database_path(
+        &self,
+        project_root: &Path,
+        paths: TargetPaths,
+    ) -> Result<String, String> {
+        let resolved = self.resolve_database_path(project_root)?;
+        if self.path == ":memory:" {
+            return Ok(self.path.clone());
+        }
+        Ok(target_path(&self.path, &resolved, paths))
+    }
+
+    fn resolve_tls_target(
+        &self,
+        project_root: &Path,
+        paths: TargetPaths,
+    ) -> Result<serde_json::Value, String> {
+        let tls = self.tls.as_ref();
+        let file = |path: Option<&str>, field: &str| {
+            path.map(|path| {
+                resolve_confined_path(project_root, Path::new(path), field)
+                    .map(|resolved| target_path(path, &resolved, paths))
             })
-            .transpose()?;
-        let cert_file = self
-            .tls
-            .as_ref()
-            .and_then(|tls| tls.cert_file.as_deref())
-            .map(|path| {
-                resolve_confined_path(project_root, Path::new(path), "database.tls.certFile")
-                    .map(|resolved| resolved.to_string_lossy().into_owned())
-            })
-            .transpose()?;
-        let key_file = self
-            .tls
-            .as_ref()
-            .and_then(|tls| tls.key_file.as_deref())
-            .map(|path| {
-                resolve_confined_path(project_root, Path::new(path), "database.tls.keyFile")
-                    .map(|resolved| resolved.to_string_lossy().into_owned())
-            })
-            .transpose()?;
+            .transpose()
+        };
+        let ca_file = file(
+            tls.and_then(|tls| tls.ca_file.as_deref()),
+            "database.tls.caFile",
+        )?;
+        let cert_file = file(
+            tls.and_then(|tls| tls.cert_file.as_deref()),
+            "database.tls.certFile",
+        )?;
+        let key_file = file(
+            tls.and_then(|tls| tls.key_file.as_deref()),
+            "database.tls.keyFile",
+        )?;
         Ok(serde_json::json!({
             "caFile": ca_file,
             "certFile": cert_file,
@@ -362,6 +382,24 @@ pub fn validate_project_relative_path(
         ));
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum TargetPaths {
+    Absolute,
+    Relative,
+}
+
+fn target_path(configured: &str, resolved: &Path, paths: TargetPaths) -> String {
+    match paths {
+        TargetPaths::Absolute => resolved.to_string_lossy().into_owned(),
+        TargetPaths::Relative => Path::new(configured)
+            .components()
+            .filter(|component| !matches!(component, Component::CurDir))
+            .collect::<PathBuf>()
+            .to_string_lossy()
+            .into_owned(),
+    }
 }
 
 fn resolve_confined_path(root: &Path, relative: &Path, field: &str) -> Result<PathBuf, String> {
@@ -455,6 +493,57 @@ mod tests {
             assert!(!error.contains(path));
             assert!(!error.contains("secret"));
         }
+    }
+
+    #[test]
+    fn program_targets_keep_paths_relative_while_tooling_targets_resolve_them() {
+        let root = temp_root();
+        fs::create_dir(root.join("data")).unwrap();
+        let sqlite = DatabaseConfig {
+            backend: DatabaseBackend::Sqlite,
+            path: "./data/app.db".to_string(),
+            connection_env: None,
+            pool: None,
+            tls: None,
+            sqlite: None,
+            schema: "tyrus-db-schema.json".to_string(),
+        };
+        let program: serde_json::Value =
+            serde_json::from_str(&sqlite.program_target(&root).unwrap()).unwrap();
+        assert_eq!(program["path"], "data/app.db");
+        let tooling: serde_json::Value =
+            serde_json::from_str(&sqlite.runtime_target(&root).unwrap()).unwrap();
+        assert_eq!(
+            tooling["path"],
+            root.canonicalize()
+                .unwrap()
+                .join("data/app.db")
+                .to_string_lossy()
+                .as_ref()
+        );
+
+        let memory = DatabaseConfig {
+            path: ":memory:".to_string(),
+            ..sqlite.clone()
+        };
+        let program: serde_json::Value =
+            serde_json::from_str(&memory.program_target(&root).unwrap()).unwrap();
+        assert_eq!(program["path"], ":memory:");
+
+        let server = DatabaseConfig {
+            backend: DatabaseBackend::Postgresql,
+            path: String::new(),
+            connection_env: Some("DATABASE_URL".to_string()),
+            tls: Some(DatabaseTlsConfig {
+                ca_file: Some("./certs/ca.pem".to_string()),
+                cert_file: None,
+                key_file: None,
+            }),
+            ..sqlite
+        };
+        let program: serde_json::Value =
+            serde_json::from_str(&server.program_target(&root).unwrap()).unwrap();
+        assert_eq!(program["tls"]["caFile"], "certs/ca.pem");
     }
 
     #[test]

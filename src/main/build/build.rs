@@ -215,7 +215,7 @@ pub(super) fn cmd_build(
     let database_target = config
         .database
         .as_ref()
-        .map(|database| database.runtime_target(dir))
+        .map(|database| database.program_target(dir))
         .transpose()
         .unwrap_or_else(|error| {
             eprintln!("error: {error}");

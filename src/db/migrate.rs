@@ -76,7 +76,7 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
         }
         let sql = generate_server_model_schema(&program.items, &database_config.backend)?;
         if sql.is_empty() {
-            return Err("no `@model` declarations were found in the project".to_string());
+            return Err(NO_REACHABLE_MODELS.to_string());
         }
         return create_with_sql(project_root, name, &sql);
     }
@@ -120,12 +120,17 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
         sql
     };
     if sql.is_empty() {
-        return Err("no `@model` declarations were found in the project".to_string());
+        return Err(NO_REACHABLE_MODELS.to_string());
     }
     create_with_sql(project_root, name, &sql)
 }
 
+const NO_REACHABLE_MODELS: &str = "no `@model` declarations are reachable from `src/main.tyr`; import each model module from the entry point, directly or through another module, then generate the migration again";
+
 pub(super) fn create_with_sql(project_root: &Path, name: &str, sql: &str) -> Result<(), String> {
+    if sql.trim().is_empty() {
+        return Err("refusing to create a migration without SQL statements".to_string());
+    }
     let dir = migration_dir(project_root)?;
     fs::create_dir_all(&dir).map_err(|_| "could not create migrations directory".to_string())?;
     let next = load_migrations(&dir)?.last().map_or(Ok(1), |migration| {

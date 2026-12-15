@@ -74,7 +74,7 @@ Projetos gerados incluem as entradas `fmt`, `lint` e `test` em `scripts` no `tyr
 
 ## Comandos de schema do banco
 
-Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuração não possui campos de credenciais, e os caminhos do banco e do snapshot precisam permanecer dentro do diretório do projeto.
+Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuração não possui campos de credenciais, e os caminhos do banco e do snapshot precisam permanecer dentro do diretório do projeto. Um programa compilado resolve um `database.path` relativo contra o seu diretório de trabalho ao iniciar, e não contra a pasta onde foi compilado, então um binário copiado para outra máquina abre o banco a partir de onde é executado. `tyrus run`, `tyrus dev`, `tyrus test` e os programas de seed iniciam no diretório do projeto. A mesma regra vale para os arquivos de certificado de `database.tls`.
 
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 

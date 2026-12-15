@@ -36,6 +36,7 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_FEATURE_UNSUPPORTED` | El backend configurado no admite la funcionalidad de base de datos solicitada. |
 | `ERR_DB_SQLITE_BUSY` | SQLite no consiguió el bloqueo necesario antes del timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | Una restricción de la base rechazó el cambio. |
+| `ERR_DB_SQLITE_MISSING_TABLE` | Una instrucción referenció una tabla que no existe en la base SQLite abierta por el programa, normalmente porque las migraciones no se aplicaron en ella o porque el programa se inició en otro directorio de trabajo. |
 | `ERR_DB_EXECUTE_FAILED` | El backend de base de datos configurado rechazó o no pudo ejecutar el comando. |
 | `ERR_DB_INVALID_PARAMETERS` | Los parámetros no se pudieron codificar como valores admitidos. |
 | `ERR_DB_PARAMETER_LIMIT` | Una instrucción intentó vincular más de 999 parámetros. |
