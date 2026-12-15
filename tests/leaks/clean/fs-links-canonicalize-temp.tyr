@@ -8,49 +8,48 @@ import { symlink, hardLink, readlink, canonicalize, tempFile, tempDir, writeFile
 
 const main = (): void => {
     const opts: RmOptions = { force: true, recursive: true };
-    try {
-        rm("./fs-links-temp-target.txt", opts);
-        rm("./fs-links-temp-link.txt", opts);
-        rm("./fs-links-temp-hardlink.txt", opts);
-        writeFileSync("./fs-links-temp-target.txt", "content");
-        symlink("./fs-links-temp-target.txt", "./fs-links-temp-link.txt");
-        hardLink("./fs-links-temp-target.txt", "./fs-links-temp-hardlink.txt");
-    } catch (e: FsError) {}
+    rm("./fs-links-temp-target.txt", opts);
+    rm("./fs-links-temp-link.txt", opts);
+    rm("./fs-links-temp-hardlink.txt", opts);
+    writeFileSync("./fs-links-temp-target.txt", "content");
+    symlink("./fs-links-temp-target.txt", "./fs-links-temp-link.txt");
+    hardLink("./fs-links-temp-target.txt", "./fs-links-temp-hardlink.txt");
 
     for (let i: i32 = 0; i < 200; i += 1) {
-        try {
-            match (readlink("./fs-links-temp-link.txt")) {
-                Ok(target) => {
-                    console.log(target.length > 0);
-                    console.log("assert:", true);
-                }
-                Err(_) => {}
+        match (readlink("./fs-links-temp-link.txt")) {
+            Ok(target) => {
+                console.log(target.length > 0);
+                console.log("assert:", true);
             }
+            Err(_) => {}
+        }
 
-            // Unbound temporary: never named, swept by the same end-of-scope path.
-            readlink("./fs-links-temp-link.txt");
+        // Unbound temporary: never named, swept by the same end-of-scope path.
+        readlink("./fs-links-temp-link.txt");
 
-            // Rebind: the previous `rebound` payload must be released before
-            // this overwrites it.
-            let rebound: string = canonicalize("./fs-links-temp-target.txt");
-            rebound = canonicalize("./fs-links-temp-hardlink.txt");
-            console.log(rebound.length > 0);
-            console.log("assert:", true);
+        // Rebind: the previous `rebound` payload must be released before
+        // this overwrites it.
+        let rebound = canonicalize("./fs-links-temp-target.txt");
+        rebound = canonicalize("./fs-links-temp-hardlink.txt");
+        match (rebound) {
+            Ok(path) => {
+                console.log(path.length > 0);
+                console.log("assert:", true);
+            }
+            Err(error) => { console.error(error.code); }
+        }
 
-            const temp: string = tempFile();
-            console.log(temp.length > 0);
-            console.log("assert:", true);
-            rm(temp, opts);
+        const temp: string = tempFile() onfail { continue; };
+        console.log(temp.length > 0);
+        console.log("assert:", true);
+        rm(temp, opts);
 
-            const dir = tempDir();
-            console.log(dir.path.length > 0);
-            console.log("assert:", true);
-        } catch (e: FsError) {}
+        const dir = tempDir();
+        console.log(dir.path.length > 0);
+        console.log("assert:", true);
     }
 
-    try {
-        rm("./fs-links-temp-target.txt", opts);
-        rm("./fs-links-temp-link.txt", opts);
-        rm("./fs-links-temp-hardlink.txt", opts);
-    } catch (e: FsError) {}
+    rm("./fs-links-temp-target.txt", opts);
+    rm("./fs-links-temp-link.txt", opts);
+    rm("./fs-links-temp-hardlink.txt", opts);
 };

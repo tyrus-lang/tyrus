@@ -15,13 +15,11 @@
 // extending `??`'s provably-owned check to the specific native builtins that
 // box a nullable native string this way. Covers the loop case, an unbound
 // temporary, a bound name via `??`, a rebind, and narrowing with `if`.
-import { mime, writeFileSync, type FsError } from "tyrus:fs";
+import { mime, writeFileSync } from "tyrus:fs";
 import { desktopDir, documentsDir, whoami, clipboardRead } from "tyrus:os";
 
 const main = (): void => {
-    try {
-        writeFileSync("./fs-optional-string-leak.txt", "hello");
-    } catch (e: FsError) {}
+    writeFileSync("./fs-optional-string-leak.txt", "hello");
     for (let i: i32 = 0; i < 200; i += 1) {
         const present: string = mime("./fs-optional-string-leak.txt") ?? "unknown";
         console.log(present.length > 0);
@@ -58,7 +56,8 @@ const main = (): void => {
         const name: string = whoami() ?? "none";
         console.log(name.length >= 0);
         console.log("assert:", true);
-        const clipboard: string = clipboardRead() ?? "none";
+        const clipboardText: string? = clipboardRead() onfail { continue; };
+        const clipboard: string = clipboardText ?? "none";
         console.log(clipboard.length >= 0);
         console.log("assert:", true);
     }

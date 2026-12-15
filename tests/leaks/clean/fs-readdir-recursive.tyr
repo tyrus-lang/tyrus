@@ -9,35 +9,34 @@ import { readdir, mkdir, writeFileSync, rm, type RmOptions, type ReaddirOptions,
 const main = (): void => {
     const dir = "./__readdir_leak_tmp__";
     const opts: RmOptions = { force: true, recursive: true };
-    try {
-        rm(dir, opts);
-        mkdir(dir);
-        mkdir(`${dir}/sub`);
-        writeFileSync(`${dir}/a.txt`, "a");
-        writeFileSync(`${dir}/sub/b.txt`, "b");
-    } catch (e: FsError) {}
+    rm(dir, opts);
+    mkdir(dir);
+    mkdir(`${dir}/sub`);
+    writeFileSync(`${dir}/a.txt`, "a");
+    writeFileSync(`${dir}/sub/b.txt`, "b");
 
     for (let i: i32 = 0; i < 200; i += 1) {
-        try {
-            const flatOpts: ReaddirOptions = { recursive: false };
-            const flat = readdir(dir, flatOpts);
-            console.log(flat.length);
-            console.log("assert:", 2);
+        const flatOpts: ReaddirOptions = { recursive: false };
+        const flat = readdir(dir, flatOpts) onfail { continue; };
+        console.log(flat.length);
+        console.log("assert:", 2);
 
-            // Unbound temporary: never named, swept by the same end-of-scope path.
-            readdir(dir, flatOpts);
+        // Unbound temporary: never named, swept by the same end-of-scope path.
+        readdir(dir, flatOpts);
 
-            // Rebind: the previous `rebound` array must be released before this
-            // overwrites it.
-            let rebound = readdir(dir, flatOpts);
-            const recursiveOpts: ReaddirOptions = { recursive: true };
-            rebound = readdir(dir, recursiveOpts);
-            console.log(rebound.length);
-            console.log("assert:", 3);
-        } catch (e: FsError) {}
+        // Rebind: the previous `rebound` array must be released before this
+        // overwrites it.
+        let rebound = readdir(dir, flatOpts);
+        const recursiveOpts: ReaddirOptions = { recursive: true };
+        rebound = readdir(dir, recursiveOpts);
+        match (rebound) {
+            Ok(entries) => {
+                console.log(entries.length);
+                console.log("assert:", 3);
+            }
+            Err(error) => { console.error(error.code); }
+        }
     }
 
-    try {
-        rm(dir, opts);
-    } catch (e: FsError) {}
+    rm(dir, opts);
 };

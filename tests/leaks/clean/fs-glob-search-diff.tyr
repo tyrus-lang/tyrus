@@ -12,15 +12,13 @@ import { glob, search, diff, mkdir, writeFileSync, rm, type RmOptions, type Sear
 const main = (): void => {
     const dir = "./__glob_search_diff_leak_tmp__";
     const opts: RmOptions = { force: true, recursive: true };
-    try {
-        rm(dir, opts);
-        mkdir(dir);
-        mkdir(`${dir}/sub`);
-        writeFileSync(`${dir}/a.txt`, "same");
-        writeFileSync(`${dir}/b.txt`, "same");
-        writeFileSync(`${dir}/sub/c.txt`, "different-1");
-        writeFileSync(`${dir}/only-in-one.txt`, "x");
-    } catch (e: FsError) {}
+    rm(dir, opts);
+    mkdir(dir);
+    mkdir(`${dir}/sub`);
+    writeFileSync(`${dir}/a.txt`, "same");
+    writeFileSync(`${dir}/b.txt`, "same");
+    writeFileSync(`${dir}/sub/c.txt`, "different-1");
+    writeFileSync(`${dir}/only-in-one.txt`, "x");
 
     for (let i: i32 = 0; i < 150; i += 1) {
         match (glob(`${dir}/**/*.txt`)) {
@@ -34,31 +32,27 @@ const main = (): void => {
         // Unbound temporary: never named, swept by the same end-of-scope path.
         glob(`${dir}/*.txt`);
 
-        try {
-            const searchOpts: SearchOptions = { recursive: true, maxResults: 2 };
-            const capped = search("*.txt", searchOpts);
-            console.log(capped.length);
-            console.log("assert:", 2);
+        const searchOpts: SearchOptions = { recursive: true, maxResults: 2 };
+        const capped: string[] = search("*.txt", searchOpts) onfail { continue; };
+        console.log(capped.length);
+        console.log("assert:", 2);
 
-            // Rebind: the previous `rebound` array must be released before
-            // this overwrites it.
-            let rebound = glob(`${dir}/*.txt`);
-            rebound = glob(`${dir}/sub/*.txt`);
-            match (rebound) {
-                Ok(matches) => {
-                    console.log(matches.length);
-                    console.log("assert:", 1);
-                }
-                Err(error) => { console.error(error.code); }
+        // Rebind: the previous `rebound` array must be released before
+        // this overwrites it.
+        let rebound = glob(`${dir}/*.txt`);
+        rebound = glob(`${dir}/sub/*.txt`);
+        match (rebound) {
+            Ok(matches) => {
+                console.log(matches.length);
+                console.log("assert:", 1);
             }
+            Err(error) => { console.error(error.code); }
+        }
 
-            const changes: DiffResult = diff(dir, dir);
-            console.log(changes.unchanged.length);
-            console.log("assert:", 4);
-        } catch (e: FsError) {}
+        const changes: DiffResult = diff(dir, dir) onfail { continue; };
+        console.log(changes.unchanged.length);
+        console.log("assert:", 4);
     }
 
-    try {
-        rm(dir, opts);
-    } catch (e: FsError) {}
+    rm(dir, opts);
 };

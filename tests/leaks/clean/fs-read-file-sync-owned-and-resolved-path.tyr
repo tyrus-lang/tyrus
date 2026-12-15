@@ -18,16 +18,21 @@ import { readFileSync, writeFileSync, type FsError } from "tyrus:fs";
 
 const main = (): void => {
     for (let i: i32 = 0; i < 200; i += 1) {
-        try {
-            writeFileSync("./message.txt", "hello from tyrus");
-            console.log(readFileSync("message.txt").length);
-            console.log("assert:", 16);
-            let content: string = readFileSync("./message.txt");
-            console.log(content.length);
-            console.log("assert:", 16);
-            content = readFileSync("sub/../message.txt");
-            console.log(content.length);
-            console.log("assert:", 16);
-        } catch (e: FsError) {}
+        writeFileSync("./message.txt", "hello from tyrus");
+        const read: string = readFileSync("message.txt") onfail { continue; };
+        console.log(read.length);
+        console.log("assert:", 16);
+        const bound: string = readFileSync("./message.txt") onfail { continue; };
+        console.log(bound.length);
+        console.log("assert:", 16);
+        let content = readFileSync("./message.txt");
+        content = readFileSync("sub/../message.txt");
+        match (content) {
+            Ok(text) => {
+                console.log(text.length);
+                console.log("assert:", 16);
+            }
+            Err(error) => { console.error(error.code); }
+        }
     }
 };
