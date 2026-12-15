@@ -15,6 +15,8 @@ Este es el proyecto `script` predeterminado. La plantilla `cli` agrega `src/prom
 
 `src/main.tyr` es el archivo de entrada obligatorio y debe declarar `const main = (): void => { ... };`. La ruta y la firma de la función son fijas. Los artefactos de compilación se escriben en `target/debug/` de forma predeterminada y en `target/release/` con `tyrus build --release`. `tyrus dev` usa `target/debug/`.
 
+`main` se ejecuta automáticamente después del código de nivel superior del módulo, sin importar en qué parte del archivo esté declarada: una constante declarada debajo de `main` ya está inicializada cuando `main` la lee. Llamar a `main()` desde el nivel superior se rechaza con `E3314`.
+
 ## tyrus.json
 
 <!-- @include: ../../.fragments/docs/configuration-tyrus-json.md -->

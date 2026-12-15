@@ -1,0 +1,44 @@
+// A destructured temporary, an array literal or a call's result, is released
+// whole, its elements included, so each binding owns a clone of what it names.
+// Before, the bindings pointed into the temporary and were read after it was
+// freed. Top-level bindings are module globals, released when `main` ends.
+interface Point { x: i32; label: string; }
+interface Heading { title: string; }
+
+const text = (n: i32): string => {
+    return `destructured value number ${n} long enough to allocate`;
+};
+
+const origin = (n: i32): Point => {
+    return { x: n, label: text(n) };
+};
+
+const heading = (n: i32): Heading => {
+    return { title: text(n) };
+};
+
+const pair = (n: i32): [string, i32] => {
+    return [text(n), n];
+};
+
+let [topFirst, topSecond] = [text(1), text(2)];
+const { title } = heading(3);
+
+const destructure = (k: i32): usize => {
+    let [a, b] = [text(k), text(k + 1)];
+    const { x, label } = origin(k);
+    const [named, number] = pair(k);
+    const filler: string = text(k + 2);
+    return a.length + b.length + label.length + named.length + filler.length + (x as usize) * 0 + (number as usize) * 0;
+};
+
+const main = () => {
+    let length: usize = 0;
+    for (let k: i32 = 0; k < 200; k += 1) {
+        length += destructure(k);
+    }
+    console.log(length > 0);
+    console.log("assert:", true);
+    console.log(topFirst.length + topSecond.length + title.length > 0);
+    console.log("assert:", true);
+};

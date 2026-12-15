@@ -2489,6 +2489,10 @@ fn quick_fixes_for_diagnostics_with_analysis(
             push_result_void_ok_code_action(&mut actions, uri, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E3314") {
+            push_remove_main_call_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
         if diagnostic_code_is(diagnostic, "E3079") {
             push_optional_presence_code_action(&mut actions, uri, source, diagnostic);
             continue;
@@ -3091,6 +3095,51 @@ pub(super) fn push_result_void_ok_code_action(
                 vec![TextEdit {
                     range: diagnostic.range,
                     new_text: "return Ok();".to_string(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+pub(super) fn push_remove_main_call_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let bytes = source.as_bytes();
+    let mut start = position_to_byte_offset(source, diagnostic.range.start);
+    let mut end = position_to_byte_offset(source, diagnostic.range.end);
+    while end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
+        end += 1;
+    }
+    if bytes.get(end) == Some(&b';') {
+        end += 1;
+    }
+    let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+    let rest_of_line = source[end..]
+        .find('\n')
+        .map_or(source.len(), |index| end + index);
+    if source[line_start..start].trim().is_empty() && source[end..rest_of_line].trim().is_empty() {
+        start = line_start;
+        end = (rest_of_line + 1).min(source.len());
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Remove the top-level `main()` call".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: Range::new(
+                        byte_offset_to_position(source, start),
+                        byte_offset_to_position(source, end),
+                    ),
+                    new_text: String::new(),
                 }],
             )])),
             ..WorkspaceEdit::default()

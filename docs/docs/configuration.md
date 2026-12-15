@@ -15,6 +15,8 @@ This is the default `script` project. The `cli` template adds `src/prompts/setup
 
 `src/main.tyr` is the required entry file and must declare `const main = (): void => { ... };`. The path and function signature are fixed. Build artifacts are written to `target/debug/` by default and to `target/release/` with `tyrus build --release`. `tyrus dev` uses `target/debug/`.
 
+`main` runs automatically after the module's top-level code, wherever it is declared in the file: a constant declared below `main` is already initialized when `main` reads it. Calling `main()` from the top level is rejected with `E3314`.
+
 ## tyrus.json
 
 <!-- @include: ../.fragments/docs/configuration-tyrus-json.md -->

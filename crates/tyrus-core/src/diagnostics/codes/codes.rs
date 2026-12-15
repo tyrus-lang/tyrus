@@ -358,6 +358,11 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3311", "Unsupported archive extension", Validation),
     diagnostic!("E3312", "Invalid compression level", Validation),
     diagnostic!("E3313", "JSX accessibility issue", Validation),
+    diagnostic!(
+        "E3314",
+        "Top-level call to the entry point `main`",
+        ControlFlow
+    ),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

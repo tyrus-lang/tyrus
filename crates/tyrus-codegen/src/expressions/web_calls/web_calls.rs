@@ -1,6 +1,30 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    /// Evaluates an argument of a browser-only function whose native build is
+    /// a stub. A parameter typed `unknown`, such as a `postJson` body, gives
+    /// an object literal no interface to be laid out as, so only the values it
+    /// is built from are evaluated.
+    fn emit_web_stub_argument(&mut self, arg: &Expr) -> Result<(), String> {
+        match arg.kind() {
+            ExprKind::ObjectLit(fields) => {
+                for (_, value) in fields {
+                    self.emit_web_stub_argument(value)?;
+                }
+            }
+            ExprKind::ArrayLit(values) => {
+                for value in values {
+                    self.emit_web_stub_argument(value)?;
+                }
+            }
+            ExprKind::Spread(inner) => self.emit_web_stub_argument(inner)?,
+            _ => {
+                self.emit_expr(arg)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_web_fn_call(
         &mut self,
         callee: &str,
@@ -104,7 +128,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.context.f64_type().const_zero().into()
             };
             for arg in args.iter().skip(1) {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             let noop_fn_name = "__tyrus_web_noop_spring_setter";
@@ -182,7 +206,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.llvm_type(&elem_ty).const_zero()
             };
             for arg in args.iter().skip(1) {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             let closure_struct_ty = self
@@ -429,7 +453,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "startTransition";
         if is_start_transition {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(pointer.const_null().into()));
@@ -487,7 +511,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "renderToString";
         if is_render_to_string {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let empty_str = self.const_string_abi("", "empty_str");
             return Ok(Some(empty_str));
@@ -498,7 +522,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "mount";
         if is_mount {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -510,7 +534,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "createEffect";
         if is_effect {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -520,7 +544,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "setSignalValue";
         if is_set_signal_value {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -619,7 +643,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "navigate";
         if is_navigate {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -639,7 +663,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "loadWasm";
         if is_load_wasm {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
@@ -655,7 +679,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_lifecycle {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -683,7 +707,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_timer {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i32_type().const_zero().into()));
         }
@@ -693,7 +717,7 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "setTitle";
         if is_set_title {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -784,6 +808,7 @@ impl<'ctx> Codegen<'ctx> {
                 | "setCookie"
                 | "removeCookie"
                 | "setMeta"
+                | "getSearchParam"
         ) || matches!(
             callee,
             tyrus_core::web::GET_STORAGE_ITEM_TARGET
@@ -800,6 +825,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::SET_META_TARGET
                 | tyrus_core::web::GET_ELEMENT_ATTRIBUTE_TARGET
                 | tyrus_core::web::MATCH_ROUTE_TARGET
+                | tyrus_core::web::GET_SEARCH_PARAM_TARGET
         ) || matches!(
             tyrus_core::module_loader::original_global_name(callee),
             "getStorageItem"
@@ -816,10 +842,11 @@ impl<'ctx> Codegen<'ctx> {
                 | "setMeta"
                 | "getElementAttribute"
                 | "matchRoute"
+                | "getSearchParam"
         );
         if is_storage {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
@@ -836,7 +863,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_fetch_json {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
@@ -854,7 +881,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_clipboard {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
@@ -902,7 +929,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_perf_now {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.f64_type().const_zero().into()));
         }
@@ -918,7 +945,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_scroll {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -934,7 +961,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_online_or_vibrate {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.bool_type().const_int(1, false).into()));
         }
@@ -947,7 +974,6 @@ impl<'ctx> Codegen<'ctx> {
                 | "getLanguage"
                 | "cryptoRandomUUID"
                 | "getHash"
-                | "getSearchParam"
                 | "base64Encode"
                 | "base64Decode"
                 | "encodeUri"
@@ -995,7 +1021,6 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::web::GET_LANGUAGE_TARGET
                 | tyrus_core::web::CRYPTO_RANDOM_UUID_TARGET
                 | tyrus_core::web::GET_HASH_TARGET
-                | tyrus_core::web::GET_SEARCH_PARAM_TARGET
                 | tyrus_core::web::BASE64_ENCODE_TARGET
                 | tyrus_core::web::BASE64_DECODE_TARGET
                 | tyrus_core::web::ENCODE_URI_TARGET
@@ -1043,7 +1068,6 @@ impl<'ctx> Codegen<'ctx> {
                 | "getLanguage"
                 | "cryptoRandomUUID"
                 | "getHash"
-                | "getSearchParam"
                 | "base64Encode"
                 | "base64Decode"
                 | "encodeUri"
@@ -1086,7 +1110,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_string {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.const_string_abi("", "web_str").into()));
         }
@@ -1223,7 +1247,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_bool {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.bool_type().const_int(0, false).into()));
         }
@@ -1432,7 +1456,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_void {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
@@ -1614,7 +1638,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_async {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             return Ok(Some(ptr_ty.const_null().into()));
@@ -1896,7 +1920,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_closure {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
             let noop_fn_name = "__tyrus_web_noop_disposer";
@@ -1976,7 +2000,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_i32 {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             return Ok(Some(self.context.i32_type().const_zero().into()));
         }
@@ -1996,7 +2020,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         if is_browser_struct {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let ret_name = if callee.contains("Screen") || callee.contains("screen") {
                 "ScreenInfo"
@@ -2023,7 +2047,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         if is_browser_string_array {
             for arg in args {
-                let _ = self.emit_expr(arg)?;
+                self.emit_web_stub_argument(arg)?;
             }
             let arr_ty = self.llvm_type(&Type::Array(Box::new(Type::Str)));
             return Ok(Some(arr_ty.const_zero()));

@@ -1364,7 +1364,15 @@ fn apply_single_quick_fix(
     uri: &Url,
     code: &str,
 ) -> (Diagnostic, Vec<CodeActionOrCommand>, String) {
-    let analysis = analyze_with_archive_imports(source);
+    apply_quick_fix_from(&analyze_with_archive_imports(source), source, uri, code)
+}
+
+fn apply_quick_fix_from(
+    analysis: &tyrus_core::analysis::DocumentAnalysis,
+    source: &str,
+    uri: &Url,
+    code: &str,
+) -> (Diagnostic, Vec<CodeActionOrCommand>, String) {
     let diagnostic = analysis
         .diagnostics
         .iter()
@@ -1604,5 +1612,31 @@ pub(super) fn an_async_local_of_an_unimported_native_interface_offers_its_import
     assert!(
         edits.iter().any(|text| text.contains("ArchiveEntry")),
         "expected an import of `ArchiveEntry`: {actions:#?}"
+    );
+}
+
+#[test]
+pub(super) fn top_level_main_call_points_at_the_call_and_removes_its_line() {
+    let source = "const main = (): void => {\n    print(GREETING);\n};\nmain();\nconst GREETING: string = \"hello\";\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            entry_point: true,
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E3314");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "main()");
+    assert_eq!(actions.len(), 1, "{actions:#?}");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action");
+    };
+    assert_eq!(action.title, "Remove the top-level `main()` call");
+    assert_eq!(
+        fixed,
+        "const main = (): void => {\n    print(GREETING);\n};\nconst GREETING: string = \"hello\";\n"
     );
 }

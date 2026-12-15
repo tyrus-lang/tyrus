@@ -1178,8 +1178,11 @@ impl<'ctx> Codegen<'ctx> {
                 field: method.to_string(),
             }))?;
             let mut arg_values = Vec::with_capacity(args.len());
-            for arg in args {
-                arg_values.push(self.emit_expr(arg)?);
+            for (index, arg) in args.iter().enumerate() {
+                arg_values.push(match params.get(index) {
+                    Some(param) => self.emit_expr_as(arg, param)?,
+                    None => self.emit_expr(arg)?,
+                });
             }
             let result = self.emit_closure_call(closure, &params, &ret, &arg_values)?;
             return Ok(result.unwrap_or_else(|| self.context.i32_type().const_zero().into()));

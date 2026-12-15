@@ -189,6 +189,7 @@ impl<'ctx> Codegen<'ctx> {
             enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
+            top_level_destructure: false,
             validation_depth: 0,
             loop_stack: Vec::new(),
             break_targets: Vec::new(),
@@ -3871,7 +3872,39 @@ impl<'ctx> Codegen<'ctx> {
             pending = deferred;
         }
 
+        // A destructured binding's type can come from a function whose return
+        // type is inferred, so these globals wait until every function is.
         for item in &program.items {
+            let Item::Stmt(Stmt {
+                kind:
+                    kind @ (StmtKind::ArrayDestructure { .. } | StmtKind::ObjectDestructure { .. }),
+                ..
+            }) = item
+            else {
+                continue;
+            };
+            for (name, ty) in self.top_level_destructure_bindings(kind)? {
+                let llvm_type = self.llvm_type(&ty);
+                let global = self.module.add_global(llvm_type, None, &name);
+                global.set_initializer(&llvm_type.const_zero());
+                self.store_var(&name, global.as_pointer_value(), ty);
+            }
+        }
+
+        // The module's top-level code runs before the entry point, wherever
+        // `main` sits in the source: its body is appended to `main` last.
+        let is_entry_main = |item: &&Item| matches!(item, Item::FnDecl { name, type_params, .. } if name == "main" && type_params.is_empty());
+        let has_entry_main = program.items.iter().any(|item| is_entry_main(&item));
+        for item in program.items.iter().filter(|item| !is_entry_main(item)) {
+            if has_entry_main && calls_entry_main(item) {
+                return Err(
+                    "error: an explicit `main` function runs automatically as the entry point; remove the top-level `main()` call"
+                        .to_string(),
+                );
+            }
+            self.emit_item(item)?;
+        }
+        for item in program.items.iter().filter(is_entry_main) {
             self.emit_item(item)?;
         }
 
@@ -4579,6 +4612,17 @@ impl<'ctx> Codegen<'ctx> {
                     ..
                 },
             ) => self.ensure_main_and_emit_global_var(stmt),
+            Item::Stmt(
+                stmt @ Stmt {
+                    kind: StmtKind::ArrayDestructure { .. } | StmtKind::ObjectDestructure { .. },
+                    ..
+                },
+            ) => {
+                self.top_level_destructure = true;
+                let emitted = self.ensure_main_and_emit(stmt);
+                self.top_level_destructure = false;
+                emitted
+            }
             Item::Stmt(stmt) => self.ensure_main_and_emit(stmt),
         }
     }
@@ -5713,6 +5757,22 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         Ok(())
     }
+}
+
+/// Whether a top-level item calls `main`, which the checker rejects as `E3314`.
+fn calls_entry_main(item: &Item) -> bool {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::Expr(expr),
+        ..
+    }) = item
+    else {
+        return false;
+    };
+    let call = match expr.kind() {
+        ExprKind::Await(inner) => inner.as_ref(),
+        _ => expr,
+    };
+    matches!(call.kind(), ExprKind::FnCall { callee, .. } if callee == "main")
 }
 
 fn constant_basic_value(value: BasicValueEnum<'_>) -> bool {

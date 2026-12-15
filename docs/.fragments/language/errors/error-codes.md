@@ -235,3 +235,4 @@
 | `E3311` | Unsupported archive extension | Validation |
 | `E3312` | Invalid compression level | Validation |
 | `E3313` | JSX accessibility issue | Validation |
+| `E3314` | Top-level call to the entry point `main` | Control flow |

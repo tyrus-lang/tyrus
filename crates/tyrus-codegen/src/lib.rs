@@ -258,6 +258,10 @@ pub struct Codegen<'ctx> {
     /// rather than emitting invalid code or freeing on a path that never ran.
     optional_chain_depth: usize,
     main_block: Option<BasicBlock<'ctx>>,
+    /// Set while a top-level destructuring statement is emitted into `main`:
+    /// its bindings are module globals, read by every function of the module,
+    /// so they are stored there instead of in allocas of `main`.
+    top_level_destructure: bool,
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)>,
     break_targets: Vec<BreakTarget<'ctx>>,
     deferred_scopes: Vec<Vec<DeferredFinalizer>>,

@@ -1472,6 +1472,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             environment
         };
+        // A capture's clone can branch on its own failure, so the closure is
+        // built in the block the captures ended in, not the one they began in.
+        let outer_block = self.builder.get_insert_block();
         let param_types = params
             .iter()
             .map(|parameter| {

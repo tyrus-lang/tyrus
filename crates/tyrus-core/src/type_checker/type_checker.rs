@@ -458,6 +458,7 @@ impl TypeChecker {
             }
             return;
         };
+        self.check_explicit_main_calls(program);
         if !params.is_empty() {
             self.error_at_with_help(
                 "E0580",
@@ -489,6 +490,31 @@ impl TypeChecker {
                     .to_string(),
             ],
         );
+    }
+
+    fn check_explicit_main_calls(&mut self, program: &Program) {
+        for item in &program.items {
+            let Item::Stmt(Stmt {
+                kind: StmtKind::Expr(expr),
+                ..
+            }) = item
+            else {
+                continue;
+            };
+            let call = match expr.kind() {
+                ExprKind::Await(inner) => inner.as_ref(),
+                _ => expr,
+            };
+            if !matches!(call.kind(), ExprKind::FnCall { callee, .. } if callee == "main") {
+                continue;
+            }
+            self.error_at_with_help(
+                "E3314",
+                "`main` is the entry point and runs automatically after the module's top-level code; it must not be called from the top level".to_string(),
+                expr.span,
+                vec!["remove the top-level `main()` call".to_string()],
+            );
+        }
     }
 
     fn check_entry_point_inferred_return(&mut self) {
