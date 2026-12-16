@@ -69,13 +69,61 @@ impl<'ctx> Codegen<'ctx> {
             ],
             Some(ptr.into()),
         );
-        Ok(self
+        let handle = self
             .build_call_ptr(
                 new_fn,
                 &[key_size.into(), kind.into(), value_size.into()],
                 "map_new",
             )
-            .into_pointer_value())
+            .into_pointer_value();
+        if self.map_owns_values(value_ty) {
+            let clone = self.emit_async_array_element_clone(value_ty)?;
+            let drop = self.emit_async_array_element_drop(value_ty)?;
+            let own_fn = self.declare_libc_fn(
+                "tyrus_map_own_values",
+                &[ptr.into(), ptr.into(), ptr.into()],
+                None,
+            );
+            self.builder
+                .build_call(
+                    own_fn,
+                    &[
+                        handle.into(),
+                        clone.as_global_value().as_pointer_value().into(),
+                        drop.as_global_value().as_pointer_value().into(),
+                    ],
+                    "",
+                )
+                .unwrap();
+        }
+        Ok(handle)
+    }
+
+    /// Whether the map copies a value on the way in and out and releases it.
+    /// A number or an enum has nothing to own, and a value without clone glue,
+    /// such as a closure, is stored as it is.
+    fn map_owns_values(&self, value_ty: &Type) -> bool {
+        !self.is_copy_for_async(&self.resolve_type(value_ty))
+            && self.async_owned_value_supported(value_ty)
+    }
+
+    /// Evaluates `value` and leaves in a slot what the map stores: a copy of
+    /// its own, since the expression may read a binding that keeps the value
+    /// or be a temporary released after the statement.
+    fn emit_map_value_slot(
+        &mut self,
+        value: &Expr,
+        value_ty: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let stored = self.emit_expr_as(value, value_ty)?;
+        if !self.map_owns_values(value_ty) {
+            return Ok(self.emit_value_slot(stored, value_ty));
+        }
+        let llvm_ty = self.llvm_type(value_ty);
+        let slot = self.entry_alloca(llvm_ty, "map.value.owned")?;
+        self.emit_async_clone_value_into(slot, stored, value_ty)?;
+        self.emit_async_cleanup_source_expression(stored, value_ty, value)?;
+        Ok(slot)
     }
 
     pub(super) fn emit_map_literal(
@@ -109,6 +157,12 @@ impl<'ctx> Codegen<'ctx> {
         {
             let entry_ty = Type::Tuple(vec![key_ty.clone(), value_ty.clone()]);
             for entry in entries {
+                if let ExprKind::ArrayLit(pair) = entry.kind()
+                    && let [key, value] = pair.as_slice()
+                {
+                    self.emit_map_insert(handle, key, key_ty, value, value_ty)?;
+                    continue;
+                }
                 let pair = self.emit_expr_as(entry, &entry_ty)?.into_struct_value();
                 let key = self
                     .builder
@@ -120,6 +174,9 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 let key_ptr = self.emit_value_slot(key, key_ty);
                 let value_ptr = self.emit_value_slot(value, value_ty);
+                if self.map_owns_values(value_ty) {
+                    self.emit_async_clone_value_into(value_ptr, value, value_ty)?;
+                }
                 self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
             }
         }
@@ -156,8 +213,7 @@ impl<'ctx> Codegen<'ctx> {
         value_ty: &Type,
     ) -> Result<(), String> {
         let key_ptr = self.emit_value_slot(key, key_ty);
-        let stored = self.emit_expr_as(value, value_ty)?;
-        let value_ptr = self.emit_value_slot(stored, value_ty);
+        let value_ptr = self.emit_map_value_slot(value, value_ty)?;
         self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
         Ok(())
     }
@@ -380,11 +436,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(self.build_call_ptr(get_fn, &[handle.into(), key_ptr.into()], "map_get"))
             }
             "set" => {
-                let key_value = self.emit_expr_as(&args[0], key_ty)?;
-                let key_ptr = self.emit_value_slot(key_value, key_ty);
-                let stored = self.emit_expr_as(&args[1], value_ty)?;
-                let value_ptr = self.emit_value_slot(stored, value_ty);
-                self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
+                self.emit_map_insert(handle, &args[0], key_ty, &args[1], value_ty)?;
                 Ok(handle.into())
             }
             "getOrInsert" => self.emit_map_get_or_insert(handle, key_ty, value_ty, args),
@@ -472,8 +524,22 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(merge).unwrap();
 
         self.builder.position_at_end(miss);
-        let fallback = self.emit_expr_as(&args[1], value_ty)?;
-        let fallback_ptr = self.emit_value_slot(fallback, value_ty);
+        let fallback_ptr = self.emit_map_value_slot(&args[1], value_ty)?;
+        let stored = self
+            .builder
+            .build_load(self.llvm_type(value_ty), fallback_ptr, "map.inserted")
+            .unwrap();
+        // The map keeps the value in the slot and the caller gets a copy.
+        let fallback = if self.map_owns_values(value_ty) {
+            let llvm_ty = self.llvm_type(value_ty);
+            let copy = self.entry_alloca(llvm_ty, "map.inserted.copy")?;
+            self.emit_async_clone_value_into(copy, stored, value_ty)?;
+            self.builder
+                .build_load(llvm_ty, copy, "map.inserted.value")
+                .unwrap()
+        } else {
+            stored
+        };
         self.emit_map_insert_ptrs(handle, key_ptr, fallback_ptr);
         let miss_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge).unwrap();
@@ -484,7 +550,11 @@ impl<'ctx> Codegen<'ctx> {
             .build_phi(self.llvm_type(value_ty), "map_get_or_insert_value")
             .unwrap();
         phi.add_incoming(&[(&value, hit_end), (&fallback, miss_end)]);
-        Ok(phi.as_basic_value())
+        let result = phi.as_basic_value();
+        if self.map_owns_values(value_ty) {
+            self.record_owned_native_result(result, value_ty.clone());
+        }
+        Ok(result)
     }
 
     pub(super) fn emit_new_set(

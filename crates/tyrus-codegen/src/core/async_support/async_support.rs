@@ -2221,12 +2221,19 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    pub(super) fn is_copy_for_async(&self, ty: &Type) -> bool {
+    pub(crate) fn is_copy_for_async(&self, ty: &Type) -> bool {
         ty.is_copy()
             || matches!(transparent_codegen_type(ty), Type::Named(name) if self.enums.contains_key(name))
     }
 
     pub(crate) fn async_owned_value_supported(&self, ty: &Type) -> bool {
+        self.owned_value_supported_within(ty, &mut Vec::new())
+    }
+
+    /// `open` lists the interfaces already being examined. An interface that
+    /// reaches itself, through an array, an optional or a map, is supported
+    /// when the rest of it is, so meeting it again answers yes.
+    fn owned_value_supported_within(&self, ty: &Type, open: &mut Vec<String>) -> bool {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
             Type::Void => true,
@@ -2268,25 +2275,46 @@ impl<'ctx> Codegen<'ctx> {
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => {
-                self.is_copy_for_async(element) || self.async_owned_value_supported(element)
+                self.is_copy_for_async(element) || self.owned_value_supported_within(element, open)
             }
             Type::Optional(inner) => {
-                self.is_copy_for_async(inner) || self.async_owned_value_supported(inner)
+                self.is_copy_for_async(inner) || self.owned_value_supported_within(inner, open)
             }
+            Type::Map(_, value) => {
+                self.is_copy_for_async(value) || self.owned_value_supported_within(value, open)
+            }
+            Type::Set(_) => true,
             Type::Result { success, error } => {
                 (matches!(success.as_ref(), Type::Void)
                     || self.is_copy_for_async(success)
-                    || self.async_owned_value_supported(success))
-                    && (self.is_copy_for_async(error) || self.async_owned_value_supported(error))
+                    || self.owned_value_supported_within(success, open))
+                    && (self.is_copy_for_async(error)
+                        || self.owned_value_supported_within(error, open))
             }
             Type::Union(variants) if Self::union_is_payload_free(variants) => false,
             Type::Union(variants) => variants.iter().all(|variant| {
-                self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
+                self.is_copy_for_async(variant) || self.owned_value_supported_within(variant, open)
             }),
             Type::Tuple(elements) => elements.iter().all(|element| {
-                self.is_copy_for_async(element) || self.async_owned_value_supported(element)
+                self.is_copy_for_async(element) || self.owned_value_supported_within(element, open)
             }),
-            Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
+            Type::Named(name) if open.contains(name) => true,
+            Type::Named(_) | Type::Object(_) => {
+                let Some(fields) = self.async_object_fields(&ty) else {
+                    return false;
+                };
+                let depth = open.len();
+                if let Type::Named(name) = transparent_codegen_type(&ty) {
+                    open.push(name.clone());
+                }
+                let supported = fields.iter().all(|field| {
+                    let field_type = self.resolve_type(&field_storage_type(field));
+                    self.is_copy_for_async(&field_type)
+                        || self.owned_value_supported_within(&field_type, open)
+                });
+                open.truncate(depth);
+                supported
+            }
             _ => false,
         }
     }

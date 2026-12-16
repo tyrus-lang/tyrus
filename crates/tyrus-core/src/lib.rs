@@ -18,6 +18,8 @@ pub mod automatic_data_methods;
 pub mod await_hoist;
 #[path = "borrow_checker/borrow_checker.rs"]
 pub mod borrow_checker;
+#[path = "borrowed_bindings/borrowed_bindings.rs"]
+pub mod borrowed_bindings;
 #[path = "bounds_check/bounds_check.rs"]
 pub mod bounds_check;
 #[path = "builtin_interfaces/builtin_interfaces.rs"]

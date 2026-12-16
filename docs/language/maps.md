@@ -27,3 +27,5 @@ description: Map collections and their native methods.
 <!-- @include: ../.fragments/language/collections/map.md -->
 
 `getOrInsert(key, value)` returns the value for `key`, inserting `value` first when the key is absent. The fallback expression is lazy and runs only when the key is absent. The result is a copy of the stored value: changing it does not change the map, so write a new value back with `set`.
+
+A map owns its values. `set`, an index assignment, `getOrInsert` and the initial entries store a copy of the value they receive, and `get`, `map[key]`, `values()`, `entries()` and `for...of` return copies. This applies to nested values too: `groups.get("all")?.push(item)` changes only the copy that `get` returned, so store the new array back with `set`.

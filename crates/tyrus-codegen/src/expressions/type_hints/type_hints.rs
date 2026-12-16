@@ -655,9 +655,16 @@ impl Codegen<'_> {
                 Type::Optional(inner) => *inner,
                 other => other,
             }),
-            ExprKind::MethodCall { .. } | ExprKind::OptionalMethodCall { .. } => {
-                self.declared_method_call_type_hint(expr)
+            ExprKind::OptionalMethodCall { .. } => {
+                self.declared_method_call_type_hint(expr).map(|ty| {
+                    if matches!(transparent_codegen_type(&ty), Type::Optional(_)) {
+                        ty
+                    } else {
+                        Type::Optional(Box::new(ty))
+                    }
+                })
             }
+            ExprKind::MethodCall { .. } => self.declared_method_call_type_hint(expr),
             ExprKind::Null | ExprKind::None | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {
                 None
             }

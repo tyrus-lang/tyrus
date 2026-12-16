@@ -22,6 +22,22 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "DigestStream" => {
                 self.builder.build_store(destination, value).unwrap();
             }
+            Type::Map(_, _) | Type::Set(_) => {
+                let symbol = if matches!(transparent_codegen_type(clone_ty), Type::Map(_, _)) {
+                    "tyrus_map_clone"
+                } else {
+                    "tyrus_set_clone"
+                };
+                let clone = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                let copied = self
+                    .builder
+                    .build_call(clone, &[value.into()], "collection.clone")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, copied).unwrap();
+            }
             Type::Named(name) if name == "TcpStream" => {
                 let retain = self.declare_libc_fn(
                     "tyrus_net_tcp_stream_retain",
@@ -379,11 +395,18 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.position_at_end(clone);
                 let cloned = self.heap_alloc(self.llvm_type(inner), "async.optional.value")?;
-                let loaded = self
-                    .builder
-                    .build_load(self.llvm_type(inner), source, "async.optional.source")
-                    .unwrap();
-                self.emit_async_clone_value_into(cloned, loaded, inner)?;
+                if self.value_glue_is_shared(inner) {
+                    let glue = self.emit_async_array_element_clone(inner)?;
+                    self.builder
+                        .build_call(glue, &[cloned.into(), source.into()], "")
+                        .unwrap();
+                } else {
+                    let loaded = self
+                        .builder
+                        .build_load(self.llvm_type(inner), source, "async.optional.source")
+                        .unwrap();
+                    self.emit_async_clone_value_into(cloned, loaded, inner)?;
+                }
                 let cloned_block = self.builder.get_insert_block().unwrap();
                 self.builder.build_unconditional_branch(merge).unwrap();
                 self.builder.position_at_end(empty);
@@ -538,7 +561,15 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn emit_async_array_element_clone(
+    /// Whether an optional calls the glue of its payload instead of repeating
+    /// it in place. An interface may hold an optional of itself, and writing
+    /// its fields out again at each level would never end.
+    fn value_glue_is_shared(&self, ty: &Type) -> bool {
+        matches!(transparent_codegen_type(&self.resolve_type(ty)),
+            Type::Named(name) if self.interfaces.contains_key(name))
+    }
+
+    pub(crate) fn emit_async_array_element_clone(
         &mut self,
         element: &Type,
     ) -> Result<FunctionValue<'ctx>, String> {
@@ -1121,6 +1152,19 @@ impl<'ctx> Codegen<'ctx> {
         let drop_ty = result_union.as_ref().unwrap_or(&ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(drop_ty) {
+            Type::Map(_, _) | Type::Set(_) => {
+                let symbol = if matches!(transparent_codegen_type(drop_ty), Type::Map(_, _)) {
+                    "tyrus_map_free"
+                } else {
+                    "tyrus_set_free"
+                };
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "collection.drop")
+                    .map_err(|error| error.to_string())?;
+                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
             Type::Named(name) if name == "DigestStream" => {
                 let value = self
                     .builder
@@ -1502,7 +1546,12 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(present, release, next)
                     .unwrap();
                 self.builder.position_at_end(release);
-                self.emit_async_drop_value_in_place(function, value, inner)?;
+                if self.value_glue_is_shared(inner) {
+                    let glue = self.emit_async_array_element_drop(inner)?;
+                    self.builder.build_call(glue, &[value.into()], "").unwrap();
+                } else {
+                    self.emit_async_drop_value_in_place(function, value, inner)?;
+                }
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();

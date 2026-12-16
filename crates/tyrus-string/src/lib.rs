@@ -185,7 +185,9 @@ impl TyrusString {
         }
         // SAFETY: ownership was checked, so the buffer carries a count.
         let count = unsafe { self.reference_count() };
-        if count.fetch_sub(1, Ordering::Release) != 1 {
+        let previous = count.fetch_sub(1, Ordering::Release);
+        debug_assert!(previous != 0, "a released string was released again");
+        if previous != 1 {
             return;
         }
         std::sync::atomic::fence(Ordering::Acquire);
@@ -267,7 +269,9 @@ impl TyrusString {
         // SAFETY: the pointer came from `alloc_buffer`, so the count sits
         // `HEADER` bytes behind it.
         let count = unsafe { &*text.sub(Self::HEADER).cast::<AtomicU32>() };
-        if count.fetch_sub(1, Ordering::Release) != 1 {
+        let previous = count.fetch_sub(1, Ordering::Release);
+        debug_assert!(previous != 0, "a released string was released again");
+        if previous != 1 {
             return;
         }
         std::sync::atomic::fence(Ordering::Acquire);
@@ -285,6 +289,7 @@ impl TyrusString {
         // SAFETY: ownership was just checked.
         let count = unsafe { self.reference_count() };
         let previous = count.fetch_add(1, Ordering::Relaxed);
+        debug_assert!(previous != 0, "a released string was shared");
         assert!(
             previous < u32::MAX,
             "reference count overflow on a shared string"

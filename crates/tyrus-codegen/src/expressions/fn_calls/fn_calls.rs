@@ -221,9 +221,8 @@ impl<'ctx> Codegen<'ctx> {
                         && !source_is_optional
                         && !matches!(argument.kind(), ExprKind::Null | ExprKind::None)
                     {
-                        let tracked = (self.async_results.is_empty()
-                            || self.async_temporaries_tracked > 0)
-                            && self.optional_chain_depth == 0;
+                        let tracked =
+                            self.async_results.is_empty() || self.async_temporaries_tracked > 0;
                         if tracked {
                             self.record_owned_native_result_with(
                                 value,
@@ -436,7 +435,8 @@ impl<'ctx> Codegen<'ctx> {
                             && native_collection_handle(transparent_codegen_type(ty)))
                 })
             {
-                if conditionally_owned_container {
+                // A value with clone glue always leaves its function owned.
+                if conditionally_owned_container && !self.async_owned_value_supported(&ty) {
                     let global = self.get_or_declare_return_owned();
                     let bit = self
                         .builder

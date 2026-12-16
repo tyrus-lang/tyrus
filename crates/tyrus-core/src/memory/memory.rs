@@ -9,6 +9,15 @@ pub const ALIGN_OF_TARGET: &str = "__tyrus_memory_align_of";
 pub const SWAP_TARGET: &str = "__tyrus_memory_swap";
 pub const REPLACE_TARGET: &str = "__tyrus_memory_replace";
 
+/// Whether a call to `callee` releases or replaces the bindings it is given,
+/// although they are written without `&mut`.
+pub(crate) fn changes_its_arguments(callee: &str) -> bool {
+    matches!(
+        callee,
+        ZEROIZE_TARGET | DROP_TARGET | SWAP_TARGET | REPLACE_TARGET
+    )
+}
+
 pub fn zeroize_type() -> Type {
     Type::GenericFunction {
         type_params: vec![TypeParam {

@@ -27,6 +27,8 @@ pub(crate) mod throw_regions;
 mod layout;
 #[path = "mut_ref_params/mut_ref_params.rs"]
 mod mut_ref_params;
+#[path = "value_ownership/value_ownership.rs"]
+mod value_ownership;
 
 #[path = "validation/validation.rs"]
 mod validation;
@@ -132,7 +134,6 @@ impl<'ctx> Codegen<'ctx> {
             owned_closure_vars: vec![HashSet::default()],
             owned_closure_drop_fns: vec![HashMap::default()],
             owned_native_vars: vec![HashMap::default()],
-            optional_chain_depth: 0,
             for_index_hint: None,
             pending_owned_native_results: Vec::new(),
             async_capture_param_count: 0,
@@ -147,6 +148,7 @@ impl<'ctx> Codegen<'ctx> {
             constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays::default(),
             checked_indexes: tyrus_core::bounds_check::CheckedIndexes::default(),
             confined_closures: tyrus_core::escape_analysis::ConfinedClosures::default(),
+            borrowed_bindings: tyrus_core::borrowed_bindings::BorrowedBindings::default(),
             confined_closure_pending: false,
             closure_env_on_stack: false,
             stack_array_pending: false,
@@ -1512,9 +1514,7 @@ impl<'ctx> Codegen<'ctx> {
         ty: Type,
         plan: ReleasePlan,
     ) {
-        if (!self.async_results.is_empty() && self.async_temporaries_tracked == 0)
-            || self.optional_chain_depth > 0
-        {
+        if !self.async_results.is_empty() && self.async_temporaries_tracked == 0 {
             return;
         }
         self.pending_owned_native_results.push((value, ty, plan));
@@ -1608,7 +1608,7 @@ impl<'ctx> Codegen<'ctx> {
         ty: Type,
         bit: IntValue<'ctx>,
     ) {
-        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
+        if !self.async_results.is_empty() {
             return;
         }
         self.pending_conditionally_owned_results
@@ -1696,38 +1696,6 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_native_vars[scope_index].insert(name.to_string(), ReleasePlan::Deep);
     }
 
-    pub(super) fn transfer_owned_binding(&mut self, source: &str, name: &str) {
-        if !self.async_results.is_empty() {
-            return;
-        }
-        let Some(scope_index) = (0..self.vars.len())
-            .rev()
-            .find(|index| self.vars[*index].contains_key(source))
-        else {
-            return;
-        };
-        if let Some(plan) = self.owned_native_vars[scope_index].remove(source)
-            && let Some(scope) = self.owned_native_vars.last_mut()
-        {
-            scope.insert(name.to_string(), plan);
-        }
-        if let Some(mode_slot) = self.string_array_ownership[scope_index].remove(source)
-            && let Some(scope) = self.string_array_ownership.last_mut()
-        {
-            scope.insert(name.to_string(), mode_slot);
-        }
-        if let Some(bit_slot) = self.mutable_string_ownership[scope_index].remove(source)
-            && let Some(scope) = self.mutable_string_ownership.last_mut()
-        {
-            scope.insert(name.to_string(), bit_slot);
-        }
-        if let Some(bit) = self.conditionally_owned_vars[scope_index].remove(source)
-            && let Some(scope) = self.conditionally_owned_vars.last_mut()
-        {
-            scope.insert(name.to_string(), bit);
-        }
-    }
-
     pub(super) fn dispose_owned_native_binding(&mut self, name: &str) {
         let Some(scope_index) = (0..self.vars.len())
             .rev()
@@ -1761,7 +1729,11 @@ impl<'ctx> Codegen<'ctx> {
         if !self.async_results.is_empty() {
             return;
         }
-        if self.mutable_string_ownership_slot(name).is_some() {
+        // These two keep their ownership in a slot read at run time, and the
+        // assignment updates it there.
+        if self.mutable_string_ownership_slot(name).is_some()
+            || self.string_array_ownership_slot(name).is_some()
+        {
             return;
         }
         let owns_new_value = self
@@ -2051,11 +2023,20 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
+    /// Forgets which variant a union binding holds. An assignment inside a
+    /// block may not run, so what an outer scope knew is no longer certain once
+    /// the block ends, and the tag has to be read again.
     pub(super) fn clear_concrete_type(&mut self, name: &str) {
-        for scope in self.var_concrete_types.iter_mut().rev() {
-            if scope.remove(name).is_some() {
-                return;
-            }
+        for scope in &mut self.var_concrete_types {
+            scope.remove(name);
+        }
+    }
+
+    /// A loop may come back to its start after its body assigned a union, so
+    /// nothing known before the loop holds inside it.
+    pub(super) fn clear_concrete_types_assigned_in(&mut self, body: &[Stmt]) {
+        for (name, _) in tyrus_core::escape_analysis::closure_assigned_captures(&[], body) {
+            self.clear_concrete_type(&name);
         }
     }
 
@@ -2844,6 +2825,47 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    /// Moves every fixed-size stack slot to the entry block of its function.
+    ///
+    /// A slot reserved inside a loop takes new stack on each turn and gives it
+    /// back only when the function returns, so a long loop overflows the stack
+    /// in a build where LLVM does not promote the slot to a register. Every slot
+    /// is written before it is read, so turns can share it.
+    fn hoist_stack_slots(&self) {
+        let builder = self.context.create_builder();
+        for function in self.module.get_functions() {
+            let Some(entry) = function.get_first_basic_block() else {
+                continue;
+            };
+            let slots = function
+                .get_basic_block_iter()
+                .skip(1)
+                .flat_map(inkwell::basic_block::BasicBlock::get_instructions)
+                .filter(|instruction| {
+                    instruction.get_opcode() == inkwell::values::InstructionOpcode::Alloca
+                        && instruction
+                            .get_operand(0)
+                            .and_then(inkwell::values::Operand::value)
+                            .is_some_and(|count| {
+                                count.is_int_value() && count.into_int_value().is_const()
+                            })
+                })
+                .collect::<Vec<_>>();
+            for slot in slots {
+                let Some(first) = entry.get_first_instruction() else {
+                    break;
+                };
+                // Inserting renames the slot, so its name has to be handed back.
+                let name = slot
+                    .get_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                slot.remove_from_basic_block();
+                builder.position_before(&first);
+                builder.insert_instruction(&slot, name.as_deref());
+            }
+        }
+    }
+
     pub(crate) fn entry_alloca<T: inkwell::types::BasicType<'ctx>>(
         &self,
         ty: T,
@@ -3493,6 +3515,7 @@ impl<'ctx> Codegen<'ctx> {
             tyrus_core::escape_analysis::analyze_constant_global_arrays(program);
         self.checked_indexes = tyrus_core::bounds_check::analyze(program);
         self.confined_closures = tyrus_core::escape_analysis::analyze_confined_closures(program);
+        self.borrowed_bindings = tyrus_core::borrowed_bindings::analyze(program);
         for item in &program.items {
             if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
                 self.behavior_targets.insert(name.clone(), targets.clone());
@@ -3921,6 +3944,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_repl_cleanup(cleanup_name, cleanup_globals)?;
         }
 
+        self.hoist_stack_slots();
         self.module.verify().map_err(|error| {
             if std::env::var("TYRUS_DUMP_IR").is_ok() {
                 eprintln!("{}", self.module.print_to_string().to_string());

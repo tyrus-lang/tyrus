@@ -44,6 +44,28 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(right_slot, left_value)
             .map_err(|error| error.to_string())?;
+        // Each `string` carries a bit saying whether its binding releases it,
+        // and the bit has to follow the value.
+        if let (Some(left_bit), Some(right_bit)) = (
+            self.mutable_string_ownership_slot(left_name),
+            self.mutable_string_ownership_slot(right_name),
+        ) {
+            let bit_type = self.context.bool_type();
+            let left_owned = self
+                .builder
+                .build_load(bit_type, left_bit, "memory.swap.left.owned")
+                .map_err(|error| error.to_string())?;
+            let right_owned = self
+                .builder
+                .build_load(bit_type, right_bit, "memory.swap.right.owned")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(left_bit, right_owned)
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(right_bit, left_owned)
+                .map_err(|error| error.to_string())?;
+        }
         Ok(self.context.i8_type().const_zero().into())
     }
 

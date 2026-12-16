@@ -1,0 +1,112 @@
+// A binding read from something that changes while it is alive takes a value of
+// its own, and an assigned binding always owns what it holds: the source may be
+// a local of an inner block, an element that is replaced, or an array that a
+// loop is iterating. Nothing may be read after its release or released twice.
+
+interface Item {
+    name: string;
+    tags: string[];
+}
+
+const defaults: string[] = [`default-${1}`];
+
+const item = (round: i32): Item => {
+    return { name: `name-${round}`, tags: [`tag-${round}`] };
+};
+
+const pick = (fallback: Item, replace: boolean): string => {
+    let chosen: Item = fallback;
+    if (replace) {
+        chosen = item(9);
+    }
+    return chosen.name;
+};
+
+const firstThenPop = (items: &mut Item[]): usize => {
+    const first = items[0];
+    items.pop();
+    return first.name.length;
+};
+
+const globalAlias = (): usize => {
+    const alias = defaults;
+    return alias[0].length;
+};
+
+const main = (): void => {
+    let total: usize = 0;
+
+    for (let round = 0; round < 3; round++) {
+        let text: string = "static";
+        let list: string[] = [];
+        let object: Item = { name: "static", tags: [] };
+        let maybe: string?;
+        let either: string | i32 = 0;
+        let pair: [string, i32] = ["static", 0];
+        if (round >= 0) {
+            const innerText = `text-${round}`;
+            const innerList: string[] = [`list-${round}`];
+            const innerObject = item(round);
+            const innerMaybe = `maybe-${round}`;
+            const innerEither = `either-${round}`;
+            text = innerText;
+            list = innerList;
+            object = innerObject;
+            maybe = innerMaybe;
+            either = innerEither;
+            pair = [`pair-${round}`, round];
+        }
+        total += text.length + list[0].length + object.name.length;
+        total += (maybe ?? "none").length + pair[0].length;
+        if (either is string) {
+            const narrowed: string = either;
+            total += narrowed.length;
+        }
+
+        const before = text;
+        text = `after-${round}`;
+        total += before.length + text.length;
+
+        let items: Item[] = [item(round), item(round + 1)];
+        const first = items[0];
+        const found = items.find((candidate) => candidate.name.length > 0);
+        const [head] = items;
+        items[0] = { name: "static", tags: [] };
+        total += first.name.length + head.name.length + (found?.name ?? "").length;
+        total += firstThenPop(&mut items);
+
+        const rows: string[][] = [[`cell-${round}`]];
+        rows.find((row) => row.length > 0)?.push(`more-${round}`);
+        total += rows[0].length;
+
+        let words: string[] = [`word-${round}`, `term-${round}`];
+        for (const word of words) {
+            words.push(`copy of ${word}`);
+            total += word.length;
+        }
+        for (const word of words) {
+            words[0] = `first-${round}`;
+            total += word.length;
+        }
+
+        let left: string[] = [`left-${round}`];
+        let right: string[] = [`right-${round}`];
+        for (let turn = 0; turn < 3; turn++) {
+            const moved = left;
+            left = right;
+            right = moved;
+        }
+        total += left[0].length + right[0].length;
+
+        const unused = item(round);
+        if (round > 5) {
+            const taken = unused;
+            total += taken.name.length;
+        }
+
+        total += pick(object, true).length + pick(object, false).length;
+        total += globalAlias();
+    }
+
+    print(total);
+};

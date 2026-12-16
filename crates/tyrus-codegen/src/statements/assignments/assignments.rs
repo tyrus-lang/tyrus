@@ -96,16 +96,20 @@ impl<'ctx> Codegen<'ctx> {
                     }) && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         let val = self.emit_expr_as(value, &target_ty)?;
+                        let val = self.own_assigned_union(name, ptr, val, &target_ty)?;
                         self.builder.build_store(ptr, val).unwrap();
                         self.clear_concrete_type(name);
                     } else {
                         let (val, concrete) = self.build_union_value(variants, value, name)?;
+                        let val = self.own_assigned_union(name, ptr, val, &target_ty)?;
                         self.builder.build_store(ptr, val).unwrap();
+                        self.clear_concrete_type(name);
                         self.store_concrete_type(name, concrete);
                     }
+                    self.discard_owned_native_result();
                     return Ok(());
                 }
-                let val = match op {
+                let mut val = match op {
                     AssignOp::Assign => self.emit_expr_as(value, &target_ty)?,
                     AssignOp::AddAssign => self.emit_binop(
                         &BinOp::Add,
@@ -198,6 +202,7 @@ impl<'ctx> Codegen<'ctx> {
                             crate::ReleasePlan::Value,
                         );
                     }
+                    val = self.own_assigned_value(name, value, val, &target_ty)?;
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
                     self.prepare_conditionally_owned_assignment(name, ptr, &target_ty, val);
                 }

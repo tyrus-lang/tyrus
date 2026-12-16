@@ -27,6 +27,8 @@ Las llamadas de función pasan argumentos read-only sin consumir bindings comune
 
 ### Mover un campo
 
+Leer un elemento, como en `const first = items[0];`, no lo mueve fuera del array. El binding conserva el valor leído: reemplazar el elemento, eliminarlo o asignar un nuevo array a `items` después no cambia `first`. Un valor asignado a un binding declarado fuera del bloque actual también sigue siendo válido cuando el bloque termina.
+
 Asociar un campo non-Copy a un binding, como en `const path = current.pathname;`, mueve ese campo fuera de `current`. Los demás campos siguen siendo utilizables, pero `current` en su conjunto no: pasar `&current` o llamar a un método suyo después es `E0382`, que señala el uso y marca la expresión que movió el campo. Leer un campo en su lugar, como argumento de `print`, en una template string o como texto JSX, no lo mueve. Para mantener utilizable el valor completo, tome prestado el campo en lugar de moverlo; el editor lo ofrece como Quick Fix:
 
 <!-- @include: ../../.fragments/language/ownership/moving-a-field.md -->

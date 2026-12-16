@@ -194,6 +194,9 @@ pub struct Codegen<'ctx> {
     constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays,
     checked_indexes: tyrus_core::bounds_check::CheckedIndexes,
     confined_closures: tyrus_core::escape_analysis::ConfinedClosures,
+    /// The bindings and loops that cannot alias what they read, because it
+    /// changes while they are alive. See `core/value_ownership`.
+    borrowed_bindings: tyrus_core::borrowed_bindings::BorrowedBindings,
     confined_closure_pending: bool,
     closure_env_on_stack: bool,
     stack_array_pending: bool,
@@ -249,14 +252,6 @@ pub struct Codegen<'ctx> {
     native_layout_interfaces: HashSet<String>,
     enums: HashMap<String, ResolvedEnum>,
     arrow_fn_count: usize,
-    /// Depth of optional-chain lowering currently open.
-    ///
-    /// A `?.` call is emitted inside a conditional branch, while a scope's
-    /// cleanup runs after the branches rejoin. Recording ownership there
-    /// produced LLVM IR where the value did not dominate its own release, so
-    /// ownership is not tracked inside a chain: the value is left to leak
-    /// rather than emitting invalid code or freeing on a path that never ran.
-    optional_chain_depth: usize,
     main_block: Option<BasicBlock<'ctx>>,
     /// Set while a top-level destructuring statement is emitted into `main`:
     /// its bindings are module globals, read by every function of the module,

@@ -27,6 +27,8 @@ Function calls pass read-only arguments without consuming ordinary non-Copy call
 
 ### Moving a Field
 
+Reading an element, as in `const first = items[0];`, does not move it out of the array. The binding keeps the value it read: replacing the element, removing it or assigning a new array to `items` afterward does not change `first`. A value assigned to a binding declared outside the current block also stays valid after the block ends.
+
 Binding a non-Copy field, as in `const path = current.pathname;`, moves that field out of `current`. The other fields stay usable, but `current` as a whole does not: passing `&current` or calling a method on it afterward is `E0382`, which points at the use and labels the expression that moved the field. Reading a field in place, as an argument to `print`, in a template string, or as JSX text, does not move it. To keep the whole value usable, borrow the field instead of moving it; the editor offers this as a Quick Fix:
 
 <!-- @include: ../.fragments/language/ownership/moving-a-field.md -->

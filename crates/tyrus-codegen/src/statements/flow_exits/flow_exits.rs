@@ -277,7 +277,11 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_alloca(self.llvm_type(expected), "owned.return")
                                 .unwrap();
-                            self.emit_async_clone_value_into(slot, val, expected)?;
+                            if self.returns_whole_collection(e, val, expected)? {
+                                self.builder.build_store(slot, val).unwrap();
+                            } else {
+                                self.emit_async_clone_value_into(slot, val, expected)?;
+                            }
                             let owned = self
                                 .builder
                                 .build_load(self.llvm_type(expected), slot, "owned.return.value")

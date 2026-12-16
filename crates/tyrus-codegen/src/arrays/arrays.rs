@@ -193,10 +193,8 @@ impl<'ctx> Codegen<'ctx> {
         // Nothing is left unfixed by stopping here. The corrupting shape put
         // inside an `async` function reports zero bytes and no invalid free,
         // because the frame's drop glue, not the plan recorded here, is what
-        // releases an async local. An optional chain is excluded for the
-        // plainer reason that `record_owned_native_result_with` discards a
-        // registration made inside one, so the clone would own nothing.
-        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
+        // releases an async local.
+        if !self.async_results.is_empty() {
             return false;
         }
         self.async_owned_value_supported(&resolved)
@@ -590,8 +588,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         // The literal claims its elements only where the claim is recorded: a
         // clone nobody is told about would leak.
-        let records_ownership = self.optional_chain_depth == 0
-            && (self.async_results.is_empty() || self.async_temporaries_tracked > 0);
+        let records_ownership = self.async_results.is_empty() || self.async_temporaries_tracked > 0;
         let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
         let owns_elements = records_ownership && self.array_owns_elements(element);
         // A string array spreads clones even where nothing records the claim:

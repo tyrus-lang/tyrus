@@ -98,6 +98,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn emit_for_of(
         &mut self,
+        span: tyrus_core::span::Span,
         name: &str,
         iterable: &Expr,
         body: &[Stmt],
@@ -117,6 +118,7 @@ impl<'ctx> Codegen<'ctx> {
                 slice.data,
                 slice.element_llvm,
                 slice.element_type,
+                false,
                 slice.length,
                 body,
                 fn_val,
@@ -152,7 +154,10 @@ impl<'ctx> Codegen<'ctx> {
                     ));
                 };
                 let element_type = self.resolve_type(element);
-                let array = self.emit_expr(iterable)?.into_struct_value();
+                let array = self.emit_expr(iterable)?;
+                let array = self
+                    .own_iterated_array(span, array, &array_type)?
+                    .into_struct_value();
                 (array, element_type, array_type.clone(), false)
             };
         let release_plan = if always_owned {
@@ -176,8 +181,18 @@ impl<'ctx> Codegen<'ctx> {
             self.for_of_iterable_cleanups
                 .push((array.into(), release_type.clone(), plan));
         }
-        let result =
-            self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val);
+        let owns_element =
+            release_plan.is_none() && self.iteration_owns_element(span, &element_type);
+        let result = self.emit_for_of_indexed(
+            name,
+            data,
+            element_llvm,
+            element_type,
+            owns_element,
+            length,
+            body,
+            fn_val,
+        );
         if release_plan.is_some() {
             self.for_of_iterable_cleanups.pop();
         }
@@ -195,6 +210,7 @@ impl<'ctx> Codegen<'ctx> {
         data: PointerValue<'ctx>,
         element_llvm: BasicTypeEnum<'ctx>,
         element_type: Type,
+        owns_element: bool,
         length: IntValue<'ctx>,
         body: &[Stmt],
         fn_val: FunctionValue<'ctx>,
@@ -246,8 +262,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(element_llvm, element_slot, name)
             .map_err(|error| error.to_string())?;
         let local = self.builder.build_alloca(element_llvm, name).unwrap();
-        self.builder.build_store(local, element_value).unwrap();
+        if owns_element {
+            self.emit_async_clone_value_into(local, element_value, &element_type)?;
+        } else {
+            self.builder.build_store(local, element_value).unwrap();
+        }
         self.store_var(name, local, element_type);
+        if owns_element {
+            self.mark_owned_synchronous_value(name);
+        }
         self.push_loop_control(update_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {

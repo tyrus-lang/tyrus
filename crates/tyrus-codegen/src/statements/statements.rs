@@ -124,6 +124,14 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
+        if let StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } = stmt.kind()
+        {
+            self.clear_concrete_types_assigned_in(body);
+        }
         match stmt.kind() {
             StmtKind::Defer { kind, body, .. } => {
                 if !self.async_results.is_empty() {
@@ -161,7 +169,7 @@ impl<'ctx> Codegen<'ctx> {
                 iterable,
                 body,
                 ..
-            } => self.emit_for_of(name, iterable, body, fn_val),
+            } => self.emit_for_of(stmt.span, name, iterable, body, fn_val),
 
             StmtKind::ForIn { name, object, body } => self.emit_for_in(name, object, body, fn_val),
             StmtKind::ArrayDestructure { .. } | StmtKind::ObjectDestructure { .. } => {

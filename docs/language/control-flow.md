@@ -53,6 +53,8 @@ Use `for...of` for arrays and iterable runtime values. The binding may destructu
 
 <!-- @include: ../.fragments/language/control-flow/for-of-range.md -->
 
+The loop may change the array it iterates. Adding, removing or reordering elements, or assigning a new array to the binding, does not affect the elements the loop visits, which are the ones present when it started. Replacing an element that was not visited yet, as in `items[2] = value`, is seen when the loop reaches it.
+
 ## for...in
 
 <!-- @include: ../.fragments/language/control-flow/for-in.md -->

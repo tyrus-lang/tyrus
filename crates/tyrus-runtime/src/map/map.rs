@@ -16,6 +16,20 @@ unsafe extern "C" {
     fn free(pointer: *mut c_void);
 }
 
+/// Writes a copy of its own of the value at the second address to the first.
+/// It reads the whole value before writing, so both may be the same address.
+pub type CloneValue = unsafe extern "C" fn(*mut u8, *const u8);
+/// Releases what the value at the address owns, leaving the bytes themselves.
+pub type DropValue = unsafe extern "C" fn(*mut u8);
+
+/// How a map copies and releases a value that owns allocations. A map without
+/// it stores plain bytes, which is right for numbers, booleans and enums.
+#[derive(Clone, Copy)]
+struct ValueGlue {
+    clone: CloneValue,
+    drop: DropValue,
+}
+
 pub struct TyrusMap {
     values: HashMap<Vec<u8>, Vec<u8>>,
     order: Vec<Vec<u8>>,
@@ -23,9 +37,33 @@ pub struct TyrusMap {
     key_kind: i32,
     value_size: usize,
     grouped_element_size: Option<usize>,
+    value_glue: Option<ValueGlue>,
 }
 
 impl TyrusMap {
+    /// Releases a value that has already left the map. The stored bytes have no
+    /// alignment of their own and the glue loads typed values, so it works on
+    /// an aligned copy.
+    unsafe fn release_value(&self, bytes: &[u8]) {
+        let Some(glue) = self.value_glue else {
+            return;
+        };
+        let mut aligned = vec![0u128; bytes.len().div_ceil(size_of::<u128>())];
+        unsafe {
+            let slot = aligned.as_mut_ptr().cast::<u8>();
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot, bytes.len());
+            (glue.drop)(slot);
+        }
+    }
+
+    /// Turns the bytes just copied to `slot` from the map into a value the
+    /// reader owns, leaving the stored one to the map.
+    unsafe fn own_copied_value(&self, slot: *mut u8) {
+        if let Some(glue) = self.value_glue {
+            unsafe { (glue.clone)(slot, slot) };
+        }
+    }
+
     unsafe fn canonical_key(&self, key: *const u8) -> Option<Vec<u8>> {
         unsafe {
             if key.is_null() {
@@ -113,6 +151,7 @@ pub extern "C" fn tyrus_map_new(
         key_kind,
         value_size,
         grouped_element_size: None,
+        value_glue: None,
     }))
 }
 
@@ -129,6 +168,52 @@ pub extern "C" fn tyrus_map_new_grouped(
         key_kind,
         value_size: std::mem::size_of::<TyrusArray>(),
         grouped_element_size: Some(element_size),
+        value_glue: None,
+    }))
+}
+
+/// Makes the map own its values: an inserted value moves into it, and the map
+/// releases the value when it is replaced, deleted or freed with the map.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_map_own_values(
+    map: *mut TyrusMap,
+    clone: CloneValue,
+    drop: DropValue,
+) {
+    if let Some(map) = unsafe { map.as_mut() } {
+        map.value_glue = Some(ValueGlue { clone, drop });
+    }
+}
+
+/// A second map with the same entries, each value copied.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_map_clone(map: *const TyrusMap) -> *mut TyrusMap {
+    let Some(map) = (unsafe { map.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    let mut values = HashMap::with_capacity(map.values.len());
+    for (key, bytes) in &map.values {
+        let copied = if map.value_glue.is_some() {
+            let mut aligned = vec![0u128; bytes.len().div_ceil(size_of::<u128>())];
+            unsafe {
+                let slot = aligned.as_mut_ptr().cast::<u8>();
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot, bytes.len());
+                map.own_copied_value(slot);
+                std::slice::from_raw_parts(slot, bytes.len()).to_vec()
+            }
+        } else {
+            bytes.clone()
+        };
+        values.insert(key.clone(), copied);
+    }
+    Box::into_raw(Box::new(TyrusMap {
+        values,
+        order: map.order.clone(),
+        key_size: map.key_size,
+        key_kind: map.key_kind,
+        value_size: map.value_size,
+        grouped_element_size: map.grouped_element_size,
+        value_glue: map.value_glue,
     }))
 }
 
@@ -170,8 +255,9 @@ pub unsafe extern "C" fn tyrus_map_insert(map: *mut TyrusMap, key: *const u8, va
             return;
         };
         let bytes = std::slice::from_raw_parts(value, map.value_size).to_vec();
-        if map.values.insert(key.clone(), bytes).is_none() {
-            map.order.push(key);
+        match map.values.insert(key.clone(), bytes) {
+            Some(previous) => map.release_value(&previous),
+            None => map.order.push(key),
         }
     }
 }
@@ -224,6 +310,7 @@ pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> 
             return ptr::null_mut();
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage, map.value_size);
+        map.own_copied_value(storage);
         storage
     }
 }
@@ -250,12 +337,12 @@ pub unsafe extern "C" fn tyrus_map_delete(map: *mut TyrusMap, key: *const u8) ->
         let Some(key) = map.canonical_key(key) else {
             return false;
         };
-        if map.values.remove(&key).is_some() {
-            map.order.retain(|entry| entry != &key);
-            true
-        } else {
-            false
-        }
+        let Some(removed) = map.values.remove(&key) else {
+            return false;
+        };
+        map.order.retain(|entry| entry != &key);
+        map.release_value(&removed);
+        true
     }
 }
 
@@ -287,6 +374,13 @@ pub unsafe extern "C" fn tyrus_map_values(map: *const TyrusMap, output: *mut Tyr
             map.value_size,
             false,
         );
+        if map.value_glue.is_some()
+            && let Some(output) = output.as_ref()
+        {
+            for index in 0..output.length {
+                map.own_copied_value(output.data.cast::<u8>().add(index * map.value_size));
+            }
+        }
     }
 }
 
@@ -294,7 +388,12 @@ pub unsafe extern "C" fn tyrus_map_values(map: *const TyrusMap, output: *mut Tyr
 pub unsafe extern "C" fn tyrus_map_free(map: *mut TyrusMap) {
     unsafe {
         if !map.is_null() {
-            drop(Box::from_raw(map));
+            let map = Box::from_raw(map);
+            if map.value_glue.is_some() {
+                for bytes in map.values.values() {
+                    map.release_value(bytes);
+                }
+            }
         }
     }
 }
@@ -369,6 +468,65 @@ mod tests {
                 (&present_ptr as *const TyrusString).cast()
             ));
             tyrus_map_free(map);
+        }
+    }
+
+    thread_local! {
+        static LIVE_VALUES: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
+
+    fn counted(value: i32) -> *mut i32 {
+        LIVE_VALUES.with(|live| live.set(live.get() + 1));
+        Box::into_raw(Box::new(value))
+    }
+
+    unsafe extern "C" fn clone_counted(destination: *mut u8, source: *const u8) {
+        unsafe {
+            let copied = counted(**source.cast::<*mut i32>());
+            destination.cast::<*mut i32>().write(copied);
+        }
+    }
+
+    unsafe extern "C" fn drop_counted(slot: *mut u8) {
+        LIVE_VALUES.with(|live| live.set(live.get() - 1));
+        unsafe { drop(Box::from_raw(*slot.cast::<*mut i32>())) };
+    }
+
+    #[test]
+    fn owned_values_are_copied_out_and_released_once() {
+        unsafe {
+            let key = |value: &i32| ptr::from_ref(value).cast::<u8>();
+            let map = tyrus_map_new(size_of::<i32>(), 0, size_of::<*mut i32>());
+            tyrus_map_own_values(map, clone_counted, drop_counted);
+            for (name, value) in [(1, 10), (2, 20), (1, 11)] {
+                let value = counted(value);
+                tyrus_map_insert(map, key(&name), ptr::from_ref(&value).cast());
+            }
+            assert_eq!(LIVE_VALUES.with(std::cell::Cell::get), 2);
+
+            let copied = tyrus_map_clone(map);
+            assert_eq!(LIVE_VALUES.with(std::cell::Cell::get), 4);
+
+            let read = tyrus_map_get(map, key(&1));
+            assert!(tyrus_map_delete(map, key(&1)));
+            assert_eq!(**read.cast::<*mut i32>(), 11);
+            drop_counted(read);
+            free_value(read);
+
+            let mut values = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            tyrus_map_values(copied, &mut values);
+            tyrus_map_free(copied);
+            tyrus_map_free(map);
+            let slots = values.data.cast::<*mut i32>();
+            assert_eq!((**slots, **slots.add(1)), (11, 20));
+            drop_counted(slots.cast());
+            drop_counted(slots.add(1).cast());
+            libc::free(values.data.cast());
+            assert_eq!(LIVE_VALUES.with(std::cell::Cell::get), 0);
         }
     }
 

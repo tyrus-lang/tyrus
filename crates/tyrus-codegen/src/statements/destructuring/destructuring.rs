@@ -136,6 +136,11 @@ impl<'ctx> Codegen<'ctx> {
         stmt: &Stmt,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
+        // A part read from something that changes while the binding is alive
+        // cannot alias it, as in a plain declaration.
+        let source_changes = self.async_results.is_empty()
+            && (self.borrowed_bindings.source_changes(stmt.span)
+                || self.borrowed_bindings.binding_changes(stmt.span));
         match stmt.kind() {
             StmtKind::ArrayDestructure {
                 mutable: _,
@@ -186,14 +191,24 @@ impl<'ctx> Codegen<'ctx> {
                             self.destructure_binding_slot(fn_val, &binding.name, &resolved_ty)?;
                         // A frame-owned element comes from a temporary tuple,
                         // which nothing else owns: the slot takes it over.
-                        self.builder.build_store(slot, value).unwrap();
+                        let clones_element = source_changes
+                            && !tuple_owned
+                            && !self.is_copy_for_async(&resolved_ty)
+                            && self.async_owned_value_supported(&resolved_ty);
+                        if clones_element {
+                            self.emit_async_clone_value_into(slot, value, &resolved_ty)?;
+                        } else {
+                            self.builder.build_store(slot, value).unwrap();
+                        }
                         self.store_var(&binding.name, slot, resolved_ty.clone());
                         if index == 0 && is_resource_call {
                             self.store_resource_var(&binding.name);
                         }
                         if self.async_frame_owns_value(&binding.name) {
                             self.mark_async_frame_value_initialized(&binding.name, true);
-                        } else if tuple_owned && self.async_owned_value_supported(&resolved_ty) {
+                        } else if clones_element
+                            || (tuple_owned && self.async_owned_value_supported(&resolved_ty))
+                        {
                             self.mark_owned_synchronous_value(&binding.name);
                         }
                     }
@@ -211,7 +226,7 @@ impl<'ctx> Codegen<'ctx> {
                 // as a whole, its elements included, so a binding cannot keep
                 // pointing into it: each one takes a clone it owns instead.
                 let array_plan = self.take_owned_native_result(array_value);
-                let clones_elements = array_plan.is_some()
+                let clones_elements = (array_plan.is_some() || source_changes)
                     && self.async_results.is_empty()
                     && !resolved_element.is_copy()
                     && self.async_owned_value_supported(&resolved_element);
@@ -325,7 +340,7 @@ impl<'ctx> Codegen<'ctx> {
                     let resolved_ty = self.resolve_type(&field_ty);
                     let alloca =
                         self.destructure_binding_slot(fn_val, &binding.name, &resolved_ty)?;
-                    let clones_field = object_plan.is_some()
+                    let clones_field = (object_plan.is_some() || source_changes)
                         && self.async_results.is_empty()
                         && !resolved_ty.is_copy()
                         && self.async_owned_value_supported(&resolved_ty);

@@ -454,12 +454,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn async_frame_object(&self, ty: &Type) -> bool {
-        self.async_object_fields(ty).is_some_and(|fields| {
-            fields.iter().all(|field| {
-                let field_type = self.resolve_type(&field_storage_type(field));
-                self.is_copy_for_async(&field_type) || self.async_owned_value_supported(&field_type)
-            })
-        })
+        self.async_object_fields(ty).is_some() && self.async_owned_value_supported(ty)
     }
 
     pub(super) fn emit_async_frame_drop(

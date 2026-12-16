@@ -53,6 +53,8 @@ Use `for...of` para arrays e valores iteráveis de runtime. O binding pode deses
 
 <!-- @include: ../../.fragments/language/control-flow/for-of-range.md -->
 
+O laço pode alterar o array que percorre. Adicionar, remover ou reordenar elementos, ou atribuir um novo array ao binding, não afeta os elementos visitados, que são os presentes quando o laço começou. Substituir um elemento ainda não visitado, como em `items[2] = value`, é percebido quando o laço chega a ele.
+
 
 ## for...in
 

@@ -71,7 +71,10 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         alloca
                     };
-                    self.store_var(name, alloca, resolved);
+                    self.store_var(name, alloca, resolved.clone());
+                    if matches!(transparent_codegen_type(&resolved), Type::Optional(_)) {
+                        self.own_unassigned_optional(name, &resolved);
+                    }
                     return Ok(());
                 };
                 let ty = match index_hint {
@@ -108,6 +111,8 @@ impl<'ctx> Codegen<'ctx> {
                         let (val, concrete) = self.build_union_value(&variants, value, name)?;
                         (val, Some(concrete))
                     };
+                    let (val, owns_copy) =
+                        self.own_declared_value(stmt.span, name, value, val, &ty)?;
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
@@ -119,6 +124,12 @@ impl<'ctx> Codegen<'ctx> {
                         self.mark_owned_synchronous_value(name);
                     } else {
                         self.builder.build_store(alloca, val).unwrap();
+                        if let ExprKind::Ident(source) = value.kind()
+                            && !owns_copy
+                            && self.binding_has_type(source, &ty)
+                        {
+                            self.transfer_owned_binding(source, name)?;
+                        }
                         self.transfer_owned_native_result(name, val);
                         self.transfer_conditionally_owned_result(name, val);
                     }
@@ -136,6 +147,12 @@ impl<'ctx> Codegen<'ctx> {
                     let val = self.emit_expr_as(value, &ty)?;
                     let val = self.copy_field_read_through_reference(name, value, val, &ty)?;
                     self.take_field_moved_by_declaration(name, value, val, &ty)?;
+                    let optional = matches!(transparent_codegen_type(&ty), Type::Optional(_));
+                    let (mut val, mut owns_copy) = if optional {
+                        (val, false)
+                    } else {
+                        self.own_declared_value(stmt.span, name, value, val, &ty)?
+                    };
                     if *mutable
                         && matches!(transparent_codegen_type(&ty), Type::Str)
                         && self.async_results.is_empty()
@@ -288,6 +305,10 @@ impl<'ctx> Codegen<'ctx> {
                             crate::ReleasePlan::Value,
                         );
                     }
+                    if optional {
+                        (val, owns_copy) =
+                            self.own_declared_value(stmt.span, name, value, val, &ty)?;
+                    }
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
                         let moved_from_awaited_result = matches!(value.kind(),
@@ -368,8 +389,11 @@ impl<'ctx> Codegen<'ctx> {
                         // clone into the destination rather than move, so there
                         // the source still owns its own copy and must keep its
                         // release.
-                        if let ExprKind::Ident(source) = value.kind() {
-                            self.transfer_owned_binding(source, name);
+                        if let ExprKind::Ident(source) = value.kind()
+                            && !owns_copy
+                            && self.binding_has_type(source, &ty)
+                        {
+                            self.transfer_owned_binding(source, name)?;
                         }
                     }
                     if !nested_owned {

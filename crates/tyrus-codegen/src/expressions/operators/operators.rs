@@ -640,12 +640,10 @@ impl<'ctx> Codegen<'ctx> {
         };
         let left_plan = self.take_owned_native_result(left_value);
         // A removal records whether the element it boxed left its array for
-        // good, so its plan says whether the payload is this expression's.
+        // good, and a map lookup boxes a copy, so the plan says whether the
+        // payload is this expression's.
         let present_payload_is_provably_owned = present_payload_is_provably_owned
-            || (owned_result
-                && matches!(left_plan, Some(crate::ReleasePlan::Deep))
-                && matches!(left.kind(), ExprKind::MethodCall { method, .. }
-                    if matches!(method.as_str(), "pop" | "shift")));
+            || (owned_result && matches!(left_plan, Some(crate::ReleasePlan::Deep)));
         let owns_left_box = left_plan.is_some() || async_fresh_box;
         let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
         let function = self

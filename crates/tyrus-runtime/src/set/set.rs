@@ -149,6 +149,19 @@ pub unsafe extern "C" fn tyrus_set_values(set: *const TyrusSet, output: *mut Tyr
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_set_clone(set: *const TyrusSet) -> *mut TyrusSet {
+    let Some(set) = (unsafe { set.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    Box::into_raw(Box::new(TyrusSet {
+        members: set.members.clone(),
+        order: set.order.clone(),
+        elem_size: set.elem_size,
+        kind: set.kind,
+    }))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_set_free(set: *mut TyrusSet) {
     unsafe {
         if !set.is_null() {

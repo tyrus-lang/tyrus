@@ -1,0 +1,68 @@
+// A `Map` owns its values: each one is copied on the way in and on the way
+// out, and released when it is replaced, deleted or freed with the map. The
+// values here are strings, arrays, objects, optionals, nested collections and
+// an interface that reaches itself through a map.
+
+interface Item {
+    name: string;
+    tags: string[];
+}
+
+interface Node {
+    name: string;
+    next?: Node;
+    children: Map<string, Node>;
+}
+
+const build = (round: i32): Map<string, string> => {
+    const labels: Map<string, string> = Map<string, string>();
+    const label = `label-${round}`;
+    labels.set("label", label);
+    return labels;
+};
+
+const main = (): void => {
+    let total: usize = 0;
+
+    for (let round = 0; round < 3; round++) {
+        const labels = build(round);
+        labels.set("label", `renamed-${round}`);
+        const kept = labels.get("label");
+        labels.delete("label");
+        total += (kept ?? "").length;
+        total += labels.getOrInsert("other", `other-${round}`).length;
+        total += labels.getOrInsert("other", `unused-${round}`).length;
+        for (const value of labels.values()) {
+            total += value.length;
+        }
+
+        const items: Map<string, Item> = Map<string, Item>();
+        items.set("first", { name: `name-${round}`, tags: [`tag-${round}`] });
+        for (const [key, item] of items) {
+            total += key.length + item.name.length + item.tags.length;
+        }
+        total += (items.get("first")?.name ?? "none").length;
+
+        const groups: Map<string, string[]> = Map<string, string[]>();
+        groups.set("all", [`one-${round}`]);
+        groups.get("all")?.push(`two-${round}`);
+        total += (groups.get("all") ?? []).length;
+
+        const nested: Map<string, Map<string, string>> = Map<string, Map<string, string>>();
+        nested.set("labels", build(round));
+        total += (nested.get("labels")?.get("label") ?? "none").length;
+
+        const started = Map([["a", `first-${round}`], ["b", `second-${round}`]]);
+        for (const [key, value] of started) {
+            total += key.length + value.length;
+        }
+
+        const leaf: Node = { name: `leaf-${round}`, children: Map<string, Node>() };
+        const root: Node = { name: `root-${round}`, next: leaf, children: Map<string, Node>() };
+        root.children.set("root", { name: `child-${round}`, children: Map<string, Node>() });
+        total += (root.next?.name ?? "none").length;
+        total += (root.children.get("root")?.name ?? "none").length;
+    }
+
+    print(total);
+};

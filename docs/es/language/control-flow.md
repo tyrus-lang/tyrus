@@ -53,6 +53,8 @@ Usa `for...of` para arrays y valores iterables de runtime. El binding puede dese
 
 <!-- @include: ../../.fragments/language/control-flow/for-of-range.md -->
 
+El bucle puede cambiar el array que recorre. Agregar, eliminar o reordenar elementos, o asignar un nuevo array al binding, no afecta a los elementos visitados, que son los presentes cuando el bucle empezó. Reemplazar un elemento todavía no visitado, como en `items[2] = value`, se refleja cuando el bucle llega a él.
+
 
 ## for...in
 

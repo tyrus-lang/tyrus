@@ -382,27 +382,10 @@ impl<'ctx> Codegen<'ctx> {
         let absent_block = self.builder.get_insert_block().unwrap();
 
         self.builder.position_at_end(present);
-        let receiver_value = self
-            .builder
-            .build_load(
-                self.llvm_type(&receiver_type),
-                receiver,
-                "optional.field.receiver",
-            )
-            .unwrap();
-        let receiver_slot = self
-            .entry_alloca(
-                self.llvm_type(&receiver_type),
-                "optional.field.receiver.slot",
-            )
-            .unwrap();
-        self.builder
-            .build_store(receiver_slot, receiver_value)
-            .unwrap();
         let temporary = format!("__tyrus_optional_receiver_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
         self.push_scope();
-        self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
+        self.store_var(&temporary, receiver, (*receiver_type).clone());
         let result = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
             object: Box::new(Expr::synthetic(ExprKind::Ident(temporary))),
             field: field.to_string(),
@@ -494,7 +477,12 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
-        let receiver = self.emit_expr(object)?.into_pointer_value();
+        let mut receiver = self.emit_expr(object)?;
+        if tyrus_core::type_checker::is_mutating_method(method) {
+            let optional = Type::Optional(receiver_type.clone());
+            receiver = self.own_mutated_receiver(object, receiver, &optional)?;
+        }
+        let receiver = receiver.into_pointer_value();
         let is_null = self
             .builder
             .build_is_null(receiver, "optional.is_null")
@@ -522,34 +510,70 @@ impl<'ctx> Codegen<'ctx> {
         let absent_block = self.builder.get_insert_block().unwrap();
 
         self.builder.position_at_end(present);
-        let receiver_value = self
-            .builder
-            .build_load(
-                self.llvm_type(&receiver_type),
-                receiver,
-                "optional.receiver",
-            )
-            .unwrap();
-        let receiver_slot = self
-            .entry_alloca(self.llvm_type(&receiver_type), "optional.receiver.slot")
-            .unwrap();
-        self.builder
-            .build_store(receiver_slot, receiver_value)
-            .unwrap();
         let temporary = format!("__tyrus_optional_receiver_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
         self.push_scope();
-        self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
-        self.optional_chain_depth += 1;
-        let result = self.emit_method_call(
-            &Expr::synthetic(ExprKind::Ident(temporary)),
-            method,
-            &[],
-            args,
-        );
-        self.optional_chain_depth -= 1;
-        let result = result?;
+        // The method works on the value in its box. On a copy, a `push` that
+        // reallocates would leave the box naming the freed buffer.
+        self.store_var(&temporary, receiver, (*receiver_type).clone());
+        // The box owns what a mutating method works on, and `pop` asks the
+        // binding whether the element it removes leaves with its value.
+        let mutates = tyrus_core::type_checker::is_mutating_method(method);
+        if mutates && self.async_owned_value_supported(&receiver_type) {
+            self.mark_owned_synchronous_value(&temporary);
+        }
+        let receiver_name = Expr::synthetic(ExprKind::Ident(temporary.clone()));
+        let method_result = Type::Optional(result_type.clone());
+        // A method that already answers with a `T?` gave back the box. Putting
+        // it in another one would make the reader take the inner pointer for
+        // the value.
+        let returns_optional = self
+            .expr_type_hint(&Expr::synthetic(ExprKind::MethodCall {
+                object: Box::new(receiver_name.clone()),
+                method: method.to_string(),
+                method_span: tyrus_core::span::Span::default(),
+                type_args: Vec::new(),
+                args: args.to_vec(),
+            }))
+            .is_some_and(|ty| {
+                matches!(
+                    transparent_codegen_type(&self.resolve_type(&ty)),
+                    Type::Optional(_)
+                )
+            });
+        let pending = self.pending_owned_native_results.len();
+        let conditional = self.pending_conditionally_owned_results.len();
+        if returns_optional {
+            let boxed = self.emit_method_call(&receiver_name, method, &[], args)?;
+            let boxed = self.own_method_box(pending, boxed, &method_result)?;
+            self.dispose_owned_native_binding(&temporary);
+            self.pop_scope();
+            self.builder.build_unconditional_branch(merge).unwrap();
+            let present_block = self.builder.get_insert_block().unwrap();
+            self.builder.position_at_end(merge);
+            let phi = self
+                .builder
+                .build_phi(null_result.get_type(), "optional.result")
+                .unwrap();
+            phi.add_incoming(&[(&null_result, absent_block), (&boxed, present_block)]);
+            self.record_owned_native_result(phi.as_basic_value(), method_result);
+            return Ok(phi.as_basic_value());
+        }
+        let mut result = self.emit_method_call(&receiver_name, method, &[], args)?;
+        self.settle_method_temporaries(pending, result);
+        self.pending_conditionally_owned_results
+            .truncate(conditional);
+        self.dispose_owned_native_binding(&temporary);
         self.pop_scope();
+        // `set`, `add` and the in-place array methods answer with the receiver,
+        // which its own box still releases.
+        if matches!(
+            method,
+            "set" | "add" | "sort" | "sortBy" | "reverse" | "rotate" | "fill" | "copyWithin"
+        ) && let Some(copied) = self.emit_owned_object_field_clone(result, &result_type)?
+        {
+            result = copied;
+        }
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = self

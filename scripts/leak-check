@@ -155,9 +155,14 @@ measure() {
     # case that exits nonzero on purpose says so with a
     # `// leak-check: expected exit status N` line. NUL bytes are dropped from
     # the captured output, which bash would otherwise warn about and discard.
+    # Freed memory is filled with zeroes because a `string` counts its references
+    # in the runtime, which is not instrumented: ASan does not see a count
+    # dropped twice. The runtime refuses to touch a count of zero in this build,
+    # so a `string` released or shared after its release aborts the case.
+    local freed_is_zero="max_free_fill_size=4096:free_fill_byte=0"
     local stdout status expected_status
     stdout="$(cd "${root}" &&
-        ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 "${program}" 2>/dev/null |
+        ASAN_OPTIONS="detect_leaks=0:detect_stack_use_after_return=1:${freed_is_zero}" "${program}" 2>/dev/null |
         tr -d '\000'
         exit "${PIPESTATUS[0]}")"
     status=$?
@@ -177,7 +182,7 @@ measure() {
     local report
     if [[ ${backend} == "asan" ]]; then
         report="$(cd "${root}" &&
-            ASAN_OPTIONS=detect_leaks=1:exitcode=0:detect_stack_use_after_return=1 \
+            ASAN_OPTIONS="detect_leaks=1:exitcode=0:detect_stack_use_after_return=1:${freed_is_zero}" \
                 "${program}" 2>&1 >/dev/null)"
     else
         report="$(cd "${root}" &&
