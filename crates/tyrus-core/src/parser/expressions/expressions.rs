@@ -70,7 +70,9 @@ impl Parser {
         if matches!(self.peek(), Some(Token::Ident(name)) if name == "Set" || name == "Map")
             && matches!(self.peek2(), Some(Token::Lt | Token::LParen))
         {
-            return self.parse_collection_constructor();
+            let stop_before_try = std::mem::take(&mut self.await_operand);
+            let collection = self.parse_collection_constructor()?;
+            return self.parse_postfix_chain(collection, __start, stop_before_try);
         }
 
         if matches!(self.peek(), Some(Token::Ampersand)) {

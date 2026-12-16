@@ -106,6 +106,9 @@ impl Codegen<'_> {
                         Some(_) if *mutable => AsyncLocalStorage::TrackedStringArray,
                         Some(1) => AsyncLocalStorage::StaticStringArray,
                         Some(2) => AsyncLocalStorage::OwnedStringArray,
+                        // Any other producer, such as `map.values()`: the
+                        // declaration stores an array of its own.
+                        None if !*mutable && value.is_some() => AsyncLocalStorage::OwnedValue,
                         _ => AsyncLocalStorage::None,
                     }
                 } else if !*mutable
@@ -121,6 +124,10 @@ impl Codegen<'_> {
                 {
                     AsyncLocalStorage::None
                 } else if ((!*mutable
+                    || matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Map(_, _) | Type::Set(_)
+                    )
                     || async_frame_ownable_shape(transparent_codegen_type(&resolved)))
                     && value
                         .as_ref()

@@ -2853,8 +2853,14 @@ pub(super) fn infer_generic_types(
         (Type::Array(expected), Some(Type::Array(actual)))
         | (Type::Ref(expected), Some(Type::Ref(actual)))
         | (Type::MutRef(expected), Some(Type::MutRef(actual)))
+        | (Type::Readonly(expected), Some(Type::Readonly(actual)))
+        | (Type::Set(expected), Some(Type::Set(actual)))
         | (Type::Optional(expected), Some(Type::Optional(actual))) => {
             infer_generic_types(expected, &ValueType::Known(*actual), substitutions);
+        }
+        (Type::Map(expected_key, expected_value), Some(Type::Map(key, value))) => {
+            infer_generic_types(expected_key, &ValueType::Known(*key), substitutions);
+            infer_generic_types(expected_value, &ValueType::Known(*value), substitutions);
         }
         (Type::Array(expected), Some(Type::Tuple(actual))) => {
             for actual in actual {
@@ -2960,51 +2966,17 @@ pub(super) fn jwt_claim_field_type_supported(ty: &Type) -> bool {
     )
 }
 
-pub(super) fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
-    match ty {
-        Type::Generic(name) => substitutions
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| ty.clone()),
-        Type::Array(inner) => Type::Array(Box::new(substitute_generics(inner, substitutions))),
-        Type::Tuple(elements) => Type::Tuple(
-            elements
-                .iter()
-                .map(|element| substitute_generics(element, substitutions))
-                .collect(),
-        ),
-        Type::Ref(inner) => Type::Ref(Box::new(substitute_generics(inner, substitutions))),
-        Type::MutRef(inner) => Type::MutRef(Box::new(substitute_generics(inner, substitutions))),
-        Type::Optional(inner) => {
-            Type::Optional(Box::new(substitute_generics(inner, substitutions)))
-        }
-        Type::Result { success, error } => Type::Result {
-            success: Box::new(substitute_generics(success, substitutions)),
-            error: Box::new(substitute_generics(error, substitutions)),
-        },
-        Type::Function { params, ret } => Type::Function {
-            params: params
-                .iter()
-                .map(|param| substitute_generics(param, substitutions))
-                .collect(),
-            ret: Box::new(substitute_generics(ret, substitutions)),
-        },
-        Type::Apply { name, args } => Type::Apply {
-            name: name.clone(),
-            args: args
-                .iter()
-                .map(|argument| substitute_generics(argument, substitutions))
-                .collect(),
-        },
-        _ => ty.clone(),
-    }
-}
-
 pub(super) fn contains_unresolved_generic(ty: &Type) -> bool {
     match ty {
         Type::Generic(_) => true,
-        Type::Array(inner) | Type::Ref(inner) | Type::MutRef(inner) | Type::Optional(inner) => {
-            contains_unresolved_generic(inner)
+        Type::Array(inner)
+        | Type::Readonly(inner)
+        | Type::Set(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::Optional(inner) => contains_unresolved_generic(inner),
+        Type::Map(key, value) => {
+            contains_unresolved_generic(key) || contains_unresolved_generic(value)
         }
         Type::Tuple(elements) => elements.iter().any(contains_unresolved_generic),
         Type::Result { success, error } => {
@@ -3065,27 +3037,6 @@ pub(super) fn infer_map_entry_types(entries: &ValueType) -> Option<(Type, Type)>
         infer_array_element_type(&keys)?,
         infer_array_element_type(&values)?,
     ))
-}
-
-pub(super) fn infer_callback_return(values: &[ValueType]) -> Option<Type> {
-    let first = values.first()?;
-    let inferred = match first {
-        ValueType::IntegerLiteral => Type::I32,
-        ValueType::NegativeIntegerLiteral => Type::I32,
-        ValueType::FloatLiteral => Type::F64,
-        ValueType::Known(ty) => ty.clone(),
-        ValueType::Null => return None,
-        ValueType::Array(values) => Type::Array(Box::new(infer_array_element_type(values)?)),
-        ValueType::UnsignedIntegerLiteral
-        | ValueType::Unknown
-        | ValueType::Error
-        | ValueType::Object(_)
-        | ValueType::Union(_) => return None,
-    };
-    values
-        .iter()
-        .all(|value| concrete_value_type(value).as_ref() == Some(&inferred))
-        .then_some(inferred)
 }
 
 pub(super) fn concrete_value_type(value: &ValueType) -> Option<Type> {
@@ -4792,5 +4743,27 @@ pub(super) fn stmt_has_loop_break(statement: &Stmt) -> bool {
                     .is_some_and(|block| block_has_loop_break(block))
         }
         _ => false,
+    }
+}
+
+/// Reads the integer literals of an array literal as the floats its context
+/// asks for.
+pub(super) fn widen_listed_integers(value: &mut Expr, expected: &Type) {
+    match (&mut value.kind, expected) {
+        (ExprKind::ArrayLit(items), Type::Array(element)) => {
+            for item in items {
+                widen_listed_integers(item, element);
+            }
+        }
+        (ExprKind::ArrayLit(items), Type::Tuple(elements)) => {
+            for (item, element) in items.iter_mut().zip(elements) {
+                widen_listed_integers(item, element);
+            }
+        }
+        (ExprKind::Neg(inner), Type::F32 | Type::F64) => widen_listed_integers(inner, expected),
+        (ExprKind::IntLit(integer), Type::F32 | Type::F64) => {
+            value.kind = ExprKind::FloatLit(crate::ast::FloatLiteral::from_value(*integer as f64));
+        }
+        _ => {}
     }
 }

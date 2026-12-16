@@ -619,48 +619,20 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
         for (parameter_index, parameter) in frame_params.iter().enumerate() {
-            let generic_owned = matches!(
-                transparent_codegen_type(&parameter.ty),
-                Type::Array(element) if !element.is_copy() && !matches!(transparent_codegen_type(element), Type::Str)
-            ) || matches!(
-                transparent_codegen_type(&parameter.ty),
-                Type::Optional(inner) if !inner.is_copy()
-            ) || matches!(
-                transparent_codegen_type(&parameter.ty),
-                Type::Apply { name, args }
-                    if matches!(
-                        name.as_str(),
-                        "Sender"
-                            | "Receiver"
-                            | "Mutex"
-                            | "MutexGuard"
-                            | "RwLock"
-                            | "RwReadGuard"
-                            | "RwWriteGuard"
-                    ) && args.len() == 1
-            ) || matches!(
-                transparent_codegen_type(&parameter.ty),
-                Type::Apply { name, args }
-                    if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
-            ) || matches!(
-                transparent_codegen_type(&parameter.ty),
-                Type::Apply { name, args }
-                    if matches!(name.as_str(), "ReadableStream" | "WritableStream") && args.len() == 1
-            ) || matches!(
-                transparent_codegen_type(&parameter.ty),
-                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess" | "WebSocket")
-            ) || self.async_object_fields(&parameter.ty).is_some();
-            if !generic_owned {
-                continue;
-            }
-            // A capture is borrowed, not owned: the closure's environment drop
-            // releases it. Releasing it here as well frees a reference nobody
-            // took, measured as a double free of `Arc<TyrusMutex>` that valgrind
-            // caught in `__tyrus_async_drop_*` and that showed up as heap
-            // corruption far from here.
-            if parameter_index < capture_param_count
-                && !async_ref_counted_native_handle(&parameter.ty)
-            {
+            let copied = self.async_frame_copies_parameter(&parameter.ty);
+            // A guard, a permit or a stream that cannot be copied is adopted
+            // from the caller. A capture of one stays with the closure, whose
+            // environment releases it.
+            let adopted = parameter_index >= capture_param_count
+                && match transparent_codegen_type(&parameter.ty) {
+                    Type::Apply { name, args } => {
+                        matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+                            && args.len() == 1
+                    }
+                    Type::Named(name) => name == "SemaphorePermit",
+                    _ => false,
+                };
+            if !copied && !adopted {
                 continue;
             }
             let object_slot = self

@@ -10,6 +10,9 @@ impl TypeChecker {
         object_ty: &ValueType,
         optional_receiver: bool,
     ) -> Option<ValueType> {
+        if matches!(object_ty, ValueType::Known(Type::Map(_, _) | Type::Set(_))) {
+            self.refuse_write_to_async_copy(object, method);
+        }
         if let ValueType::Known(Type::Map(key, value)) = &object_ty {
             let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
             let result = self.check_map_method(object, &key, &value, method, args);

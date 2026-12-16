@@ -103,88 +103,6 @@ pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
     )
 }
 
-pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
-    match ty {
-        Type::Generic(name) => substitutions
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| ty.clone()),
-        Type::Array(inner) => Type::Array(Box::new(substitute_type(inner, substitutions))),
-        Type::Map(key, value) => Type::Map(
-            Box::new(substitute_type(key, substitutions)),
-            Box::new(substitute_type(value, substitutions)),
-        ),
-        Type::Set(value) => Type::Set(Box::new(substitute_type(value, substitutions))),
-        Type::BinaryHeap(value) => {
-            Type::BinaryHeap(Box::new(substitute_type(value, substitutions)))
-        }
-        Type::BinomialHeap(value) => {
-            Type::BinomialHeap(Box::new(substitute_type(value, substitutions)))
-        }
-        Type::UnionFind(value) => Type::UnionFind(Box::new(substitute_type(value, substitutions))),
-        Type::Counter(value) => Type::Counter(Box::new(substitute_type(value, substitutions))),
-        Type::Deque(value) => Type::Deque(Box::new(substitute_type(value, substitutions))),
-        Type::LinkedList(value) => {
-            Type::LinkedList(Box::new(substitute_type(value, substitutions)))
-        }
-        Type::DoubleLinkedList(value) => {
-            Type::DoubleLinkedList(Box::new(substitute_type(value, substitutions)))
-        }
-        Type::AvlTree(value) => Type::AvlTree(Box::new(substitute_type(value, substitutions))),
-        Type::RedBlackTree(value) => {
-            Type::RedBlackTree(Box::new(substitute_type(value, substitutions)))
-        }
-        Type::SplayTree(value) => Type::SplayTree(Box::new(substitute_type(value, substitutions))),
-        Type::Treap(value) => Type::Treap(Box::new(substitute_type(value, substitutions))),
-        Type::SortedSet(value) => Type::SortedSet(Box::new(substitute_type(value, substitutions))),
-        Type::SkipList(value) => Type::SkipList(Box::new(substitute_type(value, substitutions))),
-        Type::SortedMap(key, value) => Type::SortedMap(
-            Box::new(substitute_type(key, substitutions)),
-            Box::new(substitute_type(value, substitutions)),
-        ),
-        Type::Graph(node, weight) => Type::Graph(
-            Box::new(substitute_type(node, substitutions)),
-            Box::new(substitute_type(weight, substitutions)),
-        ),
-        Type::Tuple(elements) => Type::Tuple(
-            elements
-                .iter()
-                .map(|element| substitute_type(element, substitutions))
-                .collect(),
-        ),
-        Type::Ref(inner) => Type::Ref(Box::new(substitute_type(inner, substitutions))),
-        Type::MutRef(inner) => Type::MutRef(Box::new(substitute_type(inner, substitutions))),
-        Type::Optional(inner) => Type::Optional(Box::new(substitute_type(inner, substitutions))),
-        Type::Throws { function, effects } => Type::Throws {
-            function: Box::new(substitute_type(function, substitutions)),
-            effects: effects
-                .iter()
-                .map(|effect| substitute_type(effect, substitutions))
-                .collect(),
-        },
-        Type::Function { params, ret } => Type::Function {
-            params: params
-                .iter()
-                .map(|parameter| substitute_type(parameter, substitutions))
-                .collect(),
-            ret: Box::new(substitute_type(ret, substitutions)),
-        },
-        Type::GenericFunction {
-            type_params,
-            params,
-            ret,
-        } => Type::GenericFunction {
-            type_params: type_params.clone(),
-            params: params
-                .iter()
-                .map(|parameter| substitute_type(parameter, substitutions))
-                .collect(),
-            ret: Box::new(substitute_type(ret, substitutions)),
-        },
-        _ => ty.clone(),
-    }
-}
-
 pub(super) fn infer_codegen_generics(
     expected: &Type,
     actual: &Type,
@@ -204,8 +122,24 @@ pub(super) fn infer_codegen_generics(
         (Type::Array(expected), Type::Array(actual))
         | (Type::Ref(expected), Type::Ref(actual))
         | (Type::MutRef(expected), Type::MutRef(actual))
+        | (Type::Readonly(expected), Type::Readonly(actual))
+        | (Type::Set(expected), Type::Set(actual))
         | (Type::Optional(expected), Type::Optional(actual)) => {
             infer_codegen_generics(expected, actual, substitutions)
+        }
+        (Type::Map(key, value), Type::Map(actual_key, actual_value)) => {
+            infer_codegen_generics(key, actual_key, substitutions)?;
+            infer_codegen_generics(value, actual_value, substitutions)
+        }
+        (
+            Type::Result { success, error },
+            Type::Result {
+                success: actual_success,
+                error: actual_error,
+            },
+        ) => {
+            infer_codegen_generics(success, actual_success, substitutions)?;
+            infer_codegen_generics(error, actual_error, substitutions)
         }
         (Type::Tuple(expected), Type::Tuple(actual)) if expected.len() == actual.len() => expected
             .iter()

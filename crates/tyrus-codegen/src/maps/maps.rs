@@ -150,11 +150,7 @@ impl<'ctx> Codegen<'ctx> {
         initial: Option<&Expr>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let handle = self.emit_map_new(key_ty, value_ty)?;
-        if let Some(Expr {
-            kind: ExprKind::ArrayLit(entries),
-            ..
-        }) = initial
-        {
+        if let Some(entries) = initial.and_then(listed_items) {
             let entry_ty = Type::Tuple(vec![key_ty.clone(), value_ty.clone()]);
             for entry in entries {
                 if let ExprKind::ArrayLit(pair) = entry.kind()
@@ -179,8 +175,66 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
             }
+        } else if let Some(entries) = initial {
+            let entry_ty = Type::Tuple(vec![key_ty.clone(), value_ty.clone()]);
+            let entry_llvm = self.llvm_type(&entry_ty);
+            self.emit_for_each_element(entries, &entry_ty, "map.entries", |this, entry| {
+                let key_ptr = this
+                    .builder
+                    .build_struct_gep(entry_llvm, entry, 0, "entry_key")
+                    .map_err(|error| error.to_string())?;
+                let stored = this
+                    .builder
+                    .build_struct_gep(entry_llvm, entry, 1, "entry_value")
+                    .map_err(|error| error.to_string())?;
+                let value_llvm = this.llvm_type(value_ty);
+                let value = this
+                    .builder
+                    .build_load(value_llvm, stored, "entry_value")
+                    .map_err(|error| error.to_string())?;
+                let value_ptr = this.entry_alloca(value_llvm, "map.entry.value")?;
+                if this.map_owns_values(value_ty) {
+                    this.emit_async_clone_value_into(value_ptr, value, value_ty)?;
+                } else {
+                    this.builder.build_store(value_ptr, value).unwrap();
+                }
+                this.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
+                Ok(())
+            })?;
         }
         Ok(handle.into())
+    }
+
+    /// Runs `body` with a pointer to each element of an array expression.
+    fn emit_for_each_element(
+        &mut self,
+        array: &Expr,
+        element_ty: &Type,
+        label: &str,
+        mut body: impl FnMut(&mut Self, PointerValue<'ctx>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let array_ty = Type::Array(Box::new(element_ty.clone()));
+        let view = self.emit_expr_as(array, &array_ty)?.into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(view, 0, "initial_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(view, 1, "initial_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let length = self.extend_to_i64(length);
+        let element_llvm = self.llvm_type(element_ty);
+        self.emit_forward_loop(length, label, |this, index| {
+            let element = unsafe {
+                this.builder
+                    .build_gep(element_llvm, data, &[index], "initial_element")
+                    .map_err(|error| error.to_string())?
+            };
+            body(this, element)
+        })
     }
 
     fn emit_map_insert_ptrs(
@@ -574,15 +628,19 @@ impl<'ctx> Codegen<'ctx> {
         let handle = self
             .build_call_ptr(new_fn, &[element_size.into(), kind.into()], "set_new")
             .into_pointer_value();
-        if let Some(Expr {
-            kind: ExprKind::ArrayLit(values),
-            ..
-        }) = initial
-        {
+        if let Some(values) = initial.and_then(listed_items) {
             for value in values {
                 let element = self.emit_expr_as(value, element_ty)?;
                 self.emit_set_add_value(handle, element, element_ty);
             }
+        } else if let Some(values) = initial {
+            let add_fn = self.declare_libc_fn("tyrus_set_add", &[ptr.into(), ptr.into()], None);
+            self.emit_for_each_element(values, element_ty, "set.values", |this, element| {
+                this.builder
+                    .build_call(add_fn, &[handle.into(), element.into()], "")
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            })?;
         }
         Ok(handle.into())
     }
@@ -756,5 +814,20 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => Ok(None),
         }
+    }
+}
+
+/// The items of an array literal written out one by one, which need no array
+/// to be built for them.
+fn listed_items(initial: &Expr) -> Option<&[Expr]> {
+    match initial.kind() {
+        ExprKind::ArrayLit(items)
+            if !items
+                .iter()
+                .any(|item| matches!(item.kind(), ExprKind::Spread(_))) =>
+        {
+            Some(items)
+        }
+        _ => None,
     }
 }

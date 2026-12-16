@@ -1887,7 +1887,7 @@ fn validator_diagnostics_point_at_decorator() {
 
 #[test]
 fn async_closure_capture_points_at_the_captured_reference() {
-    let source = "function setup(): void {\nconst values: Set<i32> = Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
+    let source = "import { Deque } from \"tyrus:algorithm\";\nfunction setup(): void {\nconst values: Deque<i32> = Deque<i32>();\nconst calculate = async (): Promise<i32> => values.length;\nconsole.log(values.length);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

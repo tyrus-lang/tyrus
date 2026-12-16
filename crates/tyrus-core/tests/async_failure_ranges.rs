@@ -23,7 +23,7 @@ fn a_try_on_a_promise_of_a_result_suggests_awaiting_first() {
 
 #[test]
 fn an_awaited_value_the_frame_cannot_hold_is_reported_at_the_await() {
-    let source = "const make = async (): Promise<Set<string>> => {\n    return Set<string>();\n};\n\nconst consume = (value: Set<string>): void => {\n    print(\"used\");\n};\n\nconst main = async (): Promise<void> => {\n    consume(await make());\n    consume(await make());\n};\n";
+    let source = "import { Deque } from \"tyrus:algorithm\";\nconst make = async (): Promise<Deque<string>> => {\n    return Deque<string>();\n};\n\nconst consume = (value: Deque<string>): void => {\n    print(\"used\");\n};\n\nconst main = async (): Promise<void> => {\n    consume(await make());\n    consume(await make());\n};\n";
     let errors = analyzed_errors(source);
     let frame_errors: Vec<_> = errors
         .iter()
@@ -33,7 +33,7 @@ fn an_awaited_value_the_frame_cannot_hold_is_reported_at_the_await() {
     for error in frame_errors {
         assert_eq!(
             error.message,
-            "the result of this `await` has type `Set<string>`, which requires owned frame storage that is not implemented yet"
+            "the result of this `await` has type `Deque<string>`, which requires owned frame storage that is not implemented yet"
         );
         assert_eq!(&source[error.range.clone()], "await make()");
         assert!(!error.message.contains('#'), "{}", error.message);

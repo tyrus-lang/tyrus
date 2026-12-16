@@ -1,0 +1,48 @@
+interface Part {
+  name: string;
+  count: i32;
+}
+
+const tick = async (): Promise<i32> => 1;
+
+const readMap = async (labels: Map<string, string>): Promise<string> => {
+  await tick();
+  return labels.get("a") ?? "none";
+};
+
+const readTuple = async (pair: [string, i32]): Promise<string> => {
+  await tick();
+  return pair[0];
+};
+
+const readUnion = async (value: string | Part): Promise<string> => {
+  await tick();
+  if (value is string) {
+    return value;
+  }
+  return "part";
+};
+
+const main = async (): Promise<void> => {
+  const fromMap = readMap(Map([["a", "map".repeat(8)]]));
+  const fromTuple = readTuple(["tuple".repeat(8), 1]);
+  const fromUnion = readUnion("union".repeat(8));
+  await tick();
+  print(await fromMap);
+  print(await fromTuple);
+  print(await fromUnion);
+
+  const pair: [string, i32] = ["kept".repeat(8), 1];
+  print(await readTuple(pair));
+  print(pair[0]);
+
+  const part: Part = { name: "captured".repeat(4), count: 1 };
+  const parts: Part[] = [{ name: "listed".repeat(4), count: 2 }];
+  const labels: Map<string, string> = Map([["a", "label".repeat(5)]]);
+  const describe = async (): Promise<string> => {
+    await tick();
+    return part.name + parts[0].name + pair[0] + (labels.get("a") ?? "none");
+  };
+  print(await describe());
+  print(await describe());
+};

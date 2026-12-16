@@ -35,14 +35,10 @@ impl TypeChecker {
                     }
                     (Some(Type::Infer), Some(expr)) => {
                         let actual = self.check_expr(expr);
-                        if let Some(returns) = self.inferred_returns.last_mut() {
-                            returns.push(actual);
-                        }
+                        self.record_inferred_return(actual, expr.span);
                     }
                     (Some(Type::Infer), None) => {
-                        if let Some(returns) = self.inferred_returns.last_mut() {
-                            returns.push(ValueType::Known(Type::Void));
-                        }
+                        self.record_inferred_return(ValueType::Known(Type::Void), statement.span);
                     }
                     (Some(Type::Result { success, error }), Some(expr)) => {
                         if let ExprKind::FnCall {

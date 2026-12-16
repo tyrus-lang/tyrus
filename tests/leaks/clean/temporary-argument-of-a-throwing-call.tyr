@@ -1,0 +1,50 @@
+interface Failure {
+  code: string;
+}
+
+const load = (good: boolean): Result<string, Failure> => {
+  if (good) {
+    return Ok("loaded".repeat(4));
+  }
+  const failure: Failure = { code: "missing".repeat(4) };
+  return Err(failure);
+};
+
+function unwrap(result: Result<string, Failure>): string throws Failure {
+  match (result) {
+    Ok(value) => { return value; }
+    Err(error) => { throw error; }
+  }
+}
+
+function demand(text: string, good: boolean): string throws Failure {
+  if (good) {
+    return text;
+  }
+  const failure: Failure = { code: text };
+  throw failure;
+}
+
+function forward(good: boolean): string throws Failure {
+  return unwrap(load(good)) + demand("forwarded".repeat(3), good);
+}
+
+const main = (): void => {
+  for (const good of [true, false]) {
+    try {
+      print(unwrap(load(good)));
+    } catch (error: Failure) {
+      print(error.code);
+    }
+    try {
+      print(demand("text".repeat(5), good) + "tail".repeat(2));
+    } catch (error: Failure) {
+      print(error.code);
+    }
+    try {
+      print(forward(good));
+    } catch (error: Failure) {
+      print(error.code);
+    }
+  }
+};

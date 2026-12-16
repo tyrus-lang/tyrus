@@ -41,6 +41,8 @@ mod http_route_registry;
 mod jsx_accessibility;
 #[path = "methods/methods.rs"]
 mod methods;
+#[path = "return_inference/return_inference.rs"]
+mod return_inference;
 #[path = "statements/statements.rs"]
 mod statements;
 #[path = "support/support.rs"]
@@ -94,6 +96,7 @@ pub struct CheckResult {
     pub diagnostics: Vec<CheckDiagnostic>,
     pub expressions: Vec<InferredExpression>,
     pub contextual_parameters: Vec<InferredParameter>,
+    pub arrow_signatures: HashMap<Span, Type>,
     pub onfail_bindings: Vec<InferredOnFailBinding>,
     pub resolved_symbols: HashMap<String, Type>,
     pub resolved_bindings: Vec<ResolvedBinding>,
@@ -349,6 +352,7 @@ pub struct TypeChecker {
     validate_db_schema: bool,
     db_models: HashMap<String, crate::ast::DbModelMetadata>,
     expression_types_by_span: HashMap<Span, Type>,
+    arrow_signatures: HashMap<Span, Type>,
     user_validators: HashMap<String, Type>,
     entry_point: bool,
     pending_entry_point_return_check: Option<(bool, Span)>,
@@ -360,7 +364,7 @@ pub struct TypeChecker {
     array_callback_literal: bool,
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
-    inferred_returns: Vec<Vec<ValueType>>,
+    inferred_returns: Vec<Vec<return_inference::ReturnedValue>>,
     inferred_onfail_results: Vec<Vec<(Type, Span)>>,
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
@@ -705,7 +709,8 @@ impl TypeChecker {
                     self.check_function(params, ret_type, body, *is_async);
                     let inferred = self.inferred_returns.pop().unwrap_or_default();
                     let onfail_results = self.inferred_onfail_results.pop().unwrap_or_default();
-                    let inferred_ret = infer_callback_return(&inferred).unwrap_or(Type::Void);
+                    let inferred_ret =
+                        self.settle_inferred_return(&inferred, item.span(), *is_async);
                     self.validate_inferred_onfail_results(&onfail_results, &inferred_ret);
                     let inferred_ret = if *is_async && promise_payload(&inferred_ret).is_none() {
                         promise_of(inferred_ret)
@@ -716,6 +721,7 @@ impl TypeChecker {
                         params: params.iter().map(|p| p.ty.clone()).collect(),
                         ret: Box::new(inferred_ret),
                     };
+                    self.arrow_signatures.insert(item.span(), fn_type.clone());
                     if let Some(scope) = self.scopes.last_mut()
                         && let Some(symbol) = scope.get_mut(name)
                     {
@@ -1754,7 +1760,7 @@ impl TypeChecker {
             Vec::new()
         };
         let return_type = if matches!(return_type, Type::Infer) {
-            infer_callback_return(&inferred).unwrap_or(Type::Void)
+            self.settle_inferred_return(&inferred, closure_span, is_async)
         } else {
             return_type
         };
@@ -1786,6 +1792,11 @@ impl TypeChecker {
                 ret: Box::new(return_type),
             }
         };
+        if closure_span != Span::DUMMY
+            && crate::arrow_signatures::leaves_types_to_inference(params, declared_return)
+        {
+            self.arrow_signatures.insert(closure_span, function.clone());
+        }
         ValueType::Known(function)
     }
 
@@ -1966,7 +1977,8 @@ impl TypeChecker {
         let ty = ty.or(from_context.as_ref());
         let element = match (ty, initial) {
             (Some(t), Some(init)) => {
-                self.check_expr_as(init, &Type::Array(Box::new(t.clone())));
+                let array = Type::Array(Box::new(t.clone()));
+                self.check_initial_entries(&array, init, "Set");
                 Some(t.clone())
             }
             (Some(t), None) => Some(t.clone()),
@@ -2004,6 +2016,27 @@ impl TypeChecker {
             return ValueType::Error;
         }
         ValueType::Known(Type::Set(Box::new(element)))
+    }
+
+    /// An integer literal listed in a collection of floats is one of them:
+    /// `Set<f64>([1, 2])`.
+    fn check_initial_entries(&mut self, expected: &Type, initial: &Expr, collection: &str) {
+        let mut entries = initial.clone();
+        widen_listed_integers(&mut entries, expected);
+        let actual = self.check_expr_as(&entries, expected);
+        if matches!(actual, ValueType::Unknown | ValueType::Error)
+            || self.is_assignable(expected, &actual)
+        {
+            return;
+        }
+        self.error_at(
+            "E0308",
+            format!(
+                "type mismatch for the initial contents of `{collection}`: expected `{expected}`, found `{}`",
+                actual.display()
+            ),
+            initial.span,
+        );
     }
 
     fn check_new_map(
@@ -2047,7 +2080,8 @@ impl TypeChecker {
             && let Some(init) = initial
         {
             let entry = Type::Tuple(vec![key.clone(), value.clone()]);
-            self.check_expr_as(init, &Type::Array(Box::new(entry)));
+            let array = Type::Array(Box::new(entry));
+            self.check_initial_entries(&array, init, "Map");
         }
         ValueType::Known(Type::Map(Box::new(key), Box::new(value)))
     }

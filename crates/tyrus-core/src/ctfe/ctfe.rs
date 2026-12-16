@@ -2506,8 +2506,25 @@ pub fn apply_evaluations(program: &mut Program, evaluations: &[ComptimeEvaluatio
         .iter()
         .map(|evaluation| (evaluation.expression_span, &evaluation.value))
         .collect::<HashMap<_, _>>();
+    rewrite_expressions(program, &mut |expr| {
+        if matches!(expr.kind(), ExprKind::Comptime(_))
+            && let Some(value) = values.get(&expr.span)
+        {
+            *expr = value.materialized_expr(expr.span);
+            return true;
+        }
+        false
+    });
+}
+
+/// Offers every expression of the program to `rewrite`, parents first. The
+/// children of one it answers `true` for are left alone.
+pub(crate) fn rewrite_expressions(
+    program: &mut Program,
+    rewrite: &mut dyn FnMut(&mut Expr) -> bool,
+) {
     for item in &mut program.items {
-        rewrite_item(item, &values);
+        rewrite_item(item, rewrite);
     }
 }
 
@@ -2566,62 +2583,62 @@ fn collect_expr_wrappers<'a>(expr: &'a Expr, wrappers: &mut Vec<(Span, &'a Expr)
     }
 }
 
-fn rewrite_item(item: &mut Item, values: &HashMap<Span, &ConstValue>) {
+fn rewrite_item(item: &mut Item, rewrite: &mut dyn FnMut(&mut Expr) -> bool) {
     match item {
         Item::FnDecl { body, params, .. } => {
             for param in params {
                 if let Some(value) = &mut param.default_value {
-                    rewrite_expr(value, values);
+                    rewrite_expr(value, rewrite);
                 }
             }
-            rewrite_statements(body, values);
+            rewrite_statements(body, rewrite);
         }
-        Item::Stmt(statement) => rewrite_statement(statement, values),
+        Item::Stmt(statement) => rewrite_statement(statement, rewrite),
         Item::EnumDecl { members, .. } => {
             for member in members {
                 if let Some(value) = &mut member.value {
-                    rewrite_expr(value, values);
+                    rewrite_expr(value, rewrite);
                 }
             }
         }
         Item::BehaviorInterfaceDecl { methods, .. } => {
             for method in methods {
-                rewrite_statements(&mut method.body, values);
+                rewrite_statements(&mut method.body, rewrite);
             }
         }
         Item::InterfaceDecl { .. } | Item::TypeAlias { .. } => {}
     }
 }
 
-fn rewrite_statements(statements: &mut [Stmt], values: &HashMap<Span, &ConstValue>) {
+fn rewrite_statements(statements: &mut [Stmt], rewrite: &mut dyn FnMut(&mut Expr) -> bool) {
     for statement in statements {
-        rewrite_statement(statement, values);
+        rewrite_statement(statement, rewrite);
     }
 }
 
-fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) {
+fn rewrite_statement(statement: &mut Stmt, rewrite: &mut dyn FnMut(&mut Expr) -> bool) {
     match &mut statement.kind {
         StmtKind::VarDecl { value, .. } => {
             if let Some(value) = value {
-                rewrite_expr(value, values);
+                rewrite_expr(value, rewrite);
             }
         }
         StmtKind::ArrayDestructure { value, .. }
         | StmtKind::ObjectDestructure { value, .. }
         | StmtKind::Assign { value, .. }
         | StmtKind::Throw(value)
-        | StmtKind::Expr(value) => rewrite_expr(value, values),
+        | StmtKind::Expr(value) => rewrite_expr(value, rewrite),
         StmtKind::IndexAssign { index, value, .. } => {
-            rewrite_expr(index, values);
-            rewrite_expr(value, values);
+            rewrite_expr(index, rewrite);
+            rewrite_expr(value, rewrite);
         }
         StmtKind::FieldAssign { object, value, .. } => {
-            rewrite_expr(object, values);
-            rewrite_expr(value, values);
+            rewrite_expr(object, rewrite);
+            rewrite_expr(value, rewrite);
         }
         StmtKind::Return(value) => {
             if let Some(value) = value {
-                rewrite_expr(value, values);
+                rewrite_expr(value, rewrite);
             }
         }
         StmtKind::TryCatch {
@@ -2630,16 +2647,16 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
             finally_body,
             ..
         } => {
-            rewrite_statements(try_body, values);
-            rewrite_statements(catch_body, values);
+            rewrite_statements(try_body, rewrite);
+            rewrite_statements(catch_body, rewrite);
             if let Some(body) = finally_body {
-                rewrite_statements(body, values);
+                rewrite_statements(body, rewrite);
             }
         }
-        StmtKind::Defer { body, .. } => rewrite_statements(body, values),
+        StmtKind::Defer { body, .. } => rewrite_statements(body, rewrite),
         StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
-            rewrite_expr(cond, values);
-            rewrite_statements(body, values);
+            rewrite_expr(cond, rewrite);
+            rewrite_statements(body, rewrite);
         }
         StmtKind::For {
             init,
@@ -2647,18 +2664,18 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
             update,
             body,
         } => {
-            rewrite_statement(init, values);
-            rewrite_expr(cond, values);
-            rewrite_statement(update, values);
-            rewrite_statements(body, values);
+            rewrite_statement(init, rewrite);
+            rewrite_expr(cond, rewrite);
+            rewrite_statement(update, rewrite);
+            rewrite_statements(body, rewrite);
         }
         StmtKind::ForOf { iterable, body, .. } => {
-            rewrite_expr(iterable, values);
-            rewrite_statements(body, values);
+            rewrite_expr(iterable, rewrite);
+            rewrite_statements(body, rewrite);
         }
         StmtKind::ForIn { object, body, .. } => {
-            rewrite_expr(object, values);
-            rewrite_statements(body, values);
+            rewrite_expr(object, rewrite);
+            rewrite_statements(body, rewrite);
         }
         StmtKind::Switch {
             expr,
@@ -2666,13 +2683,13 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
             default,
             ..
         } => {
-            rewrite_expr(expr, values);
+            rewrite_expr(expr, rewrite);
             for case in cases {
-                rewrite_expr(&mut case.value, values);
-                rewrite_statements(&mut case.body, values);
+                rewrite_expr(&mut case.value, rewrite);
+                rewrite_statements(&mut case.body, rewrite);
             }
             if let Some(body) = default {
-                rewrite_statements(body, values);
+                rewrite_statements(body, rewrite);
             }
         }
         StmtKind::Match {
@@ -2680,41 +2697,38 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
             arms,
             default,
         } => {
-            rewrite_expr(expr, values);
+            rewrite_expr(expr, rewrite);
             for arm in arms {
                 if let Some(guard) = &mut arm.guard {
-                    rewrite_expr(guard, values);
+                    rewrite_expr(guard, rewrite);
                 }
-                rewrite_statements(&mut arm.body, values);
+                rewrite_statements(&mut arm.body, rewrite);
             }
             if let Some(body) = default {
-                rewrite_statements(body, values);
+                rewrite_statements(body, rewrite);
             }
         }
         StmtKind::Break(value) => {
             if let Some(value) = value {
-                rewrite_expr(value, values);
+                rewrite_expr(value, rewrite);
             }
         }
         StmtKind::Continue => {}
     }
 }
 
-fn rewrite_expr(expr: &mut Expr, values: &HashMap<Span, &ConstValue>) {
-    if matches!(expr.kind(), ExprKind::Comptime(_))
-        && let Some(value) = values.get(&expr.span)
-    {
-        *expr = value.materialized_expr(expr.span);
+fn rewrite_expr(expr: &mut Expr, rewrite: &mut dyn FnMut(&mut Expr) -> bool) {
+    if rewrite(expr) {
         return;
     }
-    visit_expr_children_mut(expr, &mut |child| rewrite_expr(child, values));
+    visit_expr_children_mut(expr, &mut |child| rewrite_expr(child, rewrite));
     if let ExprKind::ArrowFn { body, params, .. } = &mut expr.kind {
         for param in params {
             if let Some(value) = &mut param.default_value {
-                rewrite_expr(value, values);
+                rewrite_expr(value, rewrite);
             }
         }
-        rewrite_statements(body, values);
+        rewrite_statements(body, rewrite);
     }
     if let ExprKind::If {
         then_block,
@@ -2722,13 +2736,13 @@ fn rewrite_expr(expr: &mut Expr, values: &HashMap<Span, &ConstValue>) {
         ..
     } = &mut expr.kind
     {
-        rewrite_statements(then_block, values);
+        rewrite_statements(then_block, rewrite);
         if let Some(block) = else_block {
-            rewrite_statements(block, values);
+            rewrite_statements(block, rewrite);
         }
     }
     if let ExprKind::Loop { body } = &mut expr.kind {
-        rewrite_statements(body, values);
+        rewrite_statements(body, rewrite);
     }
 }
 

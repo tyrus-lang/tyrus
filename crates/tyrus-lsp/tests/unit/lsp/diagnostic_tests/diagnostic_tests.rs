@@ -615,7 +615,7 @@ pub(super) fn async_borrow_across_await_diagnostic_exposes_related_await() {
 
 #[test]
 pub(super) fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() {
-    let source = "function setup(): void {\nconst values: Set<i32> = Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
+    let source = "import { Deque } from \"tyrus:algorithm\";\nfunction setup(): void {\nconst values: Deque<i32> = Deque<i32>();\nconst calculate = async (): Promise<i32> => values.length;\nconsole.log(values.length);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -961,4 +961,32 @@ pub(super) fn custom_validator_diagnostics_point_to_the_signature_or_decorator()
         assert_eq!(&source[start..end], expected);
         assert!(!diagnostic.help.is_empty());
     }
+}
+
+#[test]
+pub(super) fn a_missing_return_type_is_annotated_after_the_parameters() {
+    let source =
+        "interface Part { name: string; }\nconst make = (name: string) => ({ name: name });\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0283")
+        .unwrap_or_else(|| panic!("expected E0283: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let current_path = PathBuf::from("/workspace/src/main.tyr");
+    let actions = quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[lsp]);
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action");
+    };
+    assert_eq!(action.title, "Annotate the return type as `Part`");
+    let edit = &action.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri][0];
+    let line = source.lines().nth(1).unwrap();
+    let column = edit.range.start.character as usize;
+    assert_eq!(edit.range.start, edit.range.end);
+    assert_eq!(
+        format!("{}{}{}", &line[..column], edit.new_text, &line[column..]),
+        "const make = (name: string): Part => ({ name: name });"
+    );
 }

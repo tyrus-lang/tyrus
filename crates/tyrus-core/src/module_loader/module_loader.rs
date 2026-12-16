@@ -1026,6 +1026,8 @@ impl ModuleLoader<'_> {
         }
 
         crate::ctfe::apply_evaluations(&mut program, &analysis.ctfe.evaluations);
+        let signatures = self.writable_signatures(&program, &symbols, &analysis.arrow_signatures);
+        crate::arrow_signatures::annotate(&mut program, &signatures);
 
         let mut local_declarations = Vec::new();
         for item in &program.items {
@@ -1089,6 +1091,7 @@ impl ModuleLoader<'_> {
             {
                 ty = (*inferred).clone();
             }
+            exported_by_name(&mut ty);
             let info = ExportInfo {
                 target,
                 ty,
@@ -1255,6 +1258,87 @@ impl ModuleLoader<'_> {
         };
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
+    }
+}
+
+/// An importing module compares types by their bare name, so a type that an
+/// inferred signature spelled by its global symbol is exported by its name.
+fn exported_by_name(ty: &mut Type) {
+    let mut names = Vec::new();
+    crate::analysis::named_types_in(ty, &mut names);
+    let bare = names
+        .into_iter()
+        .map(|symbol| {
+            let name = original_global_name(&symbol).to_string();
+            (symbol, name)
+        })
+        .collect();
+    Renamer::new(bare).rename_type(ty);
+}
+
+impl ModuleLoader<'_> {
+    /// The inferred signatures this module can write down. A type crosses a
+    /// module boundary by its bare name, so a type the module never imported
+    /// is spelled by its global symbol, and a name that could mean two types
+    /// leaves the whole signature out: code generation still finds the type
+    /// through the declaration of the function that produced the value.
+    fn writable_signatures(
+        &self,
+        program: &Program,
+        imported: &HashMap<String, String>,
+        signatures: &HashMap<Span, Type>,
+    ) -> HashMap<Span, Type> {
+        let declares_type = |item: &Item| {
+            matches!(
+                item,
+                Item::TypeAlias { .. }
+                    | Item::EnumDecl { .. }
+                    | Item::InterfaceDecl { .. }
+                    | Item::BehaviorInterfaceDecl { .. }
+            )
+        };
+        let mut elsewhere: HashMap<&str, HashSet<&str>> = HashMap::default();
+        for symbol in self.items.iter().filter(|item| declares_type(item)) {
+            if let Some(symbol) = item_name(symbol) {
+                elsewhere
+                    .entry(original_global_name(symbol))
+                    .or_default()
+                    .insert(symbol);
+            }
+        }
+        let declared = program
+            .items
+            .iter()
+            .filter(|item| declares_type(item))
+            .filter_map(item_name)
+            .collect::<HashSet<_>>();
+        let spelling = |name: &str| -> Option<String> {
+            let Some(candidates) = elsewhere.get(name) else {
+                return Some(name.to_string());
+            };
+            if declared.contains(name) || candidates.len() > 1 {
+                return None;
+            }
+            let symbol = candidates.iter().next()?;
+            match imported.get(name) {
+                Some(target) => (target == symbol).then(|| name.to_string()),
+                None => Some((*symbol).to_string()),
+            }
+        };
+        signatures
+            .iter()
+            .filter_map(|(span, signature)| {
+                let mut names = Vec::new();
+                crate::analysis::named_types_in(signature, &mut names);
+                let spelled = names
+                    .into_iter()
+                    .map(|name| spelling(&name).map(|spelled| (name, spelled)))
+                    .collect::<Option<HashMap<_, _>>>()?;
+                let mut signature = signature.clone();
+                Renamer::new(spelled).rename_type(&mut signature);
+                Some((*span, signature))
+            })
+            .collect()
     }
 }
 

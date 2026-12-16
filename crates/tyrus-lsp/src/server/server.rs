@@ -2282,6 +2282,7 @@ pub(super) fn diagnostic_has_quick_fix_candidate(diagnostic: &Diagnostic) -> boo
     matches!(
         code.as_str(),
         "E0308"
+            | "E0283"
             | "E0310"
             | "E0382"
             | "E0412"
@@ -2679,6 +2680,10 @@ fn quick_fixes_for_diagnostics_with_analysis(
         }
         if diagnostic_code_is(diagnostic, "E0310") {
             push_annotate_object_literal_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0283") {
+            push_annotate_return_type_code_actions(&mut actions, uri, diagnostic);
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0382")
@@ -3446,6 +3451,49 @@ pub(super) fn push_annotate_object_literal_code_actions(
     for ty in candidates {
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
             title: format!("Annotate as `{ty}`"),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    uri.clone(),
+                    vec![TextEdit {
+                        range: Range::new(position, position),
+                        new_text: format!(": {ty}"),
+                    }],
+                )])),
+                ..WorkspaceEdit::default()
+            }),
+            is_preferred: Some(only_one),
+            ..CodeAction::default()
+        }));
+    }
+}
+
+pub(super) fn push_annotate_return_type_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    diagnostic: &Diagnostic,
+) {
+    let Some(position) = diagnostic.related_information.as_ref().and_then(|related| {
+        related
+            .iter()
+            .find(|entry| entry.message.starts_with("the return type belongs after"))
+            .map(|entry| entry.location.range.end)
+    }) else {
+        return;
+    };
+    let types = diagnostic_help_strings(diagnostic)
+        .iter()
+        .filter_map(|help| {
+            help.strip_prefix("annotate the return type as `: ")?
+                .strip_suffix('`')
+                .map(ToString::to_string)
+        })
+        .collect::<Vec<_>>();
+    let only_one = types.len() == 1;
+    for ty in types {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: format!("Annotate the return type as `{ty}`"),
             kind: Some(CodeActionKind::QUICKFIX),
             diagnostics: Some(vec![diagnostic.clone()]),
             edit: Some(WorkspaceEdit {

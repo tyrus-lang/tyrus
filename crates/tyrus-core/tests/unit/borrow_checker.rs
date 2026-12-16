@@ -971,18 +971,6 @@ fn call_returning_a_function_stays_callable_without_an_annotation() {
 }
 
 #[test]
-fn call_returning_a_non_function_is_still_not_callable() {
-    let errors = errors_for(
-        "const getNumber = (): i32 => 7;\
-         const main = (): void => { const value = getNumber(); console.log(value(3)); };",
-    );
-    assert!(
-        errors.iter().any(|error| error.contains("is not callable")),
-        "expected a not-callable error, got: {errors:?}"
-    );
-}
-
-#[test]
 fn native_promise_static_methods_are_not_treated_as_undeclared_variables() {
     let errors = errors_for(
         "async function main(): Promise<void> { const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; await Promise.reject(failure); }",

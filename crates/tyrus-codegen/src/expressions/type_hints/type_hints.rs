@@ -665,8 +665,21 @@ impl Codegen<'_> {
                 })
             }
             ExprKind::MethodCall { .. } => self.declared_method_call_type_hint(expr),
-            ExprKind::Null | ExprKind::None | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {
-                None
+            ExprKind::Null | ExprKind::None | ExprKind::If { .. } => None,
+            ExprKind::ArrowFn {
+                params, ret_type, ..
+            } => {
+                let written = !matches!(ret_type, Type::Infer)
+                    && params
+                        .iter()
+                        .all(|parameter| !matches!(parameter.ty, Type::Infer));
+                written.then(|| Type::Function {
+                    params: params
+                        .iter()
+                        .map(|parameter| parameter.ty.clone())
+                        .collect(),
+                    ret: Box::new(ret_type.clone()),
+                })
             }
             ExprKind::Loop { body } => self.loop_value_type_hint(body),
             ExprKind::Neg(inner) | ExprKind::BitNot(inner) => self.expr_type_hint(inner),

@@ -13,6 +13,20 @@ Tyrus supports arrow functions and native function values.
 
 Function signatures include parameter and return types. Expression bodies return implicitly. A non-`void` function must return a value on every reachable path.
 
+### Inferring the Return Type
+
+The return type of an arrow function may be left out when its body settles it. Every `return` must agree on one type, and a function without a returned value returns `void`.
+
+<!-- @include: ../.fragments/language/functions-generics/return-inference.md -->
+
+When the body does not name one type, the function needs the annotation. This happens with an object literal, whose interface only an annotation can name, and with returns that disagree:
+
+::: danger error
+<!-- @include: ../.fragments/language/functions-generics/err-return-inference.md -->
+:::
+
+A value beside an empty `return;` suggests an optional return type, `T?`. The return type is always written out on a function whose callers should not have to read its body.
+
 ## Function Values
 
 <!-- @include: ../.fragments/language/functions-generics/function-values.md -->

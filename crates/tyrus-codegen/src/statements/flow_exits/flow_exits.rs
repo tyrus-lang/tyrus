@@ -9,16 +9,28 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::Return(expr) => {
+                let returns_void = self
+                    .return_types
+                    .last()
+                    .is_some_and(|ty| matches!(self.resolve_type(ty), Type::Void));
+                // The `Ok` payload of a `Result<void, E>` binds no storage, and
+                // a generic function may return it: `Ok(value) => value`.
+                if returns_void
+                    && let Some(ExprKind::Ident(name)) = expr.as_ref().map(Expr::kind)
+                    && self.load_var(name).is_none()
+                {
+                    return self.emit_flow_exit_stmt(
+                        &Stmt::new(StmtKind::Return(None), stmt.span),
+                        fn_val,
+                    );
+                }
                 // A compact `match` arm is a `return` of its expression, so an
                 // `async` function returning `void` reaches here with a `print`
                 // call: it has no value to settle the promise with.
-                if let Some(value) = expr.as_ref().filter(|_| {
-                    !self.async_results.is_empty()
-                        && self
-                            .return_types
-                            .last()
-                            .is_some_and(|ty| matches!(self.resolve_type(ty), Type::Void))
-                }) {
+                if let Some(value) = expr
+                    .as_ref()
+                    .filter(|_| returns_void && !self.async_results.is_empty())
+                {
                     self.emit_expr_for_side_effects(value, fn_val)?;
                     self.discard_owned_native_result();
                     if self.current_block_terminated() {

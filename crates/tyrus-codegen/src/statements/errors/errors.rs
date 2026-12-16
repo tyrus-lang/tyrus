@@ -1643,7 +1643,8 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Installs a landing context around a call that may throw, when the
     /// scopes between the call and the `catch` that will receive the throw own
-    /// something. The callee delivers a throw with `longjmp` straight to
+    /// something, or when the statement holds a temporary, such as the result
+    /// of `load()` in `unwrap(load())`. The callee delivers a throw with `longjmp` straight to
     /// `tyrus.catch.top`, which skips the releases a `throw` written at the call
     /// site would emit: the landing receives it first, then forwards it exactly
     /// as such a `throw` would. Outside a `try` of this function the landing is
@@ -1657,7 +1658,8 @@ impl<'ctx> Codegen<'ctx> {
         let inside_try = !self.catch_context_restores.is_empty();
         if !self.async_results.is_empty()
             || (!inside_try && self.current_emitting_function_is_main())
-            || !self.has_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth())
+            || (!self.has_pending_owned_results()
+                && !self.has_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth()))
         {
             return Ok(None);
         }
@@ -1762,6 +1764,7 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap()
             .into_int_value();
+        self.emit_pending_result_releases();
         self.emit_forward_thrown_cell(tag, cell, owned, fn_val)?;
         if !self.current_block_terminated() {
             self.builder.build_unreachable().unwrap();

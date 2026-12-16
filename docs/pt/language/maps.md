@@ -29,3 +29,7 @@ description: Coleções Map e seus métodos nativos.
 `getOrInsert(key, value)` retorna o valor de `key`, inserindo `value` antes quando a chave está ausente. A expressão alternativa é lazy e só é executada quando a chave está ausente. O resultado é uma cópia do valor armazenado: alterá-lo não altera o map, então grave o novo valor com `set`.
 
 Um map é dono dos seus valores. `set`, a atribuição por índice, `getOrInsert` e as entradas iniciais guardam uma cópia do valor recebido, e `get`, `map[key]`, `values()`, `entries()` e `for...of` devolvem cópias. Isso vale também para valores aninhados: `groups.get("all")?.push(item)` altera somente a cópia devolvida por `get`, então grave o novo array com `set`.
+
+Um map pode ser criado a partir de qualquer array de pares, não só de um literal. Uma chave repetida mantém o último valor:
+
+<!-- @include: ../../.fragments/language/collections/from-array.md -->

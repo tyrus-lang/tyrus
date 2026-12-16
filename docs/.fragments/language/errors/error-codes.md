@@ -16,6 +16,7 @@
 | `E0269` | Invalid break | Control flow |
 | `E0277` | Trait or capability requirement not satisfied | Type checking |
 | `E0282` | Type annotations needed | Type checking |
+| `E0283` | Return type cannot be inferred | Type checking |
 | `E0308` | Mismatched types | Type checking |
 | `E0309` | Invalid regular expression flag | Validation |
 | `E0310` | Object literal needs an interface annotation | Type checking |

@@ -39,6 +39,20 @@ Los objetos mutables con campos heap-owned compatibles pueden reemplazarse por c
 
 <!-- @include: ../../.fragments/language/async-await/mutable-owned-object.md -->
 
+## Maps y Sets a Través de Await
+
+Un `Map` o un `Set` puede permanecer vivo a través de suspensiones, esperarse, devolverse y recibirse como parámetro.
+
+<!-- @include: ../../.fragments/language/async-await/collections-across-await.md -->
+
+Una función async trabaja sobre su propia copia de cada valor que recibe o captura, porque puede seguir en ejecución después de que el llamador haya continuado. Escribir en una colección recibida o capturada cambiaría solo esa copia, así que se rechaza:
+
+::: danger error
+<!-- @include: ../../.fragments/language/async-await/err-write-received-collection.md -->
+:::
+
+Construye el nuevo contenido en una variable local y devuélvela, como hace `collect` arriba.
+
 ## Flujo de control anidado
 
 Las suspensiones pueden aparecer a través de bloques, ramas condicionales, bucles, switches y manejo estructurado de errores anidados arbitrariamente. La máquina de estados asíncrona conserva las instancias de bucle activas y los ámbitos léxicos entre rutas hermanas con suspensión, por lo que `break`, `continue`, los bindings locales de rama y las instrucciones anteriores o posteriores a cada suspensión mantienen su comportamiento normal. Ambas ramas de un `if` anidado pueden contener cadenas de suspensión independientes con distintas longitudes, tipos de payload y bindings; la condición se evalúa una sola vez.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::type_resolve::substitute;
 
 #[path = "archive_literals/archive_literals.rs"]
 mod archive_literals;
@@ -152,9 +153,7 @@ impl TypeChecker {
                 .iter()
                 .enumerate()
                 .map(|(index, arg)| {
-                    let expected_param = params
-                        .get(index)
-                        .map(|p| substitute_generics(p, &substitutions));
+                    let expected_param = params.get(index).map(|p| substitute(p, &substitutions));
                     if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
                         let expected = expected_param
                             .as_ref()
@@ -244,7 +243,7 @@ impl TypeChecker {
                 }
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
-                let expected = substitute_generics(expected, &substitutions);
+                let expected = substitute(expected, &substitutions);
                 if !self.is_assignable(&expected, actual) {
                     self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
                 }
@@ -434,7 +433,16 @@ impl TypeChecker {
             if is_db_query {
                 return ValueType::Known(self.check_db_query_call(type_args, args, span));
             }
-            let return_type = substitute_generics(&ret, &substitutions);
+            if type_args.is_empty() && !self.import_targets.contains_key(callee) {
+                let inferred = type_params
+                    .iter()
+                    .map(|parameter| substitutions.get(&parameter.name).cloned())
+                    .collect::<Option<Vec<_>>>();
+                if let Some(inferred) = inferred {
+                    self.arrow_signatures.insert(span, Type::Tuple(inferred));
+                }
+            }
+            let return_type = substitute(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
 
@@ -1539,7 +1547,7 @@ impl TypeChecker {
                 }
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
-                let expected = substitute_generics(expected, &substitutions);
+                let expected = substitute(expected, &substitutions);
                 if !self.is_assignable(&expected, actual) {
                     self.span_stack.push(args[index].span);
                     self.error(
@@ -1554,7 +1562,7 @@ impl TypeChecker {
                     self.span_stack.pop();
                 }
             }
-            let return_type = substitute_generics(&ret, &substitutions);
+            let return_type = substitute(&ret, &substitutions);
             if matches!(&object_ty, ValueType::Known(Type::Named(name)) if name == "JwtNamespace")
                 && matches!(
                     method,

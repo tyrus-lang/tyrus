@@ -47,10 +47,11 @@ pub(super) fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads()
 #[test]
 pub(super) fn reports_async_closure_captures_before_codegen() {
     let source = r#"
+        import { Deque } from "tyrus:algorithm";
         function setup(): void {
-            const values: Set<i32> = Set<i32>();
-            const calculate = async (): Promise<i32> => values.size;
-            console.log(values.size);
+            const values: Deque<i32> = Deque<i32>();
+            const calculate = async (): Promise<i32> => values.length;
+            console.log(values.length);
         }
     "#;
     let diagnostics = diagnostics(source);

@@ -142,6 +142,9 @@ pub struct DocumentAnalysis {
     pub call_site_prefix_max_end: Vec<usize>,
     pub comptime_facts: crate::comptime::ComptimeFacts,
     pub ctfe: crate::ctfe::CtfeResult,
+    /// The type the checker settled for each arrow function that left one to
+    /// inference, by the span of the arrow.
+    pub arrow_signatures: HashMap<Span, Type>,
     pub tokens: Vec<SpannedToken>,
     pub program: Option<Program>,
 }
@@ -456,7 +459,7 @@ pub fn collect_reachable_interfaces(
     }
 }
 
-fn named_types_in(ty: &Type, names: &mut Vec<String>) {
+pub(crate) fn named_types_in(ty: &Type, names: &mut Vec<String>) {
     match ty {
         Type::Named(name) => names.push(name.clone()),
         Type::Apply { name, args } => {
@@ -470,10 +473,43 @@ fn named_types_in(ty: &Type, names: &mut Vec<String>) {
         | Type::Readonly(inner)
         | Type::Ref(inner)
         | Type::MutRef(inner)
-        | Type::KeyOf(inner) => named_types_in(inner, names),
-        Type::Result { success, error } => {
-            named_types_in(success, names);
-            named_types_in(error, names);
+        | Type::KeyOf(inner)
+        | Type::Set(inner)
+        | Type::Range(inner)
+        | Type::BinaryHeap(inner)
+        | Type::BinomialHeap(inner)
+        | Type::UnionFind(inner)
+        | Type::Counter(inner)
+        | Type::Deque(inner)
+        | Type::LinkedList(inner)
+        | Type::DoubleLinkedList(inner)
+        | Type::AvlTree(inner)
+        | Type::RedBlackTree(inner)
+        | Type::SplayTree(inner)
+        | Type::Treap(inner)
+        | Type::SortedSet(inner)
+        | Type::SkipList(inner) => named_types_in(inner, names),
+        Type::Result {
+            success: first,
+            error: second,
+        }
+        | Type::Map(first, second)
+        | Type::SortedMap(first, second)
+        | Type::Graph(first, second) => {
+            named_types_in(first, names);
+            named_types_in(second, names);
+        }
+        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+            for param in params {
+                named_types_in(param, names);
+            }
+            named_types_in(ret, names);
+        }
+        Type::Throws { function, effects } => {
+            named_types_in(function, names);
+            for effect in effects {
+                named_types_in(effect, names);
+            }
         }
         Type::Tuple(items) | Type::Union(items) => {
             for item in items {
@@ -1481,6 +1517,7 @@ fn analyze_parsed_program(
         call_site_prefix_max_end,
         comptime_facts,
         ctfe,
+        arrow_signatures: check_result.arrow_signatures,
         tokens,
         program: Some(lint_program),
     }

@@ -367,13 +367,35 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
-            || self.async_object_fields(&parameter.ty).is_some()
+            || self.async_frame_copies_parameter(&parameter.ty)
         {
             self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         }
         self.builder.build_store(slot, value).unwrap();
         Ok(())
+    }
+
+    /// Whether the frame keeps a value of its own for a parameter or capture
+    /// of this type, taken in [`Self::store_async_frame_parameter`], and so
+    /// has to release it. The caller's value, or the closure's environment,
+    /// can be gone before the frame finishes.
+    pub(super) fn async_frame_copies_parameter(&self, ty: &Type) -> bool {
+        if async_ref_counted_native_handle(ty) || self.async_object_fields(ty).is_some() {
+            return true;
+        }
+        match transparent_codegen_type(ty) {
+            Type::Array(element) => {
+                !element.is_copy() && !matches!(transparent_codegen_type(element), Type::Str)
+            }
+            Type::Optional(inner) => !inner.is_copy(),
+            Type::Map(_, _)
+            | Type::Set(_)
+            | Type::Result { .. }
+            | Type::Union(_)
+            | Type::Tuple(_) => !ty.is_copy() && self.async_owned_value_supported(ty),
+            _ => false,
+        }
     }
 
     pub(super) fn bind_async_frame_parameter(

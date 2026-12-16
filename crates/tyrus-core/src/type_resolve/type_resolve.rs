@@ -1713,6 +1713,28 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
         Type::Deque(value) => Type::Deque(Box::new(substitute(value, map))),
         Type::LinkedList(value) => Type::LinkedList(Box::new(substitute(value, map))),
         Type::DoubleLinkedList(value) => Type::DoubleLinkedList(Box::new(substitute(value, map))),
+        Type::AvlTree(value) => Type::AvlTree(Box::new(substitute(value, map))),
+        Type::RedBlackTree(value) => Type::RedBlackTree(Box::new(substitute(value, map))),
+        Type::SplayTree(value) => Type::SplayTree(Box::new(substitute(value, map))),
+        Type::Treap(value) => Type::Treap(Box::new(substitute(value, map))),
+        Type::SortedSet(value) => Type::SortedSet(Box::new(substitute(value, map))),
+        Type::SkipList(value) => Type::SkipList(Box::new(substitute(value, map))),
+        Type::Range(value) => Type::Range(Box::new(substitute(value, map))),
+        Type::SortedMap(first, second) => Type::SortedMap(
+            Box::new(substitute(first, map)),
+            Box::new(substitute(second, map)),
+        ),
+        Type::Graph(first, second) => Type::Graph(
+            Box::new(substitute(first, map)),
+            Box::new(substitute(second, map)),
+        ),
+        Type::Throws { function, effects } => Type::Throws {
+            function: Box::new(substitute(function, map)),
+            effects: effects
+                .iter()
+                .map(|effect| substitute(effect, map))
+                .collect(),
+        },
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),
@@ -1729,6 +1751,15 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             args: args.iter().map(|a| substitute(a, map)).collect(),
         },
         Type::Function { params, ret } => Type::Function {
+            params: params.iter().map(|p| substitute(p, map)).collect(),
+            ret: Box::new(substitute(ret, map)),
+        },
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => Type::GenericFunction {
+            type_params: type_params.clone(),
             params: params.iter().map(|p| substitute(p, map)).collect(),
             ret: Box::new(substitute(ret, map)),
         },

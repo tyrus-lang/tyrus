@@ -255,7 +255,25 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::ArrayLit(values),
                 ..
             }) => self.infer_array_literal_type(values),
+            Some(initial) => self.array_element_hint(initial),
+            None => None,
+        }
+    }
+
+    fn array_element_hint(&self, array: &Expr) -> Option<Type> {
+        let hint = self.referent_type_hint(array)?;
+        match transparent_codegen_type(&self.resolve_type(&hint)) {
+            Type::Array(element) => Some(element.as_ref().clone()),
             _ => None,
+        }
+    }
+
+    /// The type an item of an array literal gives the array: a spread gives
+    /// the elements of the array it spreads.
+    fn array_item_hint(&self, value: &Expr) -> Option<Type> {
+        match value.kind() {
+            ExprKind::Spread(inner) => self.array_element_hint(inner),
+            _ => self.expr_type_hint(value),
         }
     }
 
@@ -265,8 +283,14 @@ impl<'ctx> Codegen<'ctx> {
             ..
         }) = initial
         else {
-            return None;
+            return entry_types(self.array_element_hint(initial?)?);
         };
+        if entries
+            .iter()
+            .any(|entry| !matches!(entry.kind(), ExprKind::ArrayLit(_)))
+        {
+            return entry_types(self.infer_array_literal_type(entries)?);
+        }
         let mut keys = Vec::with_capacity(entries.len());
         let mut values = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -290,7 +314,7 @@ impl<'ctx> Codegen<'ctx> {
         let inferred = match first.kind() {
             ExprKind::IntLit(_) => Type::I32,
             ExprKind::FloatLit(_) => Type::F64,
-            _ => self.expr_type_hint(first)?,
+            _ => self.array_item_hint(first)?,
         };
         if matches!(first.kind(), ExprKind::UIntLit(_)) {
             return None;
@@ -301,7 +325,7 @@ impl<'ctx> Codegen<'ctx> {
                 matches!(value.kind(), ExprKind::IntLit(_)) && matches!(inferred, Type::I32)
                     || matches!(value.kind(), ExprKind::FloatLit(_))
                         && matches!(inferred, Type::F64)
-                    || self.expr_type_hint(value).as_ref() == Some(&inferred)
+                    || self.array_item_hint(value).as_ref() == Some(&inferred)
             })
             .then_some(inferred)
     }
@@ -1814,4 +1838,14 @@ pub(super) struct TupleSlice<'ctx> {
     pub(super) length: IntValue<'ctx>,
     pub(super) element_type: Type,
     pub(super) element_llvm: BasicTypeEnum<'ctx>,
+}
+
+fn entry_types(entry: Type) -> Option<(Type, Type)> {
+    match transparent_codegen_type(&entry) {
+        Type::Tuple(types) => match types.as_slice() {
+            [key, value] => Some((key.clone(), value.clone())),
+            _ => None,
+        },
+        _ => None,
+    }
 }

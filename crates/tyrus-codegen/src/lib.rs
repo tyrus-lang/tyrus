@@ -84,7 +84,7 @@ mod validators;
 use helpers::{
     closure_captures, const_float_literal, field_storage_type, infer_codegen_generics,
     is_float_type, is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
-    native_collection_handle, numeric_constant_type, substitute_type, transparent_codegen_type,
+    native_collection_handle, numeric_constant_type, transparent_codegen_type,
 };
 
 /// How to release something the current scope owns.
@@ -228,6 +228,7 @@ pub struct Codegen<'ctx> {
     fn_param_metadata: HashMap<String, Vec<Param>>,
     generic_fns: HashMap<String, GenericFunctionDefinition>,
     generic_specializations: HashMap<String, FunctionValue<'ctx>>,
+    pending_specializations: std::collections::VecDeque<core::PendingSpecialization<'ctx>>,
     type_substitutions: Vec<HashMap<String, Type>>,
     return_types: Vec<Type>,
     async_results: Vec<PointerValue<'ctx>>,

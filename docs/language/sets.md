@@ -19,3 +19,7 @@ description: Set collections and their native operations.
 A set can also be traversed directly with `for...of`. Adding an existing value does not create a duplicate.
 
 <!-- @include: ../.fragments/language/collections/set.md -->
+
+A set can be created from any array, not only from a literal. Repeated values are kept once:
+
+<!-- @include: ../.fragments/language/collections/from-array.md -->

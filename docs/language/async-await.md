@@ -39,6 +39,20 @@ Mutable objects with supported heap-owned fields may be replaced as a whole or u
 
 <!-- @include: ../.fragments/language/async-await/mutable-owned-object.md -->
 
+## Maps and Sets Across Await
+
+A `Map` or a `Set` can stay alive across suspensions, be awaited, be returned, and be received as a parameter.
+
+<!-- @include: ../.fragments/language/async-await/collections-across-await.md -->
+
+An async function works on its own copy of every value it receives or captures, because it may still be running after its caller has moved on. Writing to a received or captured collection would change only that copy, so it is rejected:
+
+::: danger error
+<!-- @include: ../.fragments/language/async-await/err-write-received-collection.md -->
+:::
+
+Build the new contents in a local and return it, as `collect` does above.
+
 ## Nested Control Flow
 
 Suspensions may appear through arbitrarily nested blocks, conditional branches, loops, switches, and structured error handling. The async state machine preserves active loop instances and lexical scopes between sibling suspension paths, so `break`, `continue`, branch-local bindings, and statements before or after each suspension retain their normal behavior. Both branches of a nested `if` may contain independent suspension chains with different lengths, payload types, and bindings; the condition is evaluated once.

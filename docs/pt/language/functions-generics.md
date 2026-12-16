@@ -13,6 +13,20 @@ Tyrus oferece arrow functions e valores de função nativos.
 
 Assinaturas de função incluem tipos de parâmetros e retorno. Corpos de expressão retornam implicitamente. Uma função non-`void` deve retornar um valor em todo caminho alcançável.
 
+### Inferência do Tipo de Retorno
+
+O tipo de retorno de uma arrow function pode ser omitido quando o corpo o define. Todos os `return` precisam concordar em um único tipo, e uma função sem valor retornado retorna `void`.
+
+<!-- @include: ../../.fragments/language/functions-generics/return-inference.md -->
+
+Quando o corpo não define um único tipo, a função precisa da anotação. Isso acontece com um objeto literal, cuja interface só uma anotação pode nomear, e com retornos que discordam entre si:
+
+::: danger error
+<!-- @include: ../../.fragments/language/functions-generics/err-return-inference.md -->
+:::
+
+Um valor ao lado de um `return;` vazio sugere um tipo de retorno opcional, `T?`. Escreva sempre o tipo de retorno em uma função cujos chamadores não deveriam precisar ler o corpo.
+
 ## Valores de Função
 
 <!-- @include: ../../.fragments/language/functions-generics/function-values.md -->

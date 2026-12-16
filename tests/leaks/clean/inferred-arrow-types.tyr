@@ -1,0 +1,45 @@
+interface Part {
+  name: string;
+  count: i32;
+}
+
+const sizes = (): [string, i32][] => [["one", 1], ["two", 2]];
+
+const main = (): void => {
+  const prefix = "item-".repeat(2);
+  const label = (text: string) => prefix + text;
+  const longer = (text: string) => {
+    const twice = text + text;
+    if (twice.length > 4) {
+      return twice;
+    }
+    return label(text);
+  };
+  const parts: Part[] = [
+    { name: "bolt".repeat(2), count: 3 },
+    { name: "nut".repeat(2), count: 5 },
+  ];
+  let round = 0;
+  while (round < 3) {
+    print(label("x"));
+    print(longer("ab"));
+    print(longer("abc"));
+    const names = parts.map((part) => part.name + "!");
+    print(names[1]);
+    const copies = [...parts, ...parts];
+    print(copies[3].name);
+    const total = parts.reduce((sum, part) => sum + part.count, 0);
+    print(total);
+    const distinct = Set(names);
+    print(distinct.has("boltbolt!"));
+    print(Set([...names, "washer"]).size);
+    const entries = sizes();
+    const counts = Map(entries);
+    print(counts.get("two") ?? 0);
+    const owned: [string, string][] = [["key", "value".repeat(2)]];
+    const texts = Map<string, string>(owned);
+    print(texts.get("key") ?? "none");
+    print(Map(owned).size);
+    round += 1;
+  }
+};

@@ -2340,6 +2340,8 @@ impl<'ctx> Codegen<'ctx> {
             (Type::Array(_), ExprKind::ArrayRepeat { .. }) => true,
             (Type::Optional(_), _) => true,
             (Type::Named(_) | Type::Object(_), ExprKind::ObjectLit(_)) => true,
+            (Type::Map(_, _), ExprKind::NewMap { .. })
+            | (Type::Set(_), ExprKind::NewSet { .. }) => true,
             _ => false,
         }
     }
@@ -2354,6 +2356,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Optional(_)
             | Type::Result { .. }
             | Type::Union(_)
+            | Type::Map(_, _)
+            | Type::Set(_)
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
             _ => false,

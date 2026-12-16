@@ -67,6 +67,7 @@ pub static CODES: &[DiagnosticCode] = &[
         Type
     ),
     diagnostic!("E0282", "Type annotations needed", Type),
+    diagnostic!("E0283", "Return type cannot be inferred", Type),
     diagnostic!("E0308", "Mismatched types", Type),
     diagnostic!("E0309", "Invalid regular expression flag", Validation),
     diagnostic!(

@@ -4091,11 +4091,17 @@ impl<'ctx> Codegen<'ctx> {
                     params,
                     ret_type,
                     is_async,
+                    body,
                     ..
                 },
             ..
         } = value
         {
+            let (params, ret_type) = if *is_async {
+                (params.clone(), ret_type.clone())
+            } else {
+                self.contextual_arrow_signature(value, params, ret_type, body)
+            };
             let ret = if matches!(ret_type, Type::Infer) {
                 if *is_async {
                     Type::Apply {
@@ -4106,7 +4112,7 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Void
                 }
             } else {
-                ret_type.clone()
+                ret_type
             };
             return Ok(self.resolve_type(&Type::Function {
                 params: params.iter().map(|p| p.ty.clone()).collect(),

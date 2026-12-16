@@ -6,6 +6,8 @@ pub mod analysis;
 pub mod archive;
 #[path = "array_literal_fusion/array_literal_fusion.rs"]
 pub mod array_literal_fusion;
+#[path = "arrow_signatures/arrow_signatures.rs"]
+mod arrow_signatures;
 #[path = "ast/ast.rs"]
 pub mod ast;
 #[path = "async_shapes/async_shapes.rs"]

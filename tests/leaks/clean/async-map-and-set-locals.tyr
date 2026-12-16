@@ -1,0 +1,90 @@
+interface Part {
+  name: string;
+  count: i32;
+}
+
+interface Shelf {
+  labels: Map<string, string>;
+}
+
+const tick = async (): Promise<i32> => 1;
+
+const collect = async (count: i32): Promise<Map<string, Part>> => {
+  const parts: Map<string, Part> = Map();
+  let index = 0;
+  while (index < count) {
+    await tick();
+    parts.set(`key${index}`, { name: "part".repeat(5), count: index });
+    index += 1;
+  }
+  return parts;
+};
+
+const measure = async (labels: Map<string, string>): Promise<i32> => {
+  await tick();
+  return labels.size as i32;
+};
+
+const names = (): Map<string, string> => Map([["b", "name".repeat(5)]]);
+
+const main = async (): Promise<void> => {
+  let round = 0;
+  while (round < 3) {
+    const parts = await collect(3);
+    print(parts.size);
+    const last = parts.get("key2");
+    await tick();
+    if (last) {
+      print(last.count);
+    }
+    round += 1;
+  }
+
+  const labels: Map<string, string> = Map();
+  labels.set("a", "first".repeat(5));
+  await tick();
+  labels.set("a", "second".repeat(5));
+  labels.set("b", "third".repeat(5));
+  await tick();
+  print(labels.get("a") ?? "none");
+  print(await measure(labels));
+
+  let current: Map<string, string> = Map();
+  current.set("a", "old".repeat(5));
+  await tick();
+  current = Map([["b", "new".repeat(5)]]);
+  await tick();
+  print(current.get("a") ?? "gone");
+  print(current.get("b") ?? "none");
+
+  const named = names();
+  await tick();
+  const moved = named;
+  await tick();
+  print(moved.get("b") ?? "none");
+
+  let seen: Set<string> = Set(["seen".repeat(5)]);
+  await tick();
+  seen.add("other");
+  print(seen.size);
+  seen = Set(["last"]);
+  await tick();
+  print(seen.has("last"));
+
+  const shelf: Shelf = { labels: Map([["b", "shelf".repeat(5)]]) };
+  await tick();
+  shelf.labels.set("c", "more".repeat(5));
+  await tick();
+  print(shelf.labels.get("c") ?? "none");
+
+  for (const value of labels.values()) {
+    await tick();
+    print(value);
+  }
+  const keys = labels.keys();
+  await tick();
+  print(keys.length);
+  const values = labels.values();
+  await tick();
+  print(values[0]);
+};

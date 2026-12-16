@@ -367,7 +367,10 @@ impl TypeChecker {
                         && self.async_mutable_copy_object_assignments_supported(body, name, &ty)
                 });
             let mutable_owned_object = *mutable
-                && matches!(ty, Type::Named(_) | Type::Object(_))
+                && matches!(
+                    ty,
+                    Type::Named(_) | Type::Object(_) | Type::Map(_, _) | Type::Set(_)
+                )
                 && value.as_ref().is_some_and(|value| {
                     self.async_owned_local_initializer(&ty, value)
                         && self.async_mutable_owned_object_assignments_supported(body, name, &ty)
@@ -781,19 +784,22 @@ impl TypeChecker {
                 kind: ExprKind::MethodCall { object, method, .. },
                 ..
             }) if crate::ast::place_root_ident(object).is_some_and(|root| root == name) => {
-                matches!(
-                    method.as_str(),
-                    "push"
-                        | "unshift"
-                        | "pop"
-                        | "shift"
-                        | "reverse"
-                        | "rotate"
-                        | "fill"
-                        | "copyWithin"
-                        | "sort"
-                        | "splice"
-                )
+                // A map or a set changes behind its handle, which the frame
+                // keeps as it is.
+                matches!(ty, Type::Map(_, _) | Type::Set(_))
+                    || matches!(
+                        method.as_str(),
+                        "push"
+                            | "unshift"
+                            | "pop"
+                            | "shift"
+                            | "reverse"
+                            | "rotate"
+                            | "fill"
+                            | "copyWithin"
+                            | "sort"
+                            | "splice"
+                    )
             }
             StmtKind::TryCatch {
                 try_body,
@@ -862,6 +868,47 @@ impl TypeChecker {
         })
     }
 
+    /// An async function keeps its own copy of the maps and sets it receives or
+    /// captures, because it can outlive the caller. A write would land in that
+    /// copy and nobody could read it.
+    pub(super) fn refuse_write_to_async_copy(&mut self, object: &Expr, method: &str) {
+        if !matches!(method, "set" | "getOrInsert" | "delete" | "add" | "clear")
+            || self.async_function_stack.last() != Some(&true)
+        {
+            return;
+        }
+        let Some(root) = crate::ast::place_root_ident(object) else {
+            return;
+        };
+        let Some(symbol) = self.lookup(root) else {
+            return;
+        };
+        if matches!(
+            symbol.ty,
+            ValueType::Known(Type::Ref(_) | Type::MutRef(_)) | ValueType::Unknown
+        ) {
+            return;
+        }
+        let parameter = matches!(symbol.kind, SymbolKind::Parameter);
+        let captured = self
+            .declaration_fn_depth(root)
+            .is_some_and(|depth| depth > 0 && depth < self.fn_depth);
+        if !parameter && !captured {
+            return;
+        }
+        let origin = if captured { "captures" } else { "receives" };
+        self.error_at_with_help(
+            "E0384",
+            format!(
+                "cannot call mutating method `{method}` on `{root}`: an async function works on its own copy of what it {origin}"
+            ),
+            object.span,
+            vec![format!(
+                "build the new contents in a local of this function and return it, instead of writing to `{root}`"
+            )],
+        );
+    }
+
     pub(super) fn async_owned_local_initializer(&mut self, ty: &Type, expression: &Expr) -> bool {
         if matches!(ty, Type::Named(name) if name == "DigestStream")
             && matches!(expression.kind(), ExprKind::MethodCall { .. })
@@ -885,6 +932,14 @@ impl TypeChecker {
             Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => inner.as_ref(),
             other => other,
         };
+        if matches!(shape, Type::Map(_, _) | Type::Set(_)) {
+            return crate::ast::is_borrowed_place(expression)
+                || match expression.kind() {
+                    ExprKind::NewMap { .. } | ExprKind::NewSet { .. } | ExprKind::Await(_) => true,
+                    ExprKind::FnCall { callee, .. } => self.program_function_call(callee),
+                    _ => false,
+                };
+        }
         let Type::Array(element) = shape else {
             return true;
         };
@@ -1361,6 +1416,8 @@ impl TypeChecker {
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Map(_, value) => value.is_copy() || self.async_owned_value_supported(value),
+            Type::Set(_) => true,
             Type::Result { success, error } => {
                 (matches!(success.as_ref(), Type::Void)
                     || success.is_copy()
@@ -1388,6 +1445,8 @@ impl TypeChecker {
             | Type::Optional(_)
             | Type::Result { .. }
             | Type::Union(_)
+            | Type::Map(_, _)
+            | Type::Set(_)
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
             _ => false,

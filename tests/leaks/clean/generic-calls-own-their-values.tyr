@@ -1,0 +1,55 @@
+interface Failure {
+  code: string;
+}
+
+interface Part {
+  name: string;
+}
+
+function unwrap<T>(result: Result<T, Failure>): T throws Failure {
+  match (result) {
+    Ok(value) => { return value; }
+    Err(error) => { throw error; }
+  }
+}
+
+function same<T>(value: T): T {
+  return value;
+}
+
+function pair<T>(value: T): T[] {
+  const first = same(value);
+  return [first, same(value)];
+}
+
+function contents<K, V>(entries: Map<K, V>): V[] {
+  return entries.values();
+}
+
+const load = (good: boolean): Result<string, Failure> => {
+  if (good) {
+    return Ok("loaded".repeat(4));
+  }
+  const failure: Failure = { code: "missing".repeat(4) };
+  return Err(failure);
+};
+
+const save = (): Result<void, Failure> => Ok();
+
+const main = (): void => {
+  try {
+    unwrap(save());
+    print(unwrap(load(true)));
+    print(unwrap(load(false)));
+  } catch (error: Failure) {
+    print(error.code);
+  }
+  const part: Part = { name: "part".repeat(5) };
+  print(same(part).name);
+  print(pair("text".repeat(5))[1]);
+  const entries: Map<string, string> = Map([["a", "entry".repeat(4)]]);
+  print(contents(entries)[0]);
+  for (const step of [1, 2, 3]) {
+    print(same(`step ${step}`));
+  }
+};
