@@ -89,3 +89,11 @@ The fix is to return the value instead of writing it, or to hold the shared stat
 <!-- @include: ../.fragments/language/functions-generics/generics.md -->
 
 Generic functions use native monomorphization: the compiler emits one LLVM specialization per concrete type combination. Generic substitution works through arrays, references, optionals and function types.
+
+### Constraints
+
+`T extends Named` accepts every interface that has the fields of `Named`, with the same types, whether or not it declares the relation. The caller does not need to import the interface the constraint names.
+
+<!-- @include: ../.fragments/language/functions-generics/constraints.md -->
+
+Type arguments are inferred from the call, also when the parameter wraps them, as in `Result<T, string>` or `Map<string, T>`, and a generic function works the same way when it is imported from another module.

@@ -140,7 +140,12 @@ const main = (): void => {
     assert!(
         stderr.contains("E0412")
             && stderr.contains("cannot find type `Address`")
-            && stderr.contains("add `Address` to the import"),
+            && stderr.contains("add `import { Address } from \"./schemas/person\";`"),
         "unexpected diagnostic: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("error[").count(),
+        1,
+        "the missing import is the only mistake: {stderr}"
     );
 }

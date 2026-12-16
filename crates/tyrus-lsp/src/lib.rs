@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
@@ -15,6 +15,7 @@ use tyrus_core::analysis::{
 };
 use tyrus_core::ast::{Expr, Field, Item, Stmt, Type};
 use tyrus_core::parser::Parser;
+use tyrus_core::project::relative_module_source;
 
 static LSP_TRACE_ENABLED: OnceLock<bool> = OnceLock::new();
 

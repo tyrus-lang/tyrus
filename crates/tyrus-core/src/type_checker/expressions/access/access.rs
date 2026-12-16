@@ -74,7 +74,9 @@ impl TypeChecker {
                         enum_info.members.iter().any(|(member, _)| member == field)
                     }) {
                         self.mark_used(type_name);
-                        return ValueType::Known(Type::Named(type_name.clone()));
+                        return ValueType::Known(Type::Named(
+                            self.enum_spelling(type_name).to_string(),
+                        ));
                     }
                     if self.enums.contains_key(type_name) {
                         self.error(

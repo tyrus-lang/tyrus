@@ -428,6 +428,8 @@ pub struct AnalyzeContext<'a> {
     pub import_db_models: Option<&'a HashMap<String, crate::ast::DbModelMetadata>>,
     pub import_validators: Option<&'a HashMap<String, Type>>,
     pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
+    pub type_definitions: Option<&'a HashMap<String, crate::module_types::TypeDefinition>>,
+    pub foreign_types: Option<&'a HashMap<String, crate::module_types::ForeignType>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
     pub db_schema: Option<&'a crate::db::DbSchemaSnapshot>,
     pub db_schema_error: Option<&'a str>,
@@ -456,6 +458,64 @@ pub fn collect_reachable_interfaces(
                 reachable.insert(name, fields);
             }
         }
+    }
+}
+
+/// A name written without its import is reported once. What else would mention
+/// it only compares that name with the type it was meant to be.
+fn drop_consequences_of_missing_imports(
+    diagnostics: &mut Vec<AnalysisDiagnostic>,
+    foreign_types: &HashMap<String, crate::module_types::ForeignType>,
+) {
+    let missing = foreign_types
+        .values()
+        .map(|foreign| foreign.name.as_str())
+        .filter(|name| {
+            let message = format!("cannot find type `{name}` in this scope");
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E0412" && diagnostic.message == message)
+        })
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return;
+    }
+    diagnostics.retain(|diagnostic| {
+        diagnostic.code == "E0412"
+            || !missing
+                .iter()
+                .any(|name| crate::module_types::count_names(&diagnostic.message, name) > 0)
+    });
+}
+
+/// Nothing an editor or a terminal shows spells a type by its global name.
+fn write_readable_names(
+    diagnostics: &mut [AnalysisDiagnostic],
+    symbols: &mut [Symbol],
+    expression_types: &mut [ExpressionTypeInfo],
+    foreign_types: &HashMap<String, crate::module_types::ForeignType>,
+) {
+    use crate::module_types::{homonym_help, readable};
+    let rewrite = |text: &mut String| {
+        if let std::borrow::Cow::Owned(clean) = readable(text) {
+            *text = clean;
+        }
+    };
+    for diagnostic in diagnostics {
+        diagnostic
+            .help
+            .extend(homonym_help(&diagnostic.message, foreign_types));
+        rewrite(&mut diagnostic.message);
+        diagnostic.help.iter_mut().for_each(rewrite);
+        for related in &mut diagnostic.related {
+            rewrite(&mut related.message);
+        }
+    }
+    for symbol in symbols {
+        rewrite(&mut symbol.ty);
+    }
+    for expression in expression_types {
+        rewrite(&mut expression.ty);
     }
 }
 
@@ -499,11 +559,37 @@ pub(crate) fn named_types_in(ty: &Type, names: &mut Vec<String>) {
             named_types_in(first, names);
             named_types_in(second, names);
         }
-        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+        Type::Function { params, ret } => {
             for param in params {
                 named_types_in(param, names);
             }
             named_types_in(ret, names);
+        }
+        Type::GenericFunction {
+            type_params,
+            params,
+            ret,
+        } => {
+            for constraint in type_params
+                .iter()
+                .filter_map(|param| param.constraint.as_ref())
+            {
+                named_types_in(constraint, names);
+            }
+            for param in params {
+                named_types_in(param, names);
+            }
+            named_types_in(ret, names);
+        }
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => {
+            for ty in [check, bound, then, otherwise] {
+                named_types_in(ty, names);
+            }
         }
         Type::Throws { function, effects } => {
             named_types_in(function, names);
@@ -633,6 +719,8 @@ pub fn analyze_with_imports(
             import_db_models: None,
             import_validators: None,
             reachable_interfaces: None,
+            type_definitions: None,
+            foreign_types: None,
             env_schema: None,
             db_schema: None,
             db_schema_error: None,
@@ -706,7 +794,7 @@ fn analyze_with_context_controlled(
         parser = parser.with_cancellation(std::sync::Arc::clone(signal));
     }
     let mut recovered_terminators = 0;
-    let mut program = loop {
+    let program = loop {
         match parser.parse_program() {
             Ok(program) => break program,
             Err(error) => {
@@ -758,10 +846,6 @@ fn analyze_with_context_controlled(
         .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
     {
         return Err(AnalysisCancelled);
-    }
-
-    if let Some(backend) = context.db_backend {
-        crate::db::apply_backend_model_defaults(&mut program, Some(backend));
     }
 
     // The parser is done with the stream, so the tokens move out instead of
@@ -963,6 +1047,7 @@ fn analyze_parsed_program(
         };
     }
     stop_if_cancelled!();
+    crate::db::apply_backend_model_defaults(&mut program, context.db_backend);
     let lint_program = program.clone();
     let empty_types = HashMap::default();
     let empty_interfaces = HashMap::default();
@@ -978,6 +1063,10 @@ fn analyze_parsed_program(
     let import_throws = context.import_throws.unwrap_or(&empty_throws);
     let empty_reachable = HashMap::default();
     let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
+    let empty_definitions = HashMap::default();
+    let type_definitions = context.type_definitions.unwrap_or(&empty_definitions);
+    let empty_foreign = HashMap::default();
+    let foreign_types = context.foreign_types.unwrap_or(&empty_foreign);
 
     crate::module_loader::desugar_namespace_imports(&mut program);
     stop_if_cancelled!();
@@ -985,6 +1074,7 @@ fn analyze_parsed_program(
         &mut program,
         import_type_aliases,
         import_types,
+        type_definitions,
     );
     stop_if_cancelled!();
 
@@ -1155,6 +1245,8 @@ fn analyze_parsed_program(
         checker.set_import_targets(targets.clone());
     }
     checker.set_entry_point(context.entry_point);
+    checker.set_type_definitions(type_definitions.clone());
+    checker.set_foreign_types(foreign_types.clone());
     let empty_import_validators = HashMap::default();
     let empty_import_db_models = HashMap::default();
     let mut check_result = checker.analyze_program_with_imports(
@@ -1402,6 +1494,14 @@ fn analyze_parsed_program(
                 .import_validators
                 .is_some_and(|validators| validators.contains_key(&symbol.name));
     }
+
+    drop_consequences_of_missing_imports(&mut diagnostics, foreign_types);
+    write_readable_names(
+        &mut diagnostics,
+        &mut symbols,
+        &mut expression_types,
+        foreign_types,
+    );
 
     let mut symbol_declaration_index = (0..symbols.len()).collect::<Vec<_>>();
     symbol_declaration_index.sort_by_key(|index| symbols[*index].declaration.start);

@@ -86,31 +86,6 @@ pub(super) fn collect_tyrus_files_with_options(
     false
 }
 
-pub(super) fn relative_module_source(current: &Path, target: &Path) -> Option<String> {
-    let from = current.parent()?;
-    let mut from_components = from.components().collect::<Vec<_>>();
-    let mut target_components = target.components().collect::<Vec<_>>();
-    while from_components.first() == target_components.first() {
-        from_components.remove(0);
-        target_components.remove(0);
-    }
-    let mut relative = PathBuf::new();
-    for component in from_components {
-        if !matches!(component, Component::CurDir) {
-            relative.push("..");
-        }
-    }
-    for component in target_components {
-        relative.push(component.as_os_str());
-    }
-    relative.set_extension("");
-    let mut source = relative.to_string_lossy().replace('\\', "/");
-    if !source.starts_with('.') {
-        source = format!("./{source}");
-    }
-    Some(source)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{collect_tyrus_files, collect_tyrus_files_with_options};

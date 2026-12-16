@@ -97,6 +97,20 @@ Um import por namespace liga todos os exports de uma vez. Nomes fora de escopo s
 
 Buscar `token.sign` de `src/main.tyr` falha do mesmo jeito que falha qualquer nome que o módulo não exporta.
 
+## Tipos mantêm a identidade
+
+Um tipo é a declaração que o criou, não o nome que um arquivo escreve. Dois arquivos podem exportar um `Point` cada um, e eles continuam sendo dois tipos diferentes aonde quer que seus valores vão. Um import pode renomear qualquer um deles com `as`, e o novo nome continua significando o mesmo tipo.
+
+<!-- @include: ../../.fragments/language/visibility/types-across.md -->
+
+Atribuir um ao outro é erro mesmo quando os campos são iguais, e a mensagem diz qual módulo declara o outro tipo.
+
+Um valor pode chegar a um arquivo que nunca importa o tipo dele, por exemplo como resultado de uma função importada. O arquivo pode guardá-lo, compará-lo, colocá-lo em um array e passá-lo adiante. Ler seus membros exige o import, e o erro diz qual está faltando. O editor o oferece como Quick Fix.
+
+::: danger error
+<!-- @include: ../../.fragments/language/visibility/types-across-error.md -->
+:::
+
 ## O que o `protect` recusa
 
 `protect` descreve onde uma declaração é visível, então precisa de uma declaração à qual se ligar. Duas formas não têm uma.

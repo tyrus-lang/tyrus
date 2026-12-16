@@ -1179,12 +1179,21 @@ fn no_unused_imports_cancellable(
         .symbols
         .iter()
         .filter(|symbol| symbol.kind != SymbolKind::Import)
-        .flat_map(|symbol| {
-            symbol
-                .ty
-                .split(|character: char| !character.is_alphanumeric() && character != '_')
+        .map(|symbol| symbol.ty.as_str())
+        // The members of a type are visible only where it is imported, so a
+        // value of the type needs the import even if nothing is named after it.
+        // A list of them does not: `cpus().length` reads no member of `CpuInfo`.
+        .chain(
+            ctx.analysis
+                .expression_types
+                .iter()
+                .map(|expression| expression.ty.as_str())
+                .filter(|ty| !ty.contains(['[', '<'])),
+        )
+        .flat_map(|ty| {
+            ty.split(|character: char| !character.is_alphanumeric() && character != '_')
+                .filter(|name| !name.is_empty())
         })
-        .filter(|name| !name.is_empty())
         .map(str::to_string)
         .collect::<HashSet<_>>();
     let mut diagnostics = Vec::new();

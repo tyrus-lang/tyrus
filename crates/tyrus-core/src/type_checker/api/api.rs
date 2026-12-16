@@ -41,6 +41,8 @@ impl TypeChecker {
             interfaces,
             data_interfaces: HashSet::default(),
             reachable_only_types: HashSet::default(),
+            type_definitions: HashMap::default(),
+            foreign_types: HashMap::default(),
             type_aliases: HashMap::default(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
             type_param_constraints: Vec::new(),
@@ -107,6 +109,17 @@ impl TypeChecker {
 
     pub fn set_db_backend(&mut self, backend: Option<crate::db::DatabaseBackend>) {
         self.db_backend = backend;
+    }
+
+    pub fn set_type_definitions(
+        &mut self,
+        definitions: HashMap<String, crate::module_types::TypeDefinition>,
+    ) {
+        self.type_definitions = definitions;
+    }
+
+    pub fn set_foreign_types(&mut self, types: HashMap<String, crate::module_types::ForeignType>) {
+        self.foreign_types = types;
     }
 
     pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {
@@ -294,6 +307,9 @@ impl TypeChecker {
         }
         self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
+        for (name, definition) in &self.type_definitions {
+            self.generic_defs.register_definition(name, definition);
+        }
         for (name, fields) in import_interfaces
             .iter()
             .chain(import_reachable_interfaces.iter())

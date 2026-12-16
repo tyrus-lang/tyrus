@@ -2021,7 +2021,7 @@ fn exposes_native_module_signatures() {
         native_import_type("tyrus:fs", "writeFileSync")
             .unwrap()
             .to_string(),
-        "(string, string, string) => void"
+        "(string, string) => Result<void, FsError>"
     );
     assert_eq!(
         native_import_detail("tyrus:fs", "writeFileSync"),

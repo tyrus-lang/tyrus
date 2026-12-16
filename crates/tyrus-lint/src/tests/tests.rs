@@ -1744,3 +1744,93 @@ const malformed = db.query<UserRow>("SELECT id FROM", []);
     let diagnostics = lint_source(source, &LintConfig::default());
     assert!(codes(&diagnostics, "db-no-extra-select-columns").is_empty());
 }
+
+#[test]
+fn types_keep_their_identity_across_the_modules_of_a_project() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-identity-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("shapes.tyr"),
+        "export interface Point { x: i32; }\nexport const origin = (): Point => ({ x: 1 });\nexport function id<T>(v: T): T { return v; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("renamed.tyr"),
+        "import { id, origin, Point as Q } from \"./shapes\";\n\nexport const first = (): i32 => {\n  const q: Q = id(origin());\n  return q.x;\n};\n",
+    )
+    .unwrap();
+    let homonym = "import { origin } from \"./shapes\";\n\ninterface Point {\n  z: f64;\n}\n\nexport const wrong = (): Point => origin();\n";
+    std::fs::write(src.join("homonym.tyr"), homonym).unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let errors = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter().map(|found| (&report.path, found)))
+        .filter(|(_, found)| found.code.starts_with('E'))
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    let (path, found) = errors[0];
+    assert!(path.ends_with("homonym.tyr"), "{path:?}");
+    assert_eq!(found.code, "E0308");
+    assert!(!found.message.contains("__tyrus_"), "{}", found.message);
+}
+
+#[test]
+fn a_controller_takes_the_types_of_its_handlers_from_the_route() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-controller-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src/routes")).unwrap();
+    std::fs::create_dir_all(root.join("src/controllers")).unwrap();
+    std::fs::write(
+        root.join("tyrus.json"),
+        r#"{ "project": { "name": "notes", "version": "0.1.0" } }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/controllers/note.tyr"),
+        "import { HttpStatus } from \"tyrus:http\";\n\nexport const getNote = (req, res) => {\n  res.status(HttpStatus.Ok).send({ text: req.params.id });\n};\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/routes/note.tyr"),
+        "import { HttpRouter } from \"tyrus:http\";\nimport { getNote } from \"../controllers/note\";\n\nexport interface NoteParams {\n  id: string;\n}\n\nexport interface NoteReply {\n  text: string;\n}\n\nexport const noteRoutes = (app: HttpRouter): void => {\n  app.get(\"/notes/:id\", {\n    params: NoteParams,\n    response: { 200: NoteReply },\n    handler: getNote,\n  });\n};\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let errors = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter().map(|found| (&report.path, found)))
+        .filter(|(_, found)| found.code.starts_with('E'))
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn an_import_needed_to_read_a_member_is_used() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-member-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/shapes.tyr"),
+        "export interface Point { x: i32; }\nexport interface Size { w: i32; }\nexport const origin = (): Point => ({ x: 1 });\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/use.tyr"),
+        "import { origin, Point, Size } from \"./shapes\";\n\nexport const first = (): i32 => origin().x;\n",
+    )
+    .unwrap();
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let found = reports
+        .iter()
+        .flat_map(|report| &report.diagnostics)
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(found, ["import `Size` is never used"]);
+}

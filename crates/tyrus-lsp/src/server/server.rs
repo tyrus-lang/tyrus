@@ -1268,7 +1268,7 @@ impl LanguageServer for Backend {
                     .import_source
                     .as_deref()
                     .and_then(|module| native_import_detail(module, imported))
-                    .map_or_else(|| ty.to_string(), str::to_string);
+                    .map_or_else(|| crate::backend::type_label(&ty), str::to_string);
                 example = symbol
                     .import_source
                     .as_deref()
@@ -2311,7 +2311,8 @@ pub(super) fn diagnostic_has_quick_fix_candidate(diagnostic: &Diagnostic) -> boo
                 .message
                 .starts_with("use of undeclared identifier `"))
         || diagnostic_help_strings(diagnostic).iter().any(|help| {
-            diagnostic_change_annotation_to_borrow_help(help).is_some()
+            help.contains("; add `import { ")
+                || diagnostic_change_annotation_to_borrow_help(help).is_some()
                 || diagnostic_change_callback_parameter_type_help(help).is_some()
                 || diagnostic_change_async_return_type_help(help).is_some()
                 || diagnostic_object_import_help(help).is_some()
@@ -2631,6 +2632,13 @@ fn quick_fixes_for_diagnostics_with_analysis(
         }
         if diagnostic_code_is(diagnostic, "E2743") {
             push_trim_cors_origin_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if ["E0412", "E0599", "E0609"]
+            .iter()
+            .any(|code| diagnostic_code_is(diagnostic, code))
+            && push_import_foreign_type_code_actions(&mut actions, uri, source, diagnostic)
+        {
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0412") {
@@ -4465,6 +4473,51 @@ fn unimported_native_member_owner(message: &str) -> Option<&str> {
         .1
         .strip_suffix('`')?;
     tyrus_core::module_loader::native_interface_module(owner).map(|_| owner)
+}
+
+/// A type another project module declares is imported the way the help of the
+/// diagnostic spells it, since only the compiler knows which module that is.
+fn push_import_foreign_type_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) -> bool {
+    let before = actions.len();
+    for help in diagnostic_help_strings(diagnostic) {
+        let Some((specifier, module)) = help
+            .rsplit_once("; add `import { ")
+            .and_then(|(_, import)| import.strip_suffix("\";`"))
+            .and_then(|import| import.split_once(" } from \""))
+        else {
+            continue;
+        };
+        if module.starts_with("tyrus:") {
+            continue;
+        }
+        let name = specifier.split(" as ").next().unwrap_or(specifier);
+        let edit = if name == tyrus_core::ast::DEFAULT_EXPORT {
+            let local = specifier.rsplit(" as ").next().unwrap_or(specifier);
+            crate::imports::auto_import_edit_with_default(source, module, local, true)
+        } else {
+            crate::imports::auto_import_edit(source, module, specifier)
+        };
+        let Some(edit) = edit else {
+            continue;
+        };
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: format!("Import `{specifier}` from `{module}`"),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+                ..WorkspaceEdit::default()
+            }),
+            is_preferred: Some(true),
+            ..CodeAction::default()
+        }));
+    }
+    actions.len() > before
 }
 
 /// Members of a native interface are visible only where it is imported by name, so a field or

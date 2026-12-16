@@ -1,12 +1,15 @@
 use std::borrow::Cow;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tyrus_core::analysis::{
     AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, DocumentAnalysis, SymbolKind, analyze,
     analyze_with_context, resolve_import_path,
 };
-use tyrus_core::ast::{ExprKind, Field, Item, Program, StmtKind, Type};
+use tyrus_core::ast::{ExportDecl, Item, Program};
 use tyrus_core::collections::{HashMap, HashSet};
+use tyrus_core::module_types::{
+    ImportedSymbols, ModuleExports, ModuleRegistry, PublishedModule, path_symbols,
+};
 use tyrus_core::parser::Parser;
 
 #[path = "config/config.rs"]
@@ -145,20 +148,28 @@ fn lint_source_with_analysis(
     diagnostics
 }
 
+/// What linting one file learned about the modules it imports.
+#[derive(Default)]
+struct ProjectModules {
+    registry: ModuleRegistry,
+    exports: HashMap<PathBuf, ModuleExports>,
+    visiting: HashSet<PathBuf>,
+}
+
 fn analyze_file_source(
     file: &Path,
     source: &str,
     env_schema: Option<&tyrus_core::env::EnvSchema>,
 ) -> DocumentAnalysis {
-    analyze_file_source_inner(file, source, env_schema, &mut HashSet::default())
+    analyze_module(file, source, env_schema, &mut ProjectModules::default()).0
 }
 
-fn analyze_file_source_inner(
+fn analyze_module(
     file: &Path,
     source: &str,
     env_schema: Option<&tyrus_core::env::EnvSchema>,
-    visiting: &mut HashSet<std::path::PathBuf>,
-) -> DocumentAnalysis {
+    modules: &mut ProjectModules,
+) -> (DocumentAnalysis, ImportedSymbols) {
     let entry_point = tyrus_core::project::is_entry_module(file);
     let project_root = tyrus_core::project::find_project_root(file);
     let project_database = project_root
@@ -181,16 +192,6 @@ fn analyze_file_source_inner(
     let db_schema_error = db_schema_result
         .as_ref()
         .and_then(|result| result.as_ref().err());
-    if !visiting.insert(file.to_path_buf()) {
-        return analyze_with_context(
-            source,
-            AnalyzeContext {
-                env_schema,
-                entry_point,
-                ..AnalyzeContext::default()
-            },
-        );
-    }
     let mut analysis = analyze_with_context(
         source,
         AnalyzeContext {
@@ -199,25 +200,22 @@ fn analyze_file_source_inner(
             ..AnalyzeContext::default()
         },
     );
-    let mut import_types = HashMap::default();
-    let mut import_interfaces = HashMap::default();
-    let mut import_type_aliases = HashMap::default();
-    let mut import_enums = HashMap::default();
-    let mut import_db_models = HashMap::default();
-    let mut reachable_interfaces = HashMap::default();
+    let mut imports = ImportedSymbols::default();
+    if !modules.visiting.insert(file.to_path_buf()) {
+        return (analysis, imports);
+    }
     let mut import_diagnostics = Vec::new();
-    let has_implicit_timestamps =
-        tyrus_core::analysis::parse_for_analysis(source).is_ok_and(|(_, program)| {
-            program.items.iter().any(|item| {
-                matches!(
-                    item,
-                    Item::InterfaceDecl {
-                        db_model: Some(model),
-                        ..
-                    } if model.timestamps
-                )
-            })
-        });
+    let has_implicit_timestamps = analysis.program.as_ref().is_some_and(|program| {
+        program.items.iter().any(|item| {
+            matches!(
+                item,
+                Item::InterfaceDecl {
+                    db_model: Some(model),
+                    ..
+                } if model.timestamps
+            )
+        })
+    });
 
     for import in analysis
         .symbols
@@ -228,546 +226,177 @@ fn analyze_file_source_inner(
             continue;
         };
         let imported = import.imported_name.as_deref().unwrap_or(&import.name);
-        if imported.is_empty() {
-            continue;
-        }
+        let range = &import.declaration;
         if module.starts_with("tyrus:") {
-            if let Some((ty, interface_fields, alias_ty)) =
-                tyrus_core::module_loader::native_export_info(module, imported)
-            {
-                insert_import_info(
-                    &import.name,
-                    ty,
-                    interface_fields,
-                    alias_ty,
-                    &mut import_types,
-                    &mut import_interfaces,
-                    &mut import_type_aliases,
-                );
-                if let Some(enum_info) =
-                    tyrus_core::module_loader::native_export_enum(module, imported)
-                {
-                    import_enums.insert(import.name.clone(), enum_info);
-                }
-            } else {
-                import_diagnostics.push(AnalysisDiagnostic {
-                    code: "E0432".to_string(),
-                    range: import.declaration.clone(),
-                    severity: DiagnosticSeverity::Error,
-                    message: format!("module `{module}` does not export `{imported}`"),
-                    related: Vec::new(),
-                    help: Vec::new(),
-                });
+            if imported.is_empty() || (module == "tyrus:db" && imported == "db") {
+                imports.import_native_namespace(module, &import.name);
+            } else if !imports.import_native(module, imported, &import.name) {
+                import_diagnostics.push(import_error(
+                    "E0432",
+                    range,
+                    format!("module `{module}` does not export `{imported}`"),
+                    Vec::new(),
+                ));
             }
             continue;
         }
 
         let Some(target) = resolve_import_path(file, module) else {
-            import_diagnostics.push(AnalysisDiagnostic {
-                code: "E0432".to_string(),
-                range: import.declaration.clone(),
-                severity: DiagnosticSeverity::Error,
-                message: format!("unsupported module `{module}`"),
-                related: Vec::new(),
-                help: vec![
+            import_diagnostics.push(import_error(
+                "E0432",
+                range,
+                format!("unsupported module `{module}`"),
+                vec![
                     "use a relative module path such as `./module` or a supported `tyrus:` module"
                         .to_string(),
                 ],
-            });
+            ));
             continue;
         };
-        add_local_import_info(
-            ImportResolutionContext {
-                file,
-                import_types: &mut import_types,
-                import_interfaces: &mut import_interfaces,
-                import_type_aliases: &mut import_type_aliases,
-                import_enums: &mut import_enums,
-                import_db_models: &mut import_db_models,
-                reachable_interfaces: &mut reachable_interfaces,
-                import_diagnostics: &mut import_diagnostics,
-                env_schema,
-                visiting,
-            },
-            &target,
-            module,
-            imported,
-            &import.name,
-            &import.declaration,
-        );
+        let Some(exports) = module_exports(&target, env_schema, modules) else {
+            import_diagnostics.push(import_error(
+                "E0583",
+                range,
+                format!("cannot resolve module `{module}`"),
+                Vec::new(),
+            ));
+            continue;
+        };
+        if imported.is_empty() {
+            imports.import_namespace(&import.name, &exports, file, &modules.registry);
+            continue;
+        }
+        if let Some(violation) =
+            tyrus_core::module_loader::protected_import_violation(file, &target, imported)
+        {
+            import_diagnostics.push(import_error(
+                "E3308",
+                range,
+                violation.message(imported, module),
+                violation.help(imported),
+            ));
+            continue;
+        }
+        if !imports.import(&import.name, &exports, imported, file, &modules.registry) {
+            import_diagnostics.push(if imported == tyrus_core::ast::DEFAULT_EXPORT {
+                import_error(
+                    "E0432",
+                    range,
+                    format!("module `{module}` has no default export"),
+                    vec![format!(
+                        "add `export default <name>;` to `{module}`, or import a named export instead"
+                    )],
+                )
+            } else {
+                import_error(
+                    "E0432",
+                    range,
+                    format!("module `{module}` does not export `{imported}`"),
+                    Vec::new(),
+                )
+            });
+        }
     }
 
-    if has_implicit_timestamps
-        && let Some((ty, fields, alias_ty)) =
-            tyrus_core::module_loader::native_export_info("tyrus:temporal", "Instant")
-    {
-        insert_import_info(
-            "Instant",
-            ty,
-            fields,
-            alias_ty,
-            &mut import_types,
-            &mut import_interfaces,
-            &mut import_type_aliases,
-        );
+    if has_implicit_timestamps && !imports.types.contains_key("Instant") {
+        imports.import_native("tyrus:temporal", "Instant", "Instant");
     }
 
-    if !import_types.is_empty()
-        || !import_interfaces.is_empty()
-        || !import_type_aliases.is_empty()
-        || !import_enums.is_empty()
-    {
-        analysis = analyze_with_context(
-            source,
-            AnalyzeContext {
-                import_types: Some(&import_types),
-                import_targets: None,
-                entry_point,
-                import_interfaces: Some(&import_interfaces),
-                import_behaviors: None,
-                import_type_aliases: Some(&import_type_aliases),
-                import_enums: Some(&import_enums),
-                import_throws: None,
-                import_db_models: Some(&import_db_models),
-                import_validators: None,
-                reachable_interfaces: Some(&reachable_interfaces),
-                env_schema,
-                db_schema,
-                db_schema_error: db_schema_error.map(String::as_str),
-                db_backend: db_backend.as_ref(),
-            },
-        );
+    if let Some(program) = &analysis.program {
+        imports.finish(program, file, &modules.registry, &path_symbols(file));
+    }
+    let contextual_program = analysis.program.clone().and_then(|mut program| {
+        imports
+            .adopt_http_context(file, &mut program)
+            .then_some(program)
+    });
+    if !imports.is_empty() || contextual_program.is_some() {
+        let context = AnalyzeContext {
+            entry_point,
+            env_schema,
+            db_schema,
+            db_schema_error: db_schema_error.map(String::as_str),
+            db_backend: db_backend.as_ref(),
+            ..imports.context()
+        };
+        analysis = match contextual_program {
+            Some(program) => tyrus_core::analysis::analyze_parsed(
+                source,
+                std::mem::take(&mut analysis.tokens),
+                program,
+                context,
+            ),
+            None => analyze_with_context(source, context),
+        };
     }
     analysis.diagnostics.extend(import_diagnostics);
-    visiting.remove(file);
-    analysis
+    modules.visiting.remove(file);
+    (analysis, imports)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the arguments update the three parallel semantic import maps without allocating an aggregate"
-)]
-fn insert_import_info(
-    local: &str,
-    ty: Type,
-    interface_fields: Option<Vec<Field>>,
-    alias_ty: Option<Type>,
-    import_types: &mut HashMap<String, Type>,
-    import_interfaces: &mut HashMap<String, Vec<Field>>,
-    import_type_aliases: &mut HashMap<String, Type>,
-) {
-    import_types.insert(local.to_string(), ty);
-    if let Some(fields) = interface_fields {
-        import_interfaces.insert(local.to_string(), fields);
-    }
-    if let Some(alias_ty) = alias_ty {
-        import_type_aliases.insert(local.to_string(), alias_ty);
-    }
-}
-
-fn resolve_public_export(
-    module_path: &Path,
-    program: Option<&tyrus_core::ast::Program>,
-    public_name: &str,
-    visited: &mut HashSet<std::path::PathBuf>,
-) -> Option<(std::path::PathBuf, String)> {
-    use tyrus_core::ast::ExportDecl;
-
-    if !visited.insert(module_path.to_path_buf()) {
-        return None;
-    }
-    let program = program?;
-    let mut wildcards = Vec::new();
-    for export in &program.exports {
-        match export {
-            ExportDecl::Named {
-                exported, local, ..
-            } if exported == public_name => {
-                return Some((module_path.to_path_buf(), local.clone()));
-            }
-            ExportDecl::Re {
-                exported,
-                imported,
-                source,
-                ..
-            } if exported == public_name => {
-                if source.starts_with("tyrus:") {
-                    return Some((module_path.to_path_buf(), imported.clone()));
-                }
-                let next = resolve_import_path(module_path, source)?;
-                let next_source = std::fs::read_to_string(&next).ok()?;
-                let next_program = Parser::from_source(&next_source)
-                    .ok()
-                    .and_then(|mut parser| parser.parse_program().ok());
-                return resolve_public_export(&next, next_program.as_ref(), imported, visited);
-            }
-            ExportDecl::All { source, .. } => wildcards.push(source.clone()),
-            _ => {}
-        }
-    }
-    if public_name == tyrus_core::ast::DEFAULT_EXPORT {
-        return None;
-    }
-    for source in wildcards {
-        if source.starts_with("tyrus:") {
-            continue;
-        }
-        let Some(next) = resolve_import_path(module_path, &source) else {
-            continue;
-        };
-        let Ok(next_source) = std::fs::read_to_string(&next) else {
-            continue;
-        };
-        let next_program = Parser::from_source(&next_source)
-            .ok()
-            .and_then(|mut parser| parser.parse_program().ok());
-        if let Some(found) =
-            resolve_public_export(&next, next_program.as_ref(), public_name, visited)
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn protected_import_diagnostic(
-    imported: &str,
-    module: &str,
+fn import_error(
+    code: &str,
     range: &Range<usize>,
-    violation: &tyrus_core::module_loader::ProtectedImport,
+    message: String,
+    help: Vec<String>,
 ) -> AnalysisDiagnostic {
     AnalysisDiagnostic {
-        code: "E3308".to_string(),
+        code: code.to_string(),
         range: range.clone(),
         severity: DiagnosticSeverity::Error,
-        message: violation.message(imported, module),
+        message,
         related: Vec::new(),
-        help: violation.help(imported),
+        help,
     }
 }
 
-struct ImportResolutionContext<'a> {
-    file: &'a Path,
-    import_types: &'a mut HashMap<String, Type>,
-    import_interfaces: &'a mut HashMap<String, Vec<Field>>,
-    import_type_aliases: &'a mut HashMap<String, Type>,
-    import_enums: &'a mut HashMap<String, tyrus_core::ast::ResolvedEnum>,
-    import_db_models: &'a mut HashMap<String, tyrus_core::ast::DbModelMetadata>,
-    reachable_interfaces: &'a mut HashMap<String, Vec<Field>>,
-    import_diagnostics: &'a mut Vec<AnalysisDiagnostic>,
-    env_schema: Option<&'a tyrus_core::env::EnvSchema>,
-    visiting: &'a mut HashSet<std::path::PathBuf>,
-}
-
-fn add_local_import_info(
-    context: ImportResolutionContext<'_>,
-    target: &Path,
-    module: &str,
-    imported: &str,
-    local: &str,
-    range: &Range<usize>,
-) {
-    let ImportResolutionContext {
-        file,
-        import_types,
-        import_interfaces,
-        import_type_aliases,
-        import_enums,
-        import_db_models,
-        reachable_interfaces,
-        import_diagnostics,
-        env_schema,
-        visiting,
-    } = context;
-    let Ok(target_source) = std::fs::read_to_string(target) else {
-        import_diagnostics.push(AnalysisDiagnostic {
-            code: "E0583".to_string(),
-            range: range.clone(),
-            severity: DiagnosticSeverity::Error,
-            message: format!("cannot resolve module `{module}`"),
-            related: Vec::new(),
-            help: Vec::new(),
-        });
-        return;
-    };
-    let target_program = Parser::from_source(&target_source)
-        .ok()
-        .and_then(|mut parser| parser.parse_program().ok());
-    let target_analysis = analyze_file_source_inner(target, &target_source, env_schema, visiting);
-    if imported.is_empty() {
-        return;
+/// What a module exports, its own declarations and those it exports again. A
+/// module that cannot be read exports nothing, and is reported by the caller.
+fn module_exports(
+    file: &Path,
+    env_schema: Option<&tyrus_core::env::EnvSchema>,
+    modules: &mut ProjectModules,
+) -> Option<ModuleExports> {
+    if let Some(exports) = modules.exports.get(file) {
+        return Some(exports.clone());
     }
-    if let Some(violation) =
-        tyrus_core::module_loader::protected_import_violation(file, target, imported)
-    {
-        import_diagnostics.push(protected_import_diagnostic(
-            imported, module, range, &violation,
-        ));
-        return;
-    }
-    let Some((declaring_module, declared_name)) = resolve_public_export(
-        target,
-        target_program.as_ref(),
-        imported,
-        &mut HashSet::default(),
-    ) else {
-        import_diagnostics.push(AnalysisDiagnostic {
-            code: "E0432".to_string(),
-            range: range.clone(),
-            severity: DiagnosticSeverity::Error,
-            message: if imported == tyrus_core::ast::DEFAULT_EXPORT {
-                format!("module `{module}` has no default export")
-            } else {
-                format!("module `{module}` does not export `{imported}`")
-            },
-            related: Vec::new(),
-            help: if imported == tyrus_core::ast::DEFAULT_EXPORT {
-                vec![format!(
-                    "add `export default <name>;` to `{module}`, or import a named export instead"
-                )]
-            } else {
-                Vec::new()
-            },
-        });
-        return;
+    let source = std::fs::read_to_string(file).ok()?;
+    let in_cycle = modules.visiting.contains(file);
+    let (analysis, imports) = analyze_module(file, &source, env_schema, modules);
+    let Some(program) = &analysis.program else {
+        return Some(ModuleExports::default());
     };
-    let target_analysis = if declaring_module == target {
-        target_analysis
-    } else {
-        let Ok(source) = std::fs::read_to_string(&declaring_module) else {
-            return;
+    let mut exports = PublishedModule {
+        path: file,
+        program,
+        symbols: &analysis.symbols,
+        imports: &imports,
+    }
+    .declared_exports(&mut modules.registry, &path_symbols(file))
+    .unwrap_or_default();
+    if in_cycle {
+        return Some(exports);
+    }
+    modules.visiting.insert(file.to_path_buf());
+    for export in &program.exports {
+        let (ExportDecl::Re { source, .. } | ExportDecl::All { source, .. }) = export else {
+            continue;
         };
-        analyze_file_source_inner(&declaring_module, &source, env_schema, visiting)
-    };
-    let imported = declared_name.as_str();
-
-    let Some(target_symbol) = target_analysis
-        .symbols
-        .iter()
-        .find(|symbol| symbol.exported && symbol.name == imported)
-    else {
-        import_diagnostics.push(AnalysisDiagnostic {
-            code: "E0432".to_string(),
-            range: range.clone(),
-            severity: DiagnosticSeverity::Error,
-            message: format!("module `{module}` does not export `{imported}`"),
-            related: Vec::new(),
-            help: Vec::new(),
-        });
-        return;
-    };
-
-    if target_symbol.kind == SymbolKind::Interface {
-        if let Some(model) = target_program.as_ref().and_then(|program| {
-            program.items.iter().find_map(|item| match item {
-                Item::InterfaceDecl {
-                    name,
-                    db_model: Some(model),
-                    ..
-                } if name == imported => Some(model.clone()),
-                _ => None,
-            })
-        }) {
-            import_db_models.insert(local.to_string(), model);
+        let forwarded = if source.starts_with("tyrus:") {
+            ModuleExports::of_native_module(source)
+        } else {
+            resolve_import_path(file, source)
+                .and_then(|target| module_exports(&target, env_schema, modules))
+        };
+        if let Some(forwarded) = forwarded {
+            // A name that is missing or repeated belongs to this module, and
+            // linting it reports it there.
+            let _ = exports.forward(export, &forwarded);
         }
-        if let Some(Type::Object(fields)) = &target_symbol.semantic_type {
-            import_interfaces.insert(local.to_string(), fields.clone());
-            import_types.insert(local.to_string(), Type::Named(imported.to_string()));
-            tyrus_core::analysis::collect_reachable_interfaces(
-                std::slice::from_ref(fields),
-                &|name| {
-                    target_analysis
-                        .symbols
-                        .iter()
-                        .find(|symbol| {
-                            symbol.exported
-                                && symbol.kind == SymbolKind::Interface
-                                && symbol.name == name
-                        })
-                        .and_then(|symbol| match &symbol.semantic_type {
-                            Some(Type::Object(fields)) => Some(fields.clone()),
-                            _ => None,
-                        })
-                },
-                reachable_interfaces,
-            );
-        }
-    } else if target_symbol.kind == SymbolKind::TypeAlias {
-        if let Some(ty) = &target_symbol.semantic_type {
-            import_type_aliases.insert(local.to_string(), ty.clone());
-            import_types.insert(local.to_string(), Type::Named(imported.to_string()));
-        }
-    } else if target_symbol.kind == SymbolKind::Enum {
-        if let Some(program) = &target_program
-            && let Some(Item::EnumDecl { repr, members, .. }) = program
-                .items
-                .iter()
-                .find(|item| matches!(item, Item::EnumDecl { name, .. } if name == imported))
-        {
-            let (resolved, diagnostics) = tyrus_core::ast::resolve_enum(repr, members);
-            if diagnostics.is_empty() {
-                import_enums.insert(local.to_string(), resolved);
-                import_types.insert(local.to_string(), Type::Named(imported.to_string()));
-            }
-        }
-    } else if let Some(ty) = &target_symbol.semantic_type {
-        let declared_ty = target_program
-            .as_ref()
-            .and_then(|program| declared_export_type(program, imported))
-            .unwrap_or_else(|| ty.clone());
-        let ty = target_program
-            .as_ref()
-            .map(|program| expand_local_type(&declared_ty, program, &mut HashSet::default()))
-            .unwrap_or(declared_ty);
-        import_types.insert(local.to_string(), ty);
     }
-}
-
-fn declared_export_type(program: &Program, name: &str) -> Option<Type> {
-    program.items.iter().find_map(|item| match item {
-        Item::FnDecl {
-            name: declared,
-            params,
-            ret_type,
-            ..
-        } if declared == name => Some(Type::Function {
-            params: params.iter().map(|param| param.ty.clone()).collect(),
-            ret: Box::new(ret_type.clone()),
-        }),
-        Item::Stmt(statement) => match statement.kind() {
-            StmtKind::VarDecl {
-                name: declared,
-                value: Some(value),
-                ..
-            } if declared == name => match value.kind() {
-                ExprKind::ArrowFn {
-                    params, ret_type, ..
-                } => Some(Type::Function {
-                    params: params.iter().map(|param| param.ty.clone()).collect(),
-                    ret: Box::new(ret_type.clone()),
-                }),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    })
-}
-
-fn expand_local_type(ty: &Type, program: &Program, visiting: &mut HashSet<String>) -> Type {
-    match ty {
-        Type::Named(name) if visiting.insert(name.clone()) => {
-            let expanded = program.items.iter().find_map(|item| match item {
-                Item::InterfaceDecl {
-                    name: declared,
-                    fields,
-                    ..
-                } if declared == name => Some(Type::Object(
-                    fields
-                        .iter()
-                        .map(|field| Field {
-                            ty: expand_local_type(&field.ty, program, visiting),
-                            ..field.clone()
-                        })
-                        .collect(),
-                )),
-                Item::TypeAlias {
-                    name: declared, ty, ..
-                } if declared == name => Some(expand_local_type(ty, program, visiting)),
-                _ => None,
-            });
-            visiting.remove(name);
-            expanded.unwrap_or_else(|| ty.clone())
-        }
-        Type::Array(inner) => Type::Array(Box::new(expand_local_type(inner, program, visiting))),
-        Type::Tuple(types) => Type::Tuple(
-            types
-                .iter()
-                .map(|ty| expand_local_type(ty, program, visiting))
-                .collect(),
-        ),
-        Type::Readonly(inner) => {
-            Type::Readonly(Box::new(expand_local_type(inner, program, visiting)))
-        }
-        Type::Ref(inner) => Type::Ref(Box::new(expand_local_type(inner, program, visiting))),
-        Type::MutRef(inner) => Type::MutRef(Box::new(expand_local_type(inner, program, visiting))),
-        Type::Optional(inner) => {
-            Type::Optional(Box::new(expand_local_type(inner, program, visiting)))
-        }
-        Type::Function { params, ret } => Type::Function {
-            params: params
-                .iter()
-                .map(|ty| expand_local_type(ty, program, visiting))
-                .collect(),
-            ret: Box::new(expand_local_type(ret, program, visiting)),
-        },
-        Type::GenericFunction {
-            type_params,
-            params,
-            ret,
-        } => Type::GenericFunction {
-            type_params: type_params
-                .iter()
-                .map(|param| tyrus_core::ast::TypeParam {
-                    name: param.name.clone(),
-                    constraint: param
-                        .constraint
-                        .as_ref()
-                        .map(|ty| expand_local_type(ty, program, visiting)),
-                })
-                .collect(),
-            params: params
-                .iter()
-                .map(|ty| expand_local_type(ty, program, visiting))
-                .collect(),
-            ret: Box::new(expand_local_type(ret, program, visiting)),
-        },
-        Type::Object(fields) => Type::Object(fields.clone()),
-        Type::Union(types) => Type::Union(
-            types
-                .iter()
-                .map(|ty| expand_local_type(ty, program, visiting))
-                .collect(),
-        ),
-        Type::Apply { name, args } if name == "HttpReply" => Type::Apply {
-            name: name.clone(),
-            args: args.clone(),
-        },
-        Type::Apply { name, args } => Type::Apply {
-            name: name.clone(),
-            args: args
-                .iter()
-                .map(|ty| expand_local_type(ty, program, visiting))
-                .collect(),
-        },
-        Type::KeyOf(inner) => Type::KeyOf(Box::new(expand_local_type(inner, program, visiting))),
-        Type::Conditional {
-            check,
-            bound,
-            then,
-            otherwise,
-        } => Type::Conditional {
-            check: Box::new(expand_local_type(check, program, visiting)),
-            bound: Box::new(expand_local_type(bound, program, visiting)),
-            then: Box::new(expand_local_type(then, program, visiting)),
-            otherwise: Box::new(expand_local_type(otherwise, program, visiting)),
-        },
-        Type::Map(key, value) => Type::Map(
-            Box::new(expand_local_type(key, program, visiting)),
-            Box::new(expand_local_type(value, program, visiting)),
-        ),
-        Type::Set(inner) => Type::Set(Box::new(expand_local_type(inner, program, visiting))),
-        Type::BinaryHeap(inner) => {
-            Type::BinaryHeap(Box::new(expand_local_type(inner, program, visiting)))
-        }
-        Type::BinomialHeap(inner) => {
-            Type::BinomialHeap(Box::new(expand_local_type(inner, program, visiting)))
-        }
-        Type::UnionFind(inner) => {
-            Type::UnionFind(Box::new(expand_local_type(inner, program, visiting)))
-        }
-        _ => ty.clone(),
-    }
+    modules.visiting.remove(file);
+    modules.exports.insert(file.to_path_buf(), exports.clone());
+    Some(exports)
 }
 
 fn lint_rules_with_analysis(

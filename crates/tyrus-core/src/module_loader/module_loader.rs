@@ -3,6 +3,11 @@ use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 use crate::env::EnvSchema;
 use crate::lexer::Token;
+pub(crate) use crate::module_types::ModuleExports;
+use crate::module_types::{
+    ExportError, ForwardError, ImportedSymbols, ModuleRegistry, PublishedModule, path_module_id,
+    path_symbols,
+};
 use crate::parser::ParseError;
 use crate::parser::Parser;
 use crate::project::{ImportMap, resolve_import_path_in_project};
@@ -15,6 +20,7 @@ use std::path::{Path, PathBuf};
 mod http_handler_context;
 #[path = "native_modules/native_modules.rs"]
 mod native_modules;
+pub(crate) use http_handler_context::awaits_http_context;
 use http_handler_context::{HandlerContext, HandlerTarget};
 pub(crate) use native_modules::*;
 pub use native_modules::{
@@ -41,7 +47,7 @@ pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> Stri
     )
 }
 
-fn native_interface_identity(source: &str, name: &str) -> String {
+pub(crate) fn native_interface_identity(source: &str, name: &str) -> String {
     match (source, name) {
         ("tyrus:web", "BatteryInfo") => {
             crate::builtin_interfaces::WEB_BATTERY_INFO_TYPE.to_string()
@@ -51,7 +57,7 @@ fn native_interface_identity(source: &str, name: &str) -> String {
     }
 }
 
-fn qualify_native_type(source: &str, ty: &Type) -> Type {
+pub(crate) fn qualify_native_type(source: &str, ty: &Type) -> Type {
     let qualify = |ty: &Type| qualify_native_type(source, ty);
     match ty {
         Type::Named(name) => Type::Named(native_interface_identity(source, name)),
@@ -265,9 +271,10 @@ pub fn load_program_for_db_migrations(entry: &Path) -> Result<Program, String> {
     load_program_with_db_model_validation(entry, None, ModuleRestriction::None, false)
 }
 
-pub fn contextualize_http_controller(
+pub(crate) fn contextualize_http_controller(
     path: &Path,
     program: &mut Program,
+    imports: &ImportedSymbols,
 ) -> Result<Option<HashMap<String, Vec<Field>>>, String> {
     let path = path.canonicalize().map_err(|error| error.to_string())?;
     let root = project_root(&path);
@@ -275,6 +282,7 @@ pub fn contextualize_http_controller(
         imports: ImportMap::load(&root)?,
         root: root.clone(),
         validate_db_models: false,
+        ids_from_paths: true,
         db_backend: crate::project::load_project(&root)
             .ok()
             .and_then(|project| project.database.map(|database| database.backend)),
@@ -300,17 +308,14 @@ pub fn contextualize_http_controller(
                 route.display()
             )
         })?;
-        loader.prepare_http_handler_contexts(&route, &route_program)?;
+        loader.prepare_http_handler_contexts(&route, &route_program, &path_symbols(&route))?;
     }
-    loader.prepare_http_handler_contexts(&path, program)?;
+    loader.prepare_http_handler_contexts(&path, program, &path_symbols(&path))?;
     let Some(contexts) = loader.handler_contexts.get(&path) else {
         return Ok(None);
     };
-    http_handler_context::apply_handler_contexts(program, contexts);
-    let mut interfaces = HashMap::default();
-    for context in contexts.values() {
-        interfaces.extend(context.interfaces.clone());
-    }
+    http_handler_context::apply_handler_contexts(program, contexts, &imports.names);
+    let mut interfaces = http_handler_context::received_schemas(contexts, &imports.names);
     if let Some(reply) = native_builtins("tyrus:http")
         .and_then(|exports| exports.get("HttpReply"))
         .and_then(|export| export.interface_fields.clone())
@@ -437,7 +442,7 @@ fn module_graph_path(root: &Path, path: &Path) -> String {
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, ModuleExports>,
-    export_reachable_interfaces: HashMap<String, HashMap<String, Vec<Field>>>,
+    registry: ModuleRegistry,
     root: PathBuf,
     imports: ImportMap,
     visiting: Vec<PathBuf>,
@@ -446,7 +451,9 @@ struct ModuleLoader<'a> {
     auto_route_exports: Vec<String>,
     handler_contexts: HashMap<PathBuf, HashMap<HandlerTarget, HandlerContext>>,
     next_module_id: usize,
-    validator_targets: HashSet<String>,
+    /// Numbers modules by their path, so that the names this loader gives to
+    /// types are the ones an editor gives them.
+    ids_from_paths: bool,
 
     env_schema: Option<&'a EnvSchema>,
     db_schema: Option<std::sync::Arc<crate::db::DbSchemaSnapshot>>,
@@ -454,32 +461,6 @@ struct ModuleLoader<'a> {
     db_backend: Option<crate::db::DatabaseBackend>,
     validate_db_models: bool,
     sandbox: ModuleRestriction,
-}
-
-/// Every module path reaching the loader is canonical: the entry through
-/// `canonicalize` and every dependency through `resolve_candidate_path`. The
-/// folder-scope check below compares path prefixes and depends on that.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ModuleExports {
-    pub(crate) symbols: HashMap<String, ExportInfo>,
-    pub(crate) scopes: HashMap<String, PathBuf>,
-}
-
-impl ModuleExports {
-    pub(crate) fn get(&self, name: &str) -> Option<&ExportInfo> {
-        self.symbols.get(name)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &ExportInfo)> {
-        self.symbols.iter()
-    }
-
-    fn from_native(symbols: HashMap<String, ExportInfo>) -> Self {
-        ModuleExports {
-            symbols,
-            scopes: HashMap::default(),
-        }
-    }
 }
 
 /// A `protect` export is visible in the directory that declares it and in every
@@ -665,15 +646,20 @@ impl ModuleLoader<'_> {
         crate::db::apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
         // Reserved before the route contexts: preparing them can resolve schema modules, and the
         // entry module must keep `ENTRY_MODULE_ID`.
-        let module_id = self.next_module_id;
+        let module_id = if self.ids_from_paths {
+            path_module_id(path)
+        } else {
+            self.next_module_id
+        };
         self.next_module_id += 1;
-        self.prepare_http_handler_contexts(path, &program)?;
-        if let Some(contexts) = self.handler_contexts.get(path) {
-            http_handler_context::apply_handler_contexts(&mut program, contexts);
-        }
-        let analysis_program = program.clone();
-        desugar_namespace_imports(&mut program);
-        crate::await_hoist::hoist_nested_awaits(&mut program);
+        let symbol_of = |name: &str| {
+            if is_entry {
+                entry_symbol(name)
+            } else {
+                module_symbol(module_id, name)
+            }
+        };
+        self.prepare_http_handler_contexts(path, &program, &symbol_of)?;
 
         let graph_module_index = self.module_graph.len();
         self.module_graph.push(ModuleGraphModule {
@@ -696,48 +682,8 @@ impl ModuleLoader<'_> {
             exports: Vec::new(),
         });
 
-        let mut symbols = HashMap::default();
-        let mut import_types = HashMap::default();
-        let mut import_interfaces = HashMap::default();
-        let mut import_behaviors = HashMap::default();
-        let mut import_type_aliases = HashMap::default();
-        let mut import_enums = HashMap::default();
-        let mut import_throws = HashMap::default();
-        let mut import_db_models = HashMap::default();
-        let mut import_validators = HashMap::default();
-        let mut validator_bindings = HashSet::default();
-        let mut reachable_interfaces = HashMap::default();
+        let mut imports = ImportedSymbols::default();
         let mut occupied = HashSet::default();
-
-        if let Some(contexts) = self.handler_contexts.get(path) {
-            for context in contexts.values() {
-                for (name, fields) in &context.interfaces {
-                    import_types
-                        .entry(name.clone())
-                        .or_insert_with(|| Type::Named(name.clone()));
-                    import_interfaces
-                        .entry(name.clone())
-                        .or_insert_with(|| fields.clone());
-                }
-                for (name, target) in &context.targets {
-                    symbols
-                        .entry(name.clone())
-                        .or_insert_with(|| target.clone());
-                }
-            }
-            if let Some(reply) =
-                native_builtins("tyrus:http").and_then(|exports| exports.get("HttpReply"))
-            {
-                import_types
-                    .entry("HttpReply".to_string())
-                    .or_insert_with(|| reply.ty.clone());
-                if let Some(fields) = &reply.interface_fields {
-                    import_interfaces
-                        .entry("HttpReply".to_string())
-                        .or_insert_with(|| fields.clone());
-                }
-            }
-        }
 
         for (import_index, import) in program.imports.iter().enumerate() {
             let is_native = import.source.starts_with("tyrus:");
@@ -792,84 +738,24 @@ impl ModuleLoader<'_> {
                     ));
                 }
                 if is_namespace_specifier(&import.source, specifier) {
-                    for (name, target) in &imported_symbols.symbols {
-                        let scope = imported_symbols.scopes.get(name);
-                        if !import_allowed_by_visibility(path, scope.map(PathBuf::as_path)) {
-                            continue;
-                        }
-                        if import.source == "tyrus:db" && name == "db" {
-                            continue;
-                        }
-                        let local = namespace_member_binding(&specifier.local, name);
-                        symbols.insert(local.clone(), target.target.clone());
-                        if self.validator_targets.contains(&target.target) {
-                            import_validators.insert(
-                                local.clone(),
-                                qualify_native_type(&import.source, &target.ty),
-                            );
-                            validator_bindings.insert(local.clone());
-                        }
-                        let ty = if target.enum_info.is_some() {
-                            Type::Named(local.clone())
-                        } else {
-                            qualify_native_type(&import.source, &target.ty)
-                        };
-                        import_types.insert(local.clone(), ty);
-                        if let Some(fields) = &target.interface_fields {
-                            import_interfaces.insert(local.clone(), fields.clone());
-                            if is_native {
-                                let identity = native_interface_identity(&import.source, name);
-                                import_interfaces.insert(identity.clone(), fields.clone());
-                                import_interfaces
-                                    .entry(name.clone())
-                                    .or_insert_with(|| fields.clone());
-                                if local != name.as_str() || identity != *name {
-                                    import_type_aliases
-                                        .insert(local.clone(), Type::Named(identity));
-                                }
-                            }
-                        }
-                        if let Some(behavior) = &target.behavior_info {
-                            import_behaviors.insert(local.clone(), behavior.clone());
-                        }
-                        if let Some(alias_ty) = &target.type_alias_ty {
-                            import_type_aliases.insert(
-                                local.clone(),
-                                qualify_native_type(&import.source, alias_ty),
-                            );
-                        }
-                        if let Some(enum_info) = &target.enum_info {
-                            import_enums.insert(local.clone(), enum_info.clone());
-                            if is_native && local != name.as_str() {
-                                import_type_aliases
-                                    .insert(local.clone(), Type::Named(name.clone()));
-                            }
-                        }
-                        if !target.throws.is_empty() {
-                            import_throws.insert(
-                                local.clone(),
-                                target
-                                    .throws
-                                    .iter()
-                                    .map(|ty| qualify_native_type(&import.source, ty))
-                                    .collect(),
-                            );
-                        }
-                        if let Some(model) = &target.db_model {
-                            import_db_models.insert(local.clone(), model.clone());
-                        }
+                    if is_native {
+                        imports.import_native_namespace(&import.source, &specifier.local);
+                    } else {
+                        imports.import_namespace(
+                            &specifier.local,
+                            &imported_symbols,
+                            path,
+                            &self.registry,
+                        );
                     }
                     continue;
                 }
-                let target = imported_symbols
-                    .symbols
-                    .get(&specifier.imported)
-                    .ok_or_else(|| {
-                        format!(
-                            "error: module `{}` does not export `{}`",
-                            import.source, specifier.imported
-                        )
-                    })?;
+                if !imported_symbols.contains(&specifier.imported) {
+                    return Err(format!(
+                        "error: module `{}` does not export `{}`",
+                        import.source, specifier.imported
+                    ));
+                }
                 let scope = imported_symbols.scopes.get(&specifier.imported);
                 if !import_allowed_by_visibility(path, scope.map(PathBuf::as_path)) {
                     return Err(protected_export_error(
@@ -879,107 +765,60 @@ impl ModuleLoader<'_> {
                         scope.expect("a refused import always carries a scope"),
                     ));
                 }
-                if let Some(reachable) = self.export_reachable_interfaces.get(&target.target) {
-                    reachable_interfaces.extend(reachable.clone());
-                }
-                if let Some(model) = &target.db_model {
-                    import_db_models.insert(specifier.local.clone(), model.clone());
-                }
-                if specifier.kind != ImportKind::Type {
-                    symbols.insert(specifier.local.clone(), target.target.clone());
-                    if self.validator_targets.contains(&target.target) {
-                        import_validators.insert(specifier.local.clone(), target.ty.clone());
-                        validator_bindings.insert(specifier.local.clone());
-                    }
-                }
-                let ty = if target.enum_info.is_some() {
-                    Type::Named(specifier.local.clone())
+                if is_native {
+                    imports.import_native(&import.source, &specifier.imported, &specifier.local);
                 } else {
-                    qualify_native_type(&import.source, &target.ty)
-                };
-                import_types.insert(specifier.local.clone(), ty);
-                if let Some(fields) = &target.interface_fields {
-                    import_interfaces.insert(specifier.local.clone(), fields.clone());
-                    if is_native {
-                        let identity =
-                            native_interface_identity(&import.source, &specifier.imported);
-                        import_interfaces.insert(identity.clone(), fields.clone());
-                        import_interfaces
-                            .entry(specifier.imported.clone())
-                            .or_insert_with(|| fields.clone());
-                        if specifier.local != specifier.imported || identity != specifier.imported {
-                            import_type_aliases
-                                .insert(specifier.local.clone(), Type::Named(identity));
-                        }
-                    }
-                }
-                if let Some(behavior) = &target.behavior_info {
-                    import_behaviors.insert(specifier.local.clone(), behavior.clone());
-                }
-                if let Some(alias_ty) = &target.type_alias_ty {
-                    import_type_aliases.insert(
-                        specifier.local.clone(),
-                        qualify_native_type(&import.source, alias_ty),
+                    imports.import(
+                        &specifier.local,
+                        &imported_symbols,
+                        &specifier.imported,
+                        path,
+                        &self.registry,
                     );
                 }
-                if let Some(enum_info) = &target.enum_info {
-                    import_enums.insert(specifier.local.clone(), enum_info.clone());
-                    if is_native && specifier.local != specifier.imported {
-                        import_type_aliases.insert(
-                            specifier.local.clone(),
-                            Type::Named(specifier.imported.clone()),
-                        );
-                    }
-                }
-                if !target.throws.is_empty() {
-                    import_throws.insert(
-                        specifier.local.clone(),
-                        target
-                            .throws
-                            .iter()
-                            .map(|ty| qualify_native_type(&import.source, ty))
-                            .collect(),
-                    );
-                }
-            }
-            if !is_native {
-                let roots = import
-                    .specifiers
-                    .iter()
-                    .flat_map(|specifier| {
-                        if is_namespace_specifier(&import.source, specifier) {
-                            imported_symbols.symbols.values().collect::<Vec<_>>()
-                        } else {
-                            imported_symbols
-                                .symbols
-                                .get(&specifier.imported)
-                                .into_iter()
-                                .collect()
-                        }
-                    })
-                    .filter_map(|target| target.interface_fields.clone())
-                    .collect::<Vec<_>>();
-                crate::analysis::collect_reachable_interfaces(
-                    &roots,
-                    &|name| {
-                        imported_symbols
-                            .symbols
-                            .get(name)
-                            .and_then(|target| target.interface_fields.clone())
-                    },
-                    &mut reachable_interfaces,
-                );
             }
         }
 
         register_implicit_timestamp_types(
             &program,
-            &import_db_models,
-            &mut import_types,
-            &mut import_interfaces,
-            &mut reachable_interfaces,
+            &imports.db_models,
+            &mut imports.types,
+            &mut imports.interfaces,
+            &mut imports.reachable_interfaces,
         );
-        register_implicit_db_error_fields(&program, &import_db_models, &mut import_interfaces);
+        register_implicit_db_error_fields(&program, &imports.db_models, &mut imports.interfaces);
+        let handler_contexts = self.handler_contexts.get(path);
+        if let Some(contexts) = handler_contexts {
+            http_handler_context::reach_schemas(contexts, &mut imports);
+        }
+        imports.finish(&program, path, &self.registry, &symbol_of);
+        if let Some(contexts) = handler_contexts {
+            http_handler_context::apply_handler_contexts(&mut program, contexts, &imports.names);
+            for (name, fields) in http_handler_context::received_schemas(contexts, &imports.names) {
+                imports
+                    .types
+                    .entry(name.clone())
+                    .or_insert_with(|| Type::Named(name.clone()));
+                imports.interfaces.entry(name).or_insert(fields);
+            }
+            if let Some(reply) =
+                native_builtins("tyrus:http").and_then(|exports| exports.get("HttpReply"))
+            {
+                imports
+                    .types
+                    .entry("HttpReply".to_string())
+                    .or_insert_with(|| reply.ty.clone());
+                if let Some(fields) = &reply.interface_fields {
+                    imports
+                        .interfaces
+                        .entry("HttpReply".to_string())
+                        .or_insert_with(|| fields.clone());
+                }
+            }
+        }
+        let analysis_program = program.clone();
+        desugar_namespace_imports(&mut program);
+        crate::await_hoist::hoist_nested_awaits(&mut program);
 
         let analyze = if self.validate_db_models {
             crate::analysis::analyze_parsed
@@ -991,21 +830,12 @@ impl ModuleLoader<'_> {
             tokens,
             analysis_program,
             AnalyzeContext {
-                import_types: Some(&import_types),
-                import_targets: Some(&symbols),
                 entry_point: is_entry && crate::project::is_entry_module(path),
-                import_interfaces: Some(&import_interfaces),
-                import_behaviors: Some(&import_behaviors),
-                import_type_aliases: Some(&import_type_aliases),
-                import_enums: Some(&import_enums),
-                import_throws: Some(&import_throws),
-                import_db_models: Some(&import_db_models),
-                import_validators: Some(&import_validators),
-                reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
                 db_schema: self.db_schema.as_deref(),
                 db_schema_error: self.db_schema_error.as_deref(),
                 db_backend: self.db_backend.as_ref(),
+                ..imports.context()
             },
         );
         let errors = analysis
@@ -1026,10 +856,10 @@ impl ModuleLoader<'_> {
         }
 
         crate::ctfe::apply_evaluations(&mut program, &analysis.ctfe.evaluations);
-        let signatures = self.writable_signatures(&program, &symbols, &analysis.arrow_signatures);
-        crate::arrow_signatures::annotate(&mut program, &signatures);
+        crate::arrow_signatures::annotate(&mut program, &analysis.arrow_signatures);
 
-        let mut local_declarations = Vec::new();
+        let mut symbols = imports.targets.clone();
+        let mut validator_bindings = imports.validators.keys().cloned().collect::<HashSet<_>>();
         for item in &program.items {
             let Some(name) = item_name(item) else {
                 continue;
@@ -1040,12 +870,6 @@ impl ModuleLoader<'_> {
                     path.display()
                 ));
             }
-            let target = if is_entry {
-                debug_assert_eq!(module_id, ENTRY_MODULE_ID);
-                entry_symbol(name)
-            } else {
-                module_symbol(module_id, name)
-            };
             if matches!(
                 item,
                 Item::FnDecl {
@@ -1054,138 +878,40 @@ impl ModuleLoader<'_> {
                 }
             ) {
                 validator_bindings.insert(name.to_string());
-                self.validator_targets.insert(target.clone());
             }
-            local_declarations.push((name.to_string(), target.clone(), item));
-            symbols.insert(name.to_string(), target);
+            symbols.insert(name.to_string(), symbol_of(name));
         }
 
-        let mut inferred_types: HashMap<&str, &Type> = HashMap::default();
-        let mut inferred_scopes: HashMap<&str, usize> = HashMap::default();
-        for symbol in &analysis.symbols {
-            let Some(ty) = &symbol.semantic_type else {
-                continue;
-            };
-            if matches!(ty, Type::Infer) {
-                continue;
-            }
-            let width = symbol.scope.end.saturating_sub(symbol.scope.start);
-            if inferred_scopes
-                .get(symbol.name.as_str())
-                .is_none_or(|current| width > *current)
-            {
-                inferred_scopes.insert(symbol.name.as_str(), width);
-                inferred_types.insert(symbol.name.as_str(), ty);
-            }
+        let mut exports = PublishedModule {
+            path,
+            program: &program,
+            symbols: &analysis.symbols,
+            imports: &imports,
         }
-
-        let mut declarations = HashMap::default();
-        let export_defs = crate::type_resolve::GenericDefs::collect(&program);
-        for (name, target, item) in local_declarations {
-            let Some(mut ty) = item_type(item) else {
-                continue;
-            };
-            if (matches!(ty, Type::Infer)
-                || matches!(&ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Infer)))
-                && let Some(inferred) = inferred_types.get(name.as_str())
-            {
-                ty = (*inferred).clone();
-            }
-            exported_by_name(&mut ty);
-            let info = ExportInfo {
-                target,
-                ty,
-                interface_fields: item_interface_fields(item, &export_defs),
-                behavior_info: behavior_interface_info(item, &program.items),
-                type_alias_ty: item_type_alias_ty(item),
-                enum_info: item_enum_info(item),
-                throws: item_throws(item),
-                db_model: item_db_model(item),
-            };
-            declarations.insert(name, info);
-        }
-
-        let mut exports: HashMap<String, ExportInfo> = HashMap::default();
-        let mut export_scopes: HashMap<String, PathBuf> = HashMap::default();
-        let mut publish =
-            |name: &str, info: ExportInfo, scope: Option<PathBuf>| -> Result<(), String> {
-                if exports.insert(name.to_string(), info).is_some() {
-                    return Err(format!(
-                        "error: duplicate export `{name}` in `{}`",
-                        path.display()
-                    ));
-                }
-                if let Some(scope) = scope {
-                    export_scopes.insert(name.to_string(), scope);
-                }
-                Ok(())
-            };
+        .declared_exports(&mut self.registry, &symbol_of)
+        .map_err(|error| match error {
+            ExportError::Undeclared(local) => format!(
+                "error: cannot export undeclared name `{local}` from `{}`",
+                path.display()
+            ),
+            ExportError::Duplicate(name) => duplicate_export_error(&name, path),
+        })?;
         for export in &program.exports {
-            match export {
-                ExportDecl::Named {
-                    exported,
-                    local,
-                    visibility,
-                    ..
-                } => {
-                    let target = declarations.get(local).ok_or_else(|| {
-                        format!(
-                            "error: cannot export undeclared name `{local}` from `{}`",
-                            path.display()
-                        )
-                    })?;
-                    let scope = match visibility {
-                        Visibility::Protect => Some(
-                            path.parent()
-                                .unwrap_or_else(|| Path::new("."))
-                                .to_path_buf(),
-                        ),
-                        Visibility::Public => None,
-                    };
-                    publish(exported, target.clone(), scope)?;
-                }
-                ExportDecl::Re {
-                    exported,
-                    imported,
-                    source,
-                    ..
-                } => {
-                    let forwarded = self.resolve_export_source(path, source)?;
-                    let target = forwarded.symbols.get(imported).ok_or_else(|| {
+            let (ExportDecl::Re { source, .. } | ExportDecl::All { source, .. }) = export else {
+                continue;
+            };
+            let forwarded = self.resolve_export_source(path, source)?;
+            exports
+                .forward(export, &forwarded)
+                .map_err(|error| match error {
+                    ForwardError::Missing(imported) => {
                         format!("error: module `{source}` does not export `{imported}`")
-                    })?;
-                    publish(
-                        exported,
-                        target.clone(),
-                        forwarded.scopes.get(imported).cloned(),
-                    )?;
-                }
-                ExportDecl::All { source, .. } => {
-                    let forwarded = self.resolve_export_source(path, source)?;
-                    let mut names = forwarded.symbols.keys().cloned().collect::<Vec<_>>();
-                    names.sort();
-                    for name in names {
-                        if name == DEFAULT_EXPORT {
-                            continue;
-                        }
-                        let info = forwarded.symbols[&name].clone();
-                        let scope = forwarded.scopes.get(&name).cloned();
-                        publish(&name, info, scope)?;
                     }
-                }
-            }
+                    ForwardError::Duplicate(name) => duplicate_export_error(&name, path),
+                })?;
         }
 
-        let mut exported_reachable_interfaces = reachable_interfaces.clone();
-        exported_reachable_interfaces.extend(import_interfaces.clone());
-        for info in exports.values() {
-            if info.interface_fields.is_some() {
-                self.export_reachable_interfaces
-                    .insert(info.target.clone(), exported_reachable_interfaces.clone());
-            }
-        }
-
-        for (local, enum_info) in &import_enums {
+        for (local, enum_info) in &imports.enums {
             let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
             if self
                 .items
@@ -1213,7 +939,7 @@ impl ModuleLoader<'_> {
                     .collect(),
             });
         }
-        for (local, behavior) in &import_behaviors {
+        for (local, behavior) in &imports.behaviors {
             let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
             if self.items.iter().any(
                 |item| matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == &target),
@@ -1252,93 +978,25 @@ impl ModuleLoader<'_> {
             .exports
             .sort_by(|left, right| left.name.cmp(&right.name));
         self.visiting.pop();
-        let exports = ModuleExports {
-            symbols: exports,
-            scopes: export_scopes,
-        };
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
     }
 }
 
-/// An importing module compares types by their bare name, so a type that an
-/// inferred signature spelled by its global symbol is exported by its name.
-fn exported_by_name(ty: &mut Type) {
-    let mut names = Vec::new();
-    crate::analysis::named_types_in(ty, &mut names);
-    let bare = names
-        .into_iter()
-        .map(|symbol| {
-            let name = original_global_name(&symbol).to_string();
-            (symbol, name)
-        })
-        .collect();
-    Renamer::new(bare).rename_type(ty);
+fn duplicate_export_error(name: &str, path: &Path) -> String {
+    format!("error: duplicate export `{name}` in `{}`", path.display())
 }
 
-impl ModuleLoader<'_> {
-    /// The inferred signatures this module can write down. A type crosses a
-    /// module boundary by its bare name, so a type the module never imported
-    /// is spelled by its global symbol, and a name that could mean two types
-    /// leaves the whole signature out: code generation still finds the type
-    /// through the declaration of the function that produced the value.
-    fn writable_signatures(
-        &self,
-        program: &Program,
-        imported: &HashMap<String, String>,
-        signatures: &HashMap<Span, Type>,
-    ) -> HashMap<Span, Type> {
-        let declares_type = |item: &Item| {
-            matches!(
-                item,
-                Item::TypeAlias { .. }
-                    | Item::EnumDecl { .. }
-                    | Item::InterfaceDecl { .. }
-                    | Item::BehaviorInterfaceDecl { .. }
-            )
-        };
-        let mut elsewhere: HashMap<&str, HashSet<&str>> = HashMap::default();
-        for symbol in self.items.iter().filter(|item| declares_type(item)) {
-            if let Some(symbol) = item_name(symbol) {
-                elsewhere
-                    .entry(original_global_name(symbol))
-                    .or_default()
-                    .insert(symbol);
-            }
-        }
-        let declared = program
-            .items
-            .iter()
-            .filter(|item| declares_type(item))
-            .filter_map(item_name)
-            .collect::<HashSet<_>>();
-        let spelling = |name: &str| -> Option<String> {
-            let Some(candidates) = elsewhere.get(name) else {
-                return Some(name.to_string());
-            };
-            if declared.contains(name) || candidates.len() > 1 {
-                return None;
-            }
-            let symbol = candidates.iter().next()?;
-            match imported.get(name) {
-                Some(target) => (target == symbol).then(|| name.to_string()),
-                None => Some((*symbol).to_string()),
-            }
-        };
-        signatures
-            .iter()
-            .filter_map(|(span, signature)| {
-                let mut names = Vec::new();
-                crate::analysis::named_types_in(signature, &mut names);
-                let spelled = names
-                    .into_iter()
-                    .map(|name| spelling(&name).map(|spelled| (name, spelled)))
-                    .collect::<Option<HashMap<_, _>>>()?;
-                let mut signature = signature.clone();
-                Renamer::new(spelled).rename_type(&mut signature);
-                Some((*span, signature))
-            })
-            .collect()
+/// Renames the types written in `ty`, keeping those `rename` does not know.
+pub(crate) fn rename_type_names(ty: &mut Type, rename: &dyn Fn(&str) -> Option<String>) {
+    let mut names = Vec::new();
+    crate::analysis::named_types_in(ty, &mut names);
+    let renamed = names
+        .into_iter()
+        .filter_map(|name| rename(&name).map(|renamed| (name, renamed)))
+        .collect::<HashMap<_, _>>();
+    if !renamed.is_empty() {
+        Renamer::new(renamed).rename_type(ty);
     }
 }
 
@@ -1626,7 +1284,7 @@ fn ensure_tyrus_source(path: &Path) -> Result<(), String> {
     ))
 }
 
-fn item_name(item: &Item) -> Option<&str> {
+pub(crate) fn item_name(item: &Item) -> Option<&str> {
     match item {
         Item::FnDecl { name, .. }
         | Item::Stmt(Stmt {
@@ -1641,14 +1299,26 @@ fn item_name(item: &Item) -> Option<&str> {
     }
 }
 
-fn item_type(item: &Item) -> Option<Type> {
+pub(crate) fn item_type(item: &Item) -> Option<Type> {
     match item {
         Item::FnDecl {
-            params, ret_type, ..
-        } => Some(Type::Function {
-            params: params.iter().map(|param| param.ty.clone()).collect(),
-            ret: Box::new(ret_type.clone()),
-        }),
+            type_params,
+            params,
+            ret_type,
+            ..
+        } => {
+            let params = params.iter().map(|param| param.ty.clone()).collect();
+            let ret = Box::new(ret_type.clone());
+            Some(if type_params.is_empty() {
+                Type::Function { params, ret }
+            } else {
+                Type::GenericFunction {
+                    type_params: type_params.clone(),
+                    params,
+                    ret,
+                }
+            })
+        }
         Item::Stmt(Stmt {
             kind: StmtKind::VarDecl { ty, .. },
             ..
@@ -1665,7 +1335,7 @@ fn item_type(item: &Item) -> Option<Type> {
 /// interface has to cross the boundary already flattened: with the raw fields,
 /// everything it inherits through `extends` is lost on the other side, and an
 /// intersection alias, whose operands all live in `extends`, arrives empty.
-fn item_interface_fields(
+pub(crate) fn item_interface_fields(
     item: &Item,
     defs: &crate::type_resolve::GenericDefs,
 ) -> Option<Vec<Field>> {
@@ -1748,7 +1418,7 @@ fn register_implicit_db_error_fields(
         .or_insert_with(crate::db::db_error_fields);
 }
 
-fn item_db_model(item: &Item) -> Option<crate::ast::DbModelMetadata> {
+pub(crate) fn item_db_model(item: &Item) -> Option<crate::ast::DbModelMetadata> {
     match item {
         Item::InterfaceDecl { db_model, .. } => db_model.clone(),
         _ => None,
@@ -1856,7 +1526,7 @@ pub fn behavior_interface_info(item: &Item, items: &[Item]) -> Option<BehaviorIn
     })
 }
 
-fn item_throws(item: &Item) -> Vec<Type> {
+pub(crate) fn item_throws(item: &Item) -> Vec<Type> {
     let Item::FnDecl { params, throws, .. } = item else {
         return Vec::new();
     };
@@ -1871,14 +1541,14 @@ fn item_throws(item: &Item) -> Vec<Type> {
     effects
 }
 
-fn item_type_alias_ty(item: &Item) -> Option<Type> {
+pub(crate) fn item_type_alias_ty(item: &Item) -> Option<Type> {
     match item {
         Item::TypeAlias { ty, .. } => Some(ty.clone()),
         _ => None,
     }
 }
 
-fn item_enum_info(item: &Item) -> Option<ResolvedEnum> {
+pub(crate) fn item_enum_info(item: &Item) -> Option<ResolvedEnum> {
     match item {
         Item::EnumDecl { repr, members, .. } => Some(resolve_enum(repr, members).0),
         _ => None,
@@ -2042,10 +1712,25 @@ impl Renamer {
             Item::EnumDecl {
                 name,
                 mut repr,
-                members,
+                mut members,
                 span,
             } => {
                 self.rename_type(&mut repr);
+                for member in &mut members {
+                    match &mut member.payload {
+                        EnumPayload::Unit => {}
+                        EnumPayload::Tuple(types) => {
+                            for ty in types {
+                                self.rename_type(ty);
+                            }
+                        }
+                        EnumPayload::Struct(fields) => {
+                            for field in fields {
+                                self.rename_type(&mut field.ty);
+                            }
+                        }
+                    }
+                }
                 Item::EnumDecl {
                     name: self.rename_global(&name),
                     repr,
@@ -2624,7 +2309,18 @@ impl Renamer {
                     self.rename_type(element);
                 }
             }
-            Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+            Type::Function { params, ret } => {
+                for param in params {
+                    self.rename_type(param);
+                }
+                self.rename_type(ret);
+            }
+            Type::GenericFunction {
+                type_params,
+                params,
+                ret,
+            } => {
+                self.rename_type_param_constraints(type_params);
                 for param in params {
                     self.rename_type(param);
                 }
@@ -2718,10 +2414,11 @@ impl Renamer {
     }
 
     fn rename_global(&self, name: &str) -> String {
-        self.symbols
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| name.to_string())
+        self.symbols.get(name).cloned().unwrap_or_else(|| {
+            crate::module_types::native_type_spelling(name)
+                .unwrap_or(name)
+                .to_string()
+        })
     }
 
     fn rename_reference(&self, name: &str) -> String {

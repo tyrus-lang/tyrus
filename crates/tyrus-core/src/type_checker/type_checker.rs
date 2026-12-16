@@ -12,6 +12,7 @@ use crate::async_types::{
 };
 use crate::borrow_checker::closure_capture_names;
 use crate::collections::{HashMap, HashSet};
+use crate::module_types::{ForeignType, TypeDefinition, TypeDefinitionBody};
 use crate::numeric_types::{
     integer_type_bounds, is_float_type, is_integer_type, is_unsigned_integer_type,
     numeric_constant_type,
@@ -373,6 +374,8 @@ pub struct TypeChecker {
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     data_interfaces: HashSet<String>,
     reachable_only_types: HashSet<String>,
+    type_definitions: HashMap<String, crate::module_types::TypeDefinition>,
+    foreign_types: HashMap<String, crate::module_types::ForeignType>,
     type_aliases: HashMap<String, Type>,
     generic_defs: crate::type_resolve::GenericDefs,
     type_param_constraints: Vec<HashMap<String, Type>>,
@@ -1033,10 +1036,13 @@ impl TypeChecker {
                 match &arm.pattern {
                     MatchPattern::ResultVariant { success, .. } => vec![usize::from(!success)],
                     MatchPattern::Binding(_) => vec![arm_index.min(1)],
-                    _ => match_pattern_variant_indices(&arm.pattern, &variants),
+                    _ => match_pattern_variant_indices(
+                        &self.spelled_pattern(&arm.pattern),
+                        &variants,
+                    ),
                 }
             } else {
-                match_pattern_variant_indices(&arm.pattern, &variants)
+                match_pattern_variant_indices(&self.spelled_pattern(&arm.pattern), &variants)
             };
             let contributes = matched.iter().any(|index| !covered[*index]);
 
@@ -3680,7 +3686,10 @@ impl TypeChecker {
                 );
                 continue;
             }
-            let help = native_type_import_help(&name);
+            let mut help = self.foreign_type_import_help(&name);
+            if help.is_empty() {
+                help = native_type_import_help(&name);
+            }
             self.error_at_with_help(
                 "E0412",
                 format!("cannot find type `{name}` in this scope"),
@@ -3756,6 +3765,74 @@ impl TypeChecker {
                 self.collect_unknown_type_names(otherwise, missing);
             }
             _ => {}
+        }
+    }
+
+    /// Two imports can give the same enum two names. Its values are typed by
+    /// one of them, whichever name an expression reaches a member through.
+    fn enum_spelling<'a>(&'a self, name: &'a str) -> &'a str {
+        match self.type_definitions.get(name) {
+            Some(TypeDefinition {
+                body: TypeDefinitionBody::Alias(Type::Named(spelling)),
+                ..
+            }) if self.enums.contains_key(spelling) => spelling,
+            _ => name,
+        }
+    }
+
+    fn spelled_pattern(&self, pattern: &MatchPattern) -> MatchPattern {
+        match pattern {
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => MatchPattern::EnumVariant {
+                enum_name: self.enum_spelling(enum_name).to_string(),
+                variant: variant.clone(),
+                binding: binding.clone(),
+            },
+            MatchPattern::Or(patterns) => MatchPattern::Or(
+                patterns
+                    .iter()
+                    .map(|pattern| self.spelled_pattern(pattern))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// A generic function is compiled again for each type it receives, so an
+    /// interface constraint asks for the fields and not for the same layout.
+    /// What a value of the interface holds, whether or not the module imports
+    /// it. Code that reads a member asks `interfaces` instead: a member is
+    /// visible only where its type is imported.
+    pub(super) fn stored_fields(&self, name: &str) -> Option<Vec<Field>> {
+        self.interfaces.get(name).cloned().or_else(|| {
+            self.foreign_types
+                .get(name)
+                .and_then(|foreign| foreign.fields.clone())
+        })
+    }
+
+    fn satisfies_constraint(&self, constraint: &Type, actual: &Type) -> bool {
+        if self.is_assignable(constraint, &ValueType::Known(actual.clone())) {
+            return true;
+        }
+        let fields_of = |ty: &Type| match transparent_type(ty) {
+            Type::Named(name) => self.stored_fields(name),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        match (fields_of(constraint), fields_of(actual)) {
+            (Some(required), Some(present)) => required.iter().all(|field| {
+                present.iter().any(|candidate| {
+                    candidate.name == field.name
+                        && candidate.optional == field.optional
+                        && (field.readonly || !candidate.readonly)
+                        && transparent_type(&candidate.ty) == transparent_type(&field.ty)
+                })
+            }),
+            _ => false,
         }
     }
 
@@ -4438,7 +4515,7 @@ impl TypeChecker {
             {
                 ValueType::Known(field_ty)
             } else {
-                let help = self.unimported_native_interface_help(&name);
+                let help = self.unimported_interface_help(&name);
                 self.error_with_help(
                     "E0609",
                     format!("no field `{field}` on type `{name}`"),
@@ -5508,11 +5585,48 @@ impl TypeChecker {
         }
     }
 
-    /// The fix when a value has a native interface type whose fields are unknown here: the members
-    /// of a native interface are only visible to a file that imports it by name.
-    pub(super) fn unimported_native_interface_help(&self, name: &str) -> Vec<String> {
+    /// The project modules that declare a type the module wrote without
+    /// importing it. Only those its imports already lead to are known here.
+    fn foreign_type_import_help(&self, name: &str) -> Vec<String> {
+        let mut help = self
+            .foreign_types
+            .values()
+            .filter(|foreign| foreign.name == name)
+            .map(|foreign| match foreign.import_as(name) {
+                Some(import) => {
+                    format!("`{name}` is declared in \"{}\"; add `{import}`", foreign.module)
+                }
+                None => format!(
+                    "`{name}` is declared in \"{}\", which does not export it; export it there, then import it here",
+                    foreign.module
+                ),
+            })
+            .collect::<Vec<_>>();
+        help.sort();
+        help
+    }
+
+    /// The fix when a value has an interface type whose members are not visible
+    /// here: they are visible only to a file that imports the type by name.
+    pub(super) fn unimported_interface_help(&self, name: &str) -> Vec<String> {
         if self.interfaces.contains_key(name) {
             return Vec::new();
+        }
+        if let Some(foreign) = self.foreign_types.get(name) {
+            let ForeignType { name, module, .. } = foreign;
+            let local = if self.type_name_exists(name) {
+                format!("Other{name}")
+            } else {
+                name.clone()
+            };
+            return vec![match foreign.import_as(&local) {
+                Some(import) => format!(
+                    "the members of `{name}` are visible only where it is imported, and \"{module}\" declares it; add `{import}`"
+                ),
+                None => format!(
+                    "the members of `{name}` are visible only where it is imported, and \"{module}\" declares it without exporting it; write `export interface {name}` there, then import it here"
+                ),
+            }];
         }
         match crate::module_loader::native_interface_module(name) {
             Some(module) => vec![format!(

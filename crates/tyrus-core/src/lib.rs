@@ -70,6 +70,8 @@ pub mod memory;
 mod mentions;
 #[path = "module_loader/module_loader.rs"]
 pub mod module_loader;
+#[path = "module_types/module_types.rs"]
+pub mod module_types;
 #[path = "native_handles/native_handles.rs"]
 pub mod native_handles;
 #[path = "net/net.rs"]

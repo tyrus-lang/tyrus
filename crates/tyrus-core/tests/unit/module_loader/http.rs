@@ -731,9 +731,10 @@ fn contextualized_handler_params(root: &std::path::Path, file: &str, handler: &s
     let path = root.join(file);
     let source = fs::read_to_string(&path).unwrap();
     let (_, mut program) = crate::analysis::parse_for_analysis(&source).ok().unwrap();
-    crate::module_loader::contextualize_http_controller(&path, &mut program)
-        .unwrap()
-        .expect("the editor should contextualize the handler");
+    assert!(
+        crate::module_types::ImportedSymbols::default().adopt_http_context(&path, &mut program),
+        "the editor should contextualize the handler"
+    );
     program
         .items
         .iter()

@@ -4,7 +4,36 @@ use tyrus_core::lexer::Token;
 pub(super) struct ExistingImport {
     pub source: String,
     pub specifiers: Vec<(String, String)>,
+    /// The local names written with `type`.
+    type_only: std::collections::HashSet<String>,
     pub range: std::ops::Range<usize>,
+}
+
+impl ExistingImport {
+    /// The specifiers as the program writes them.
+    fn written_specifiers(&self) -> impl Iterator<Item = String> + '_ {
+        self.specifiers.iter().map(|(imported, local)| {
+            let marker = if self.type_only.contains(local) {
+                "type "
+            } else {
+                ""
+            };
+            if imported == local {
+                format!("{marker}{imported}")
+            } else {
+                format!("{marker}{imported} as {local}")
+            }
+        })
+    }
+}
+
+fn sort_specifiers(specifiers: &mut [String]) {
+    specifiers.sort_by_key(|specifier| {
+        specifier
+            .strip_prefix("type ")
+            .unwrap_or(specifier)
+            .to_ascii_lowercase()
+    });
 }
 
 pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
@@ -24,8 +53,14 @@ pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
         }
         cursor += 1;
         let mut specifiers = Vec::new();
+        let mut type_only = std::collections::HashSet::new();
+        let mut is_type = false;
         loop {
             match tokens.get(cursor).map(|t| &t.0) {
+                Some(Token::Type) => {
+                    is_type = true;
+                    cursor += 1;
+                }
                 Some(Token::Ident(imported)) => {
                     let imported = imported.clone();
                     cursor += 1;
@@ -42,6 +77,9 @@ pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
                     } else {
                         imported.clone()
                     };
+                    if std::mem::take(&mut is_type) {
+                        type_only.insert(local.clone());
+                    }
                     specifiers.push((imported, local));
                 }
                 Some(Token::Comma) => cursor += 1,
@@ -71,6 +109,7 @@ pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
         imports.push(ExistingImport {
             source: module,
             specifiers,
+            type_only,
             range: start..end,
         });
         index = cursor;
@@ -99,6 +138,47 @@ pub(super) fn import_source_for_export(
 
 pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option<TextEdit> {
     auto_import_edit_with_default(source, module, name, false)
+}
+
+/// Whether nothing but blank space separates the imports found, so that they
+/// can be sorted and written again together. A namespace, a default or a
+/// type-only import is not among those found, and neither is a comment.
+fn imports_are_contiguous(source: &str, imports: &[ExistingImport]) -> bool {
+    imports.windows(2).all(|pair| {
+        source
+            .get(pair[0].range.end..pair[1].range.start)
+            .is_some_and(|between| between.trim().is_empty())
+    })
+}
+
+/// Adds one name and leaves every other import as it is written.
+fn single_import_edit(
+    source: &str,
+    imports: &[ExistingImport],
+    module: &str,
+    name: &str,
+) -> TextEdit {
+    let existing = imports.iter().find(|import| import.source == module);
+    let mut specifiers = existing
+        .map(|import| import.written_specifiers().collect::<Vec<_>>())
+        .unwrap_or_default();
+    specifiers.push(name.to_string());
+    sort_specifiers(&mut specifiers);
+    let declaration = format!("import {{ {} }} from \"{module}\";", specifiers.join(", "));
+    let (range, new_text) = match existing {
+        Some(import) => (import.range.clone(), declaration),
+        None => {
+            let end = imports.last().map_or(0, |import| import.range.end);
+            (end..end, format!("\n{declaration}"))
+        }
+    };
+    TextEdit {
+        range: Range::new(
+            byte_offset_to_position(source, range.start),
+            byte_offset_to_position(source, range.end),
+        ),
+        new_text,
+    }
 }
 
 pub(super) fn auto_import_edit_with_default(
@@ -150,19 +230,15 @@ pub(super) fn auto_import_edit_with_default(
     }) {
         return None;
     }
+    if !imports_are_contiguous(source, &imports) {
+        return Some(single_import_edit(source, &imports, module, name));
+    }
     let mut grouped = HashMap::<String, Vec<String>>::new();
     for import in &imports {
-        for (imported, local) in &import.specifiers {
-            let specifier = if imported == local {
-                imported.clone()
-            } else {
-                format!("{imported} as {local}")
-            };
-            grouped
-                .entry(import.source.clone())
-                .or_default()
-                .push(specifier);
-        }
+        grouped
+            .entry(import.source.clone())
+            .or_default()
+            .extend(import.written_specifiers());
     }
     grouped
         .entry(module.to_string())
@@ -170,7 +246,7 @@ pub(super) fn auto_import_edit_with_default(
         .push(name.to_string());
 
     for specifiers in grouped.values_mut() {
-        specifiers.sort_by_key(|specifier| specifier.to_ascii_lowercase());
+        sort_specifiers(specifiers);
         specifiers.dedup();
     }
     let mut native = grouped

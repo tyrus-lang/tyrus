@@ -844,17 +844,21 @@ pub fn native_interface_module(name: &str) -> Option<&'static str> {
     })
 }
 
-pub fn native_export_info(
-    source: &str,
-    name: &str,
-) -> Option<(Type, Option<Vec<Field>>, Option<Type>)> {
-    let info = native_builtins(source)
+pub(crate) fn native_export(source: &str, name: &str) -> Option<ExportInfo> {
+    native_builtins(source)
         .and_then(|builtins| builtins.get(name).cloned())
         .or_else(|| {
             (source == "tyrus:icons/lucide")
                 .then(|| crate::web::lucide_icon_export(name))
                 .flatten()
-        });
+        })
+}
+
+pub fn native_export_info(
+    source: &str,
+    name: &str,
+) -> Option<(Type, Option<Vec<Field>>, Option<Type>)> {
+    let info = native_export(source, name);
     info.map(|info| (info.ty, info.interface_fields, info.type_alias_ty))
 }
 
@@ -870,13 +874,7 @@ pub struct NativeImportAnalysisInfo {
 }
 
 pub fn native_export_analysis_info(source: &str, name: &str) -> Option<NativeImportAnalysisInfo> {
-    let info = native_builtins(source)
-        .and_then(|builtins| builtins.get(name).cloned())
-        .or_else(|| {
-            (source == "tyrus:icons/lucide")
-                .then(|| crate::web::lucide_icon_export(name))
-                .flatten()
-        });
+    let info = native_export(source, name);
     info.map(|info| NativeImportAnalysisInfo {
         ty: info.ty.clone(),
         interface_fields: info.interface_fields.clone(),

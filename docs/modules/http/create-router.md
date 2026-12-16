@@ -62,7 +62,7 @@ A request that does not fit its schemas is answered with `400` and a body carryi
 
 ## Handlers in another module
 
-An imported controller can leave its two handler parameter types out. The route supplies the `req` shape from its request schemas and the `res` type from its declared response statuses, so the controller does not need to import those schema types or repeat the response union. The controller may still import values it uses, such as `HttpStatus`, and explicit parameter annotations remain supported. An inferred controller has one route contract; use separate controllers or an explicit shared signature when routes have different schemas.
+An imported controller can leave its two handler parameter types out. The route supplies the `req` shape from its request schemas and the `res` type from its declared response statuses, so the controller does not need to import those schema types, whether the route module declares them or imports them, or repeat the response union. The controller may still import values it uses, such as `HttpStatus`, and explicit parameter annotations remain supported. An inferred controller has one route contract; use separate controllers or an explicit shared signature when routes have different schemas.
 
 <!-- @include: ../../.fragments/modules/http/named-handler.md -->
 

@@ -89,3 +89,11 @@ La corrección es devolver el valor en lugar de escribirlo, o guardar el estado 
 <!-- @include: ../../.fragments/language/functions-generics/generics.md -->
 
 Las funciones genéricas usan monomorfización nativa: el compilador emite una especialización LLVM por combinación concreta de tipos. La sustitución genérica funciona en arrays, referencias, opcionales y tipos de función.
+
+### Restricciones
+
+`T extends Named` acepta toda interfaz que tenga los campos de `Named`, con los mismos tipos, declare o no la relación. Quien llama no necesita importar la interfaz que nombra la restricción.
+
+<!-- @include: ../../.fragments/language/functions-generics/constraints.md -->
+
+Los argumentos de tipo se infieren de la llamada, también cuando el parámetro los envuelve, como en `Result<T, string>` o `Map<string, T>`, y una función genérica funciona igual cuando se importa desde otro módulo.

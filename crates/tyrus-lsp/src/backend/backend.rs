@@ -839,23 +839,6 @@ pub(super) fn insert_cached_workspace_analysis(
     cache.insert(uri, (source.to_string(), analysis));
 }
 
-pub(super) fn imported_db_model_metadata(
-    program: &tyrus_core::ast::Program,
-    name: &str,
-    backend: Option<&tyrus_core::db::DatabaseBackend>,
-) -> Option<tyrus_core::ast::DbModelMetadata> {
-    let mut program = program.clone();
-    tyrus_core::db::apply_backend_model_defaults(&mut program, backend);
-    program.items.into_iter().find_map(|item| match item {
-        tyrus_core::ast::Item::InterfaceDecl {
-            name: item_name,
-            db_model: Some(model),
-            ..
-        } if item_name == name => Some(model),
-        _ => None,
-    })
-}
-
 pub(super) fn register_implicit_db_error_fields(
     imported_db_models: &HashMap<String, tyrus_core::ast::DbModelMetadata>,
     import_interfaces: &mut HashMap<String, Vec<Field>>,
@@ -953,24 +936,6 @@ pub(super) fn attach_import_alias_related_information(
             },
             message: format!("import alias `{alias}` is declared here"),
         });
-}
-
-pub(super) fn function_throws_from_program(
-    program: &tyrus_core::ast::Program,
-    name: &str,
-) -> Option<Vec<Type>> {
-    let tyrus_core::ast::Item::FnDecl { params, throws, .. } = program.items.iter().find(|item| matches!(item, tyrus_core::ast::Item::FnDecl { name: item_name, .. } if item_name == name))? else {
-        return None;
-    };
-    let mut effects = throws.clone();
-    if params.iter().any(|param| !param.decorators.is_empty())
-        && !effects
-            .iter()
-            .any(|ty| ty == &Type::Named("ValidationError".to_string()))
-    {
-        effects.push(Type::Named("ValidationError".to_string()));
-    }
-    Some(effects)
 }
 
 pub(super) fn is_entry_point_uri(uri: &Url) -> bool {

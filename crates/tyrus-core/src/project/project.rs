@@ -634,6 +634,33 @@ pub fn is_entry_module(file: &Path) -> bool {
     false
 }
 
+/// The path by which `current` imports the module at `target`.
+#[must_use]
+pub fn relative_module_source(current: &Path, target: &Path) -> Option<String> {
+    let from = current.parent()?;
+    let mut from_components = from.components().collect::<Vec<_>>();
+    let mut target_components = target.components().collect::<Vec<_>>();
+    while !target_components.is_empty() && from_components.first() == target_components.first() {
+        from_components.remove(0);
+        target_components.remove(0);
+    }
+    let mut relative = PathBuf::new();
+    for component in from_components {
+        if !matches!(component, std::path::Component::CurDir) {
+            relative.push("..");
+        }
+    }
+    for component in target_components {
+        relative.push(component.as_os_str());
+    }
+    relative.set_extension("");
+    let mut source = relative.to_string_lossy().replace('\\', "/");
+    if !source.starts_with('.') {
+        source = format!("./{source}");
+    }
+    Some(source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

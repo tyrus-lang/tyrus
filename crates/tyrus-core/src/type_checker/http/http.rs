@@ -1122,8 +1122,16 @@ impl TypeChecker {
         if expected_params.len() != actual_params.len() || expected_params.len() != 2 {
             return false;
         }
+        // The router builds the request, so the module that registers the route
+        // does not need the name the handler's module gave to its shape.
+        let written_request = match transparent_type(&actual_params[0]) {
+            Type::Named(name) if !self.interfaces.contains_key(name) => {
+                self.stored_fields(name).map(Type::Object)
+            }
+            _ => None,
+        };
         let request_matches = self.is_assignable(
-            &actual_params[0],
+            written_request.as_ref().unwrap_or(&actual_params[0]),
             &ValueType::Known(expected_params[0].clone()),
         );
         let reply_matches =

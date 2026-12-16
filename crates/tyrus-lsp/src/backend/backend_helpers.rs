@@ -70,8 +70,14 @@ pub(crate) fn native_crypto_call_signature(
     let field = fields.into_iter().find(|field| field.name == method)?;
     Some(CallSignature {
         parameters: names.into_iter().map(str::to_string).collect(),
-        detail: Some(field.ty.to_string()),
+        detail: Some(type_label(&field.ty)),
     })
+}
+
+/// A type as the program writes it, without the names the compiler gives to
+/// what other modules declare.
+pub(crate) fn type_label(ty: &Type) -> String {
+    tyrus_core::module_types::readable(&ty.to_string()).into_owned()
 }
 
 pub(crate) fn receiver_semantic_type(analysis: &DocumentAnalysis, receiver: &str) -> Option<Type> {
@@ -467,20 +473,6 @@ pub(crate) fn update_workspace_files_cache_for_root(
     } else if let Some(entry) = cache.get_mut(changed_root) {
         entry.generation = generation;
     }
-}
-
-pub(crate) fn exported_interface_fields(
-    analysis: &DocumentAnalysis,
-    name: &str,
-) -> Option<Vec<Field>> {
-    analysis
-        .symbols
-        .iter()
-        .find(|symbol| symbol.kind == SymbolKind::Interface && symbol.name == name)
-        .and_then(|symbol| match &symbol.semantic_type {
-            Some(Type::Object(fields)) => Some(fields.clone()),
-            _ => None,
-        })
 }
 
 pub(crate) fn workspace_export_is_visible(export: &IndexedExport, for_file: Option<&Path>) -> bool {

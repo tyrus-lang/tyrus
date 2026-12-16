@@ -158,28 +158,25 @@ impl super::Backend {
         let import_resolution_started = std::time::Instant::now();
         let mut dependency_updates = HashMap::default();
         let mut module_stack = HashSet::from([uri.clone()]);
-        let imported_context = {
+        let mut modules = crate::project_analysis::ResolvedModules::default();
+        let mut imports = {
             let mut import_state = crate::project_analysis::ImportResolutionState {
                 db_backend: db_backend.as_ref(),
                 dependency_updates: &mut dependency_updates,
                 module_stack: &mut module_stack,
+                modules: &mut modules,
                 cancellation: &cancellation,
             };
-            self.add_import_diagnostics(uri, source, &mut analysis, 0, &mut import_state)
-                .await
+            self.add_import_diagnostics(
+                uri,
+                source,
+                &mut analysis,
+                parsed.as_ref().map(|(_, program)| program),
+                0,
+                &mut import_state,
+            )
+            .await
         };
-        let crate::project_analysis::ImportedModuleContext {
-            types: mut import_types,
-            interfaces: mut import_interfaces,
-            behaviors: import_behaviors,
-            type_aliases: import_type_aliases,
-            enums: import_enums,
-            throws: import_throws,
-            db_models: import_db_models,
-            validators: import_validators,
-            targets: import_targets,
-            reachable_interfaces,
-        } = imported_context;
         trace_lsp_stage("import_resolution", import_resolution_started);
         if cancellation.load(std::sync::atomic::Ordering::Acquire) {
             return (DocumentAnalysis::default(), HashMap::default());
@@ -201,8 +198,7 @@ impl super::Backend {
             .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583" | "E3308"))
             .cloned()
             .collect::<Vec<_>>();
-        register_implicit_db_error_fields(&import_db_models, &mut import_interfaces);
-        let mut reachable_interfaces = reachable_interfaces;
+        register_implicit_db_error_fields(&imports.db_models, &mut imports.interfaces);
         let has_automatic_model_timestamps = parsed.as_ref().is_some_and(|(_, program)| {
             program.items.iter().any(|item| {
                 matches!(
@@ -214,69 +210,31 @@ impl super::Backend {
                 )
             })
         });
-        if has_automatic_model_timestamps {
-            import_types
-                .entry("Instant".to_string())
-                .or_insert_with(|| tyrus_core::ast::Type::Named("Instant".to_string()));
-            import_interfaces
-                .entry("Instant".to_string())
-                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
-        }
-        if import_db_models.values().any(|model| model.timestamps) {
-            reachable_interfaces
+        if has_automatic_model_timestamps && !imports.types.contains_key("Instant") {
+            imports.types.insert(
+                "Instant".to_string(),
+                tyrus_core::ast::Type::Named("Instant".to_string()),
+            );
+            imports
+                .interfaces
                 .entry("Instant".to_string())
                 .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
         let contextual_program = uri.to_file_path().ok().and_then(|path| {
             let (tokens, mut program) = parsed.clone()?;
-            let interfaces =
-                tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
-                    .ok()??;
-            for (name, fields) in interfaces {
-                import_types
-                    .entry(name.clone())
-                    .or_insert_with(|| tyrus_core::ast::Type::Named(name.clone()));
-                import_interfaces.entry(name).or_insert(fields);
-            }
-            if let Some((ty, fields, _)) =
-                tyrus_core::module_loader::native_export_info("tyrus:http", "HttpReply")
-            {
-                import_types.entry("HttpReply".to_string()).or_insert(ty);
-                if let Some(fields) = fields {
-                    import_interfaces
-                        .entry("HttpReply".to_string())
-                        .or_insert(fields);
-                }
-            }
-            Some((tokens, program))
+            imports
+                .adopt_http_context(&path, &mut program)
+                .then_some((tokens, program))
         });
-        let has_import_context = !import_types.is_empty()
-            || !import_interfaces.is_empty()
-            || !import_behaviors.is_empty()
-            || !import_type_aliases.is_empty()
-            || !import_enums.is_empty()
-            || !import_throws.is_empty()
-            || !import_db_models.is_empty()
-            || !import_validators.is_empty()
-            || !import_targets.is_empty()
-            || contextual_program.is_some();
+        let has_import_context = !imports.is_empty() || contextual_program.is_some();
         if has_import_context {
             let context = AnalyzeContext {
-                import_types: Some(&import_types),
-                import_targets: Some(&import_targets),
                 entry_point,
-                import_interfaces: Some(&import_interfaces),
-                import_behaviors: Some(&import_behaviors),
-                import_type_aliases: Some(&import_type_aliases),
-                import_enums: Some(&import_enums),
-                import_throws: Some(&import_throws),
-                import_db_models: Some(&import_db_models),
-                import_validators: Some(&import_validators),
-                reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: env_schema.as_ref(),
                 db_schema: db_schema.as_deref(),
                 db_schema_error: db_schema_error.as_deref(),
                 db_backend: db_backend.as_ref(),
+                ..imports.context()
             };
             let contextual_analysis_started = std::time::Instant::now();
             analysis =
@@ -324,6 +282,6 @@ impl super::Backend {
             self.replace_import_dependency_graph(dependency_updates)
                 .await;
         }
-        (analysis, import_behaviors)
+        (analysis, imports.behaviors)
     }
 }

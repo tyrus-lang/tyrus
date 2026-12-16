@@ -1,8 +1,9 @@
 use crate::ast::StmtKind;
 use crate::ast::{
-    Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
+    EnumPayload, Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
 };
 use crate::collections::{HashMap, HashSet};
+use crate::module_types::{TypeDefinition, TypeDefinitionBody};
 use crate::span::Span;
 
 #[derive(Debug, Clone)]
@@ -150,6 +151,37 @@ impl GenericDefs {
         );
     }
 
+    /// Registers an alias or a generic interface that another module declared,
+    /// so that the importer expands it the way its own module would.
+    pub fn register_definition(&mut self, name: &str, definition: &TypeDefinition) {
+        if self.is_defined(name) {
+            return;
+        }
+        let type_params = definition.type_params.clone();
+        match &definition.body {
+            TypeDefinitionBody::Alias(body) => {
+                self.aliases.insert(
+                    name.to_string(),
+                    AliasDef {
+                        type_params,
+                        body: body.clone(),
+                    },
+                );
+            }
+            TypeDefinitionBody::Interface(fields) => {
+                self.interfaces.insert(
+                    name.to_string(),
+                    InterfaceDef {
+                        type_params,
+                        extends: Vec::new(),
+                        fields: fields.clone(),
+                        from_intersection: false,
+                    },
+                );
+            }
+        }
+    }
+
     pub fn register_db_page(&mut self) {
         self.interfaces.insert(
             "Page".to_string(),
@@ -291,6 +323,23 @@ impl GenericDefs {
                 params: params.iter().map(|p| recur(p, diags)).collect(),
                 ret: Box::new(recur(ret, diags)),
             },
+            Type::GenericFunction {
+                type_params,
+                params,
+                ret,
+            } => {
+                // What depends on an open parameter waits for the call.
+                let settle = |ty: &Type| {
+                    let mut open = Vec::new();
+                    let settled = self.resolve_depth(ty, &mut open, depth + 1);
+                    if open.is_empty() { settled } else { ty.clone() }
+                };
+                Type::GenericFunction {
+                    type_params: type_params.clone(),
+                    params: params.iter().map(settle).collect(),
+                    ret: Box::new(settle(ret)),
+                }
+            }
             Type::Object(fields) => Type::Object(
                 fields
                     .iter()
@@ -1791,8 +1840,12 @@ pub fn normalize_program_with_imports(
     program: &mut Program,
     imported_aliases: &HashMap<String, Type>,
     imported_types: &HashMap<String, Type>,
+    imported_definitions: &HashMap<String, TypeDefinition>,
 ) -> Vec<ResolveDiag> {
     let mut defs = GenericDefs::collect(program);
+    for (name, definition) in imported_definitions {
+        defs.register_definition(name, definition);
+    }
     if imported_types.contains_key("Page") {
         defs.register_db_page();
     }
@@ -2008,7 +2061,24 @@ fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_type_params(type_params, defs, diags);
             resolve_in_place(ty, defs, diags);
         }
-        Item::EnumDecl { repr, .. } => resolve_in_place(repr, defs, diags),
+        Item::EnumDecl { repr, members, .. } => {
+            resolve_in_place(repr, defs, diags);
+            for member in members {
+                match &mut member.payload {
+                    EnumPayload::Unit => {}
+                    EnumPayload::Tuple(types) => {
+                        for ty in types {
+                            resolve_in_place(ty, defs, diags);
+                        }
+                    }
+                    EnumPayload::Struct(fields) => {
+                        for field in fields {
+                            resolve_in_place(&mut field.ty, defs, diags);
+                        }
+                    }
+                }
+            }
+        }
         Item::FnDecl {
             type_params,
             params,

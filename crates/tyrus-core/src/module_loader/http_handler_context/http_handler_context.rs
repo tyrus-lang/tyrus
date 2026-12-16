@@ -4,8 +4,9 @@ use super::*;
 pub(super) struct HandlerContext {
     request: Type,
     reply: Type,
-    pub(super) interfaces: HashMap<String, Vec<Field>>,
-    pub(super) targets: HashMap<String, String>,
+    /// The schemas of the route, by the global identity that
+    /// `request` and `reply` use.
+    interfaces: HashMap<String, Vec<Field>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -23,6 +24,7 @@ impl ModuleLoader<'_> {
         &mut self,
         path: &Path,
         program: &Program,
+        symbol_of: &dyn Fn(&str) -> String,
     ) -> Result<(), String> {
         for statement in route_registration_statements(program) {
             let StmtKind::Expr(Expr {
@@ -62,7 +64,8 @@ impl ModuleLoader<'_> {
                 if !function_needs_route_context(program, handler) {
                     continue;
                 }
-                let Some(context) = self.route_handler_context(path, program, options, false)?
+                let Some(context) =
+                    self.route_handler_context(path, program, options, false, symbol_of)?
                 else {
                     continue;
                 };
@@ -85,7 +88,9 @@ impl ModuleLoader<'_> {
             else {
                 continue;
             };
-            let Some(context) = self.route_handler_context(path, program, options, true)? else {
+            let Some(context) =
+                self.route_handler_context(path, program, options, true, symbol_of)?
+            else {
                 continue;
             };
             let dependency =
@@ -134,7 +139,8 @@ impl ModuleLoader<'_> {
         path: &Path,
         program: &Program,
         options: &[(String, Expr)],
-        resolve_imported_schemas: bool,
+        resolve_schemas: bool,
+        symbol_of: &dyn Fn(&str) -> String,
     ) -> Result<Option<HandlerContext>, String> {
         let mut request = Vec::new();
         let mut response = Vec::new();
@@ -177,12 +183,36 @@ impl ModuleLoader<'_> {
             return Ok(None);
         }
         let mut interfaces = HashMap::default();
-        let mut targets = HashMap::default();
-        // A handler in the route module already sees the schemas the module imports.
-        if !resolve_imported_schemas {
-            names.clear();
-        }
-        for name in names {
+        let mut identities = HashMap::default();
+        let defs = crate::type_resolve::GenericDefs::collect(program);
+        // A handler in the route module already sees every schema of it.
+        let mut pending = if resolve_schemas {
+            names.into_iter().collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let mut declared = Vec::new();
+        while let Some(name) = pending.pop() {
+            if identities.contains_key(&name) {
+                continue;
+            }
+            if let Some(item) = program
+                .items
+                .iter()
+                .find(|item| item_name(item) == Some(name.as_str()))
+            {
+                let identity = symbol_of(&name);
+                if let Some(fields) = item_interface_fields(item, &defs) {
+                    let mut mentioned = HashSet::default();
+                    for field in &fields {
+                        collect_named_types(&field.ty, &mut mentioned);
+                    }
+                    pending.extend(mentioned);
+                    declared.push((identity.clone(), fields));
+                }
+                identities.insert(name, identity);
+                continue;
+            }
             let Some((import, specifier)) = program.imports.iter().find_map(|import| {
                 import
                     .specifiers
@@ -198,28 +228,73 @@ impl ModuleLoader<'_> {
             let dependency =
                 resolve_import_path_in_project(&self.root, &self.imports, path, &import.source)?;
             let exports = self.resolve_module(&dependency, false)?;
-            if let Some(export) = exports.get(&specifier.imported)
-                && let Some(fields) = &export.interface_fields
-            {
-                targets.insert(name.clone(), export.target.clone());
-                interfaces.insert(name, fields.clone());
+            let Some(export) = exports.get(&specifier.imported) else {
+                continue;
+            };
+            let Type::Named(identity) = &export.ty else {
+                continue;
+            };
+            identities.insert(name, identity.clone());
+            if let Some(fields) = &export.interface_fields {
+                interfaces.insert(identity.clone(), fields.clone());
             }
         }
+        for (identity, mut fields) in declared {
+            for field in &mut fields {
+                rename_type_names(&mut field.ty, &|name| identities.get(name).cloned());
+            }
+            interfaces.insert(identity, fields);
+        }
+        let mut request = Type::Object(request);
+        let mut reply = Type::Apply {
+            name: "HttpReply".to_string(),
+            args: vec![Type::Object(response)],
+        };
+        for ty in [&mut request, &mut reply] {
+            rename_type_names(ty, &|name| identities.get(name).cloned());
+        }
         Ok(Some(HandlerContext {
-            request: Type::Object(request),
-            reply: Type::Apply {
-                name: "HttpReply".to_string(),
-                args: vec![Type::Object(response)],
-            },
+            request,
+            reply,
             interfaces,
-            targets,
         }))
     }
+}
+
+pub(super) fn reach_schemas(
+    contexts: &HashMap<HandlerTarget, HandlerContext>,
+    imports: &mut ImportedSymbols,
+) {
+    for identity in contexts
+        .values()
+        .flat_map(|context| context.interfaces.keys())
+    {
+        imports.reach(identity);
+    }
+}
+
+/// The schemas of the routes, by the names the controller knows them by.
+pub(super) fn received_schemas(
+    contexts: &HashMap<HandlerTarget, HandlerContext>,
+    names: &crate::module_types::TypeNames,
+) -> HashMap<String, Vec<Field>> {
+    contexts
+        .values()
+        .flat_map(|context| &context.interfaces)
+        .map(|(identity, fields)| {
+            let mut fields = fields.clone();
+            for field in &mut fields {
+                names.receive(&mut field.ty);
+            }
+            (names.received(identity), fields)
+        })
+        .collect()
 }
 
 pub(super) fn apply_handler_contexts(
     program: &mut Program,
     contexts: &HashMap<HandlerTarget, HandlerContext>,
+    names: &crate::module_types::TypeNames,
 ) {
     for (target, context) in contexts {
         let local = match target {
@@ -276,6 +351,10 @@ pub(super) fn apply_handler_contexts(
             for (parameter, inferred) in params.iter_mut().zip([&context.request, &context.reply]) {
                 if matches!(parameter.ty, Type::Infer) {
                     parameter.ty = inferred.clone();
+                    // A handler next to its route already shares its names.
+                    if matches!(target, HandlerTarget::Export(_)) {
+                        names.receive(&mut parameter.ty);
+                    }
                 }
             }
         }
@@ -323,15 +402,9 @@ fn response_schema_type(value: &Expr) -> Option<Type> {
 }
 
 fn collect_named_types(ty: &Type, names: &mut HashSet<String>) {
-    match ty {
-        Type::Named(name) => {
-            names.insert(name.clone());
-        }
-        Type::Array(inner) | Type::Optional(inner) | Type::Readonly(inner) => {
-            collect_named_types(inner, names)
-        }
-        _ => {}
-    }
+    let mut found = Vec::new();
+    crate::analysis::named_types_in(ty, &mut found);
+    names.extend(found);
 }
 
 fn export_needs_route_context(path: &Path, exported: &str) -> Result<bool, String> {
@@ -380,28 +453,30 @@ fn route_registration_statements(program: &Program) -> Vec<&Stmt> {
 }
 
 fn function_needs_route_context(program: &Program, name: &str) -> bool {
-    let params = program.items.iter().find_map(|item| {
-        if item_name(item) != Some(name) {
-            return None;
-        }
-        match item {
-            Item::FnDecl { params, .. } => Some(params.as_slice()),
-            Item::Stmt(Stmt {
-                kind:
-                    StmtKind::VarDecl {
-                        value:
-                            Some(Expr {
-                                kind: ExprKind::ArrowFn { params, .. },
-                                ..
-                            }),
-                        ..
-                    },
-                ..
-            }) => Some(params.as_slice()),
-            _ => None,
-        }
-    });
-    params.is_some_and(|params| {
-        params.len() == 2 && params.iter().any(|param| matches!(param.ty, Type::Infer))
-    })
+    program
+        .items
+        .iter()
+        .any(|item| item_name(item) == Some(name) && awaits_http_context(item))
+}
+
+/// Whether the item is a function of two parameters that leaves one untyped,
+/// which is what a handler written without annotations looks like.
+pub(crate) fn awaits_http_context(item: &Item) -> bool {
+    let params = match item {
+        Item::FnDecl { params, .. }
+        | Item::Stmt(Stmt {
+            kind:
+                StmtKind::VarDecl {
+                    value:
+                        Some(Expr {
+                            kind: ExprKind::ArrowFn { params, .. },
+                            ..
+                        }),
+                    ..
+                },
+            ..
+        }) => params,
+        _ => return false,
+    };
+    params.len() == 2 && params.iter().any(|param| matches!(param.ty, Type::Infer))
 }

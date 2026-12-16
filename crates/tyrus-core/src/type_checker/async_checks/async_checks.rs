@@ -610,7 +610,7 @@ impl TypeChecker {
             return false;
         };
         let fields = match ty {
-            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Named(name) => self.stored_fields(name),
             Type::Object(fields) => Some(fields.clone()),
             _ => None,
         };
@@ -636,7 +636,7 @@ impl TypeChecker {
             return false;
         };
         let fields = match ty {
-            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Named(name) => self.stored_fields(name),
             Type::Object(fields) => Some(fields.clone()),
             _ => None,
         };
@@ -669,7 +669,7 @@ impl TypeChecker {
                 if crate::ast::place_root_ident(object).is_some_and(|root| root == name) =>
             {
                 let fields = match ty {
-                    Type::Named(type_name) => self.interfaces.get(type_name).cloned(),
+                    Type::Named(type_name) => self.stored_fields(type_name),
                     Type::Object(fields) => Some(fields.clone()),
                     _ => None,
                 };
@@ -763,7 +763,7 @@ impl TypeChecker {
                 object, field, op, ..
             } if crate::ast::place_root_ident(object).is_some_and(|root| root == name) => {
                 let fields = match ty {
-                    Type::Named(type_name) => self.interfaces.get(type_name).cloned(),
+                    Type::Named(type_name) => self.stored_fields(type_name),
                     Type::Object(fields) => Some(fields.clone()),
                     _ => None,
                 };
@@ -965,7 +965,13 @@ impl TypeChecker {
             return false;
         };
         self.enums.get(name).map_or_else(
-            || crate::builtin_interfaces::is_builtin_unit_enum(name),
+            || {
+                crate::builtin_interfaces::is_builtin_unit_enum(name)
+                    || self
+                        .foreign_types
+                        .get(name)
+                        .is_some_and(|foreign| foreign.is_unit_enum)
+            },
             |resolved| !resolved.is_algebraic,
         )
     }
@@ -1335,7 +1341,7 @@ impl TypeChecker {
 
     pub(super) fn async_frame_object(&mut self, ty: &Type) -> bool {
         let fields = match ty {
-            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Named(name) => self.stored_fields(name),
             Type::Object(fields) => Some(fields.clone()),
             _ => None,
         };
@@ -1366,14 +1372,7 @@ impl TypeChecker {
         match &ty {
             Type::Void => true,
             Type::Named(name) if name == "DigestStream" => false,
-            Type::Named(name)
-                if self.enums.get(name).map_or_else(
-                    || crate::builtin_interfaces::is_builtin_unit_enum(name),
-                    |resolved| !resolved.is_algebraic,
-                ) =>
-            {
-                true
-            }
+            Type::Named(_) if self.is_unit_enum(&ty) => true,
             Type::Named(name)
                 if matches!(name.as_str(), "TcpStream" | "TcpListener" | "UdpSocket") =>
             {

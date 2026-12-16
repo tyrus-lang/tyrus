@@ -178,3 +178,112 @@ fn rejects_default_exports_with_an_invalid_route_plugin_signature() {
         "unexpected route signature diagnostic:\n{stderr}"
     );
 }
+
+#[test]
+fn a_controller_receives_the_schemas_its_route_module_declares() {
+    let project = AutoRouteProject::new();
+    fs::remove_dir_all(project.root.join("src/routes/nested")).unwrap();
+    for (file, source) in [
+        (
+            "shared.tyr",
+            r#"export interface Author { name: string; }
+export type Code = { code: i32 };
+"#,
+        ),
+        (
+            "controllers/note.tyr",
+            r#"import { HttpStatus } from "tyrus:http";
+
+export const getNote = (req, res) => {
+  res.status(HttpStatus.Ok).send({ text: req.params.id, author: { name: "Ana" }, tags: [{ label: "a" }] });
+};
+
+export const addNote = async (req, res) => {
+  const body = req.body;
+  res.status(HttpStatus.Created).send({ text: body.text, author: { name: body.author.name }, tags: [] });
+};
+
+export const code = (req, res) => {
+  res.status(HttpStatus.Ok).send({ code: 7 });
+};
+"#,
+        ),
+        (
+            "controllers/card.tyr",
+            r#"import { HttpStatus } from "tyrus:http";
+
+export const getCard = (req, res) => {
+  res.status(HttpStatus.Ok).send({ size: req.params.size });
+};
+"#,
+        ),
+        (
+            "routes/note.tyr",
+            r#"import { HttpRouter } from "tyrus:http";
+import { addNote, code, getNote } from "../controllers/note";
+import { Author, Code } from "../shared";
+
+export interface Params { id: string; }
+interface Tag { label: string; }
+export interface Reply { text: string; author: Author; tags: Tag[]; }
+interface NewNote { text: string; author: Author; }
+
+export const noteRoutes = (app: HttpRouter): void => {
+  app.get("/notes/:id", { params: Params, response: { 200: Reply }, handler: getNote });
+  app.post("/notes", { body: NewNote, response: { 201: Reply }, handler: addNote });
+  app.get("/code", { response: { 200: Code }, handler: code });
+};
+"#,
+        ),
+        (
+            "routes/card.tyr",
+            r#"import { HttpRouter } from "tyrus:http";
+import { getCard } from "../controllers/card";
+
+interface Params { size: i32; }
+interface Reply { size: i32; }
+
+export const cardRoutes = (app: HttpRouter): void => {
+  app.get("/cards/:size", { params: Params, response: { 200: Reply }, handler: getCard });
+};
+"#,
+        ),
+        (
+            "main.tyr",
+            r#"import { createRouter, fetch, HttpClientResponse, HttpError, HttpServer, ServerOptions } from "tyrus:http";
+
+const main = async (): Promise<void> => {
+  const app = createRouter();
+  const server = app.listen(0, { host: "127.0.0.1" }) onfail {
+    printError(server.code);
+    return;
+  };
+  for (const path of ["/notes/x1", "/code", "/cards/4"]) {
+    const response = await fetch(`http://127.0.0.1:${server.port()}${path}`) onfail {
+      printError(response.code);
+      return;
+    };
+    print(response.text());
+    response.close();
+  }
+  await server.close();
+};
+"#,
+        ),
+    ] {
+        fs::write(project.root.join("src").join(file), source).unwrap();
+    }
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"text\": \"x1\",\"author\": {\"name\": \"Ana\"},\"tags\": [{\"label\": \"a\"}]}\n{\"code\": 7}\n{\"size\": 4}\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -205,7 +205,7 @@ impl TypeChecker {
                 }
                 if let (Some(constraint), Some(actual)) =
                     (&parameter.constraint, substitutions.get(&parameter.name))
-                    && !self.is_assignable(constraint, &ValueType::Known(actual.clone()))
+                    && !self.satisfies_constraint(constraint, actual)
                 {
                     self.error(
                         "E0277",
@@ -433,7 +433,7 @@ impl TypeChecker {
             if is_db_query {
                 return ValueType::Known(self.check_db_query_call(type_args, args, span));
             }
-            if type_args.is_empty() && !self.import_targets.contains_key(callee) {
+            if type_args.is_empty() && !self.callee_has_native_signature(callee) {
                 let inferred = type_params
                     .iter()
                     .map(|parameter| substitutions.get(&parameter.name).cloned())
@@ -588,6 +588,11 @@ impl TypeChecker {
                                 "{label} expects `{name}`, which is exported by `{module}`; add `import {{ {name} }} from \"{module}\";`"
                             )],
                         );
+                    } else if matches!(actual, ValueType::Object(_))
+                        && let Some((message, help)) =
+                            self.unimported_parameter_type(expected, &label)
+                    {
+                        self.error_at_with_help("E0412", message, arg.span, vec![help]);
                     } else {
                         self.error(
                             "E0308",
@@ -935,7 +940,7 @@ impl TypeChecker {
                 }
             }
             self.mark_used(type_name);
-            return ValueType::Known(Type::Named(type_name.clone()));
+            return ValueType::Known(Type::Named(self.enum_spelling(type_name).to_string()));
         }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
@@ -1537,7 +1542,7 @@ impl TypeChecker {
                 }
                 if let (Some(constraint), Some(actual)) =
                     (&parameter.constraint, substitutions.get(&parameter.name))
-                    && !self.is_assignable(constraint, &ValueType::Known(actual.clone()))
+                    && !self.satisfies_constraint(constraint, actual)
                 {
                     self.error(
                         "E0277",
@@ -1643,7 +1648,7 @@ impl TypeChecker {
             self.check_expr(arg);
         }
         let help = match &object_ty {
-            ValueType::Known(Type::Named(name)) => self.unimported_native_interface_help(name),
+            ValueType::Known(Type::Named(name)) => self.unimported_interface_help(name),
             _ => Vec::new(),
         };
         self.error_with_help(
@@ -1842,6 +1847,45 @@ impl TypeChecker {
 }
 
 impl TypeChecker {
+    /// A parameter typed by an interface of the project that the module never
+    /// imported. An object literal takes its shape from a type in scope.
+    fn unimported_parameter_type(&self, expected: &Type, label: &str) -> Option<(String, String)> {
+        let inner = match expected {
+            Type::Optional(inner) => inner.as_ref(),
+            other => other,
+        };
+        let Type::Named(identity) = inner else {
+            return None;
+        };
+        let foreign = self.foreign_types.get(identity)?;
+        let name = &foreign.name;
+        let (message, local) = if self.type_name_exists(name) {
+            (
+                format!(
+                    "the `{name}` in this scope is not the `{name}` of \"{}\"",
+                    foreign.module
+                ),
+                format!("Other{name}"),
+            )
+        } else {
+            (
+                format!("cannot find type `{name}` in this scope"),
+                name.clone(),
+            )
+        };
+        let help = match foreign.import_as(&local) {
+            Some(import) => format!(
+                "{label} expects `{name}`, which is declared in \"{}\"; add `{import}`",
+                foreign.module
+            ),
+            None => format!(
+                "{label} expects `{name}`, which is declared in \"{}\" but not exported; export it there, then import it here",
+                foreign.module
+            ),
+        };
+        Some((message, help))
+    }
+
     /// A parameter typed by a native interface the file never imported: the
     /// interface is unknown here, so any argument, an object literal above
     /// all, can only mismatch. Naming the missing import is the actionable

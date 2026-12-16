@@ -2384,3 +2384,205 @@ fn unused_simple_variable_quick_fix_prefixes_the_binding_when_name_is_available(
     assert_eq!(edit["range"]["start"]["character"], 10);
     assert_eq!(edit["range"]["end"]["character"], 16);
 }
+
+/// Opens `source` as `src/main.tyr` next to a module that declares `Point`,
+/// and returns the titles and the results of the fixes for `code`.
+fn foreign_type_fixes(source: &str, code: &str) -> (Value, Vec<(String, String)>) {
+    let directory = temp_workspace();
+    let root = directory.path();
+    fs::write(
+        root.join("src/shapes.tyr"),
+        "export interface Point { x: i32; label: string; }\nexport interface Line { size: i32; }\nexport const origin = (): Point => ({ x: 1, label: \"o\" });\nexport const len = (p: Point): usize => p.label.length;\nexport function id<T>(v: T): T { return v; }\n",
+    )
+    .unwrap();
+    let main = root.join("src/main.tyr");
+    fs::write(&main, source).unwrap();
+    let uri = file_uri(&main);
+    let mut lsp = LspProcess::start(root);
+    lsp.open(&main, 1, source);
+    let diagnostics = lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == code);
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == code)
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let offset = |position: &Value| {
+        let line = usize::try_from(position["line"].as_u64().unwrap()).unwrap();
+        let character = usize::try_from(position["character"].as_u64().unwrap()).unwrap();
+        source
+            .split_inclusive('\n')
+            .take(line)
+            .map(str::len)
+            .sum::<usize>()
+            + character
+    };
+    let fixes = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|action| {
+            let title = action["title"].as_str()?.to_string();
+            let edit = &action["edit"]["changes"][&uri][0];
+            let mut fixed = source.to_string();
+            fixed.replace_range(
+                offset(&edit["range"]["start"])..offset(&edit["range"]["end"]),
+                edit["newText"].as_str()?,
+            );
+            Some((title, fixed))
+        })
+        .collect();
+    (diagnostic, fixes)
+}
+
+#[test]
+fn a_member_of_an_unimported_type_offers_the_import_and_keeps_the_others() {
+    let source = "// entry\nimport * as os from \"tyrus:os\";\n// shapes\nimport { origin, type Line } from \"./shapes\";\nconst main = (): void => { const q = origin(); const l: Line = { size: 1 }; print(q.x); print(l.size); print(os.hostname()); };\n";
+    let (diagnostic, fixes) = foreign_type_fixes(source, "E0609");
+    let line = source.lines().nth(4).unwrap();
+    let start = line.find("q.x").unwrap();
+    assert_eq!(diagnostic["range"]["start"]["line"], 4, "{diagnostic}");
+    assert_eq!(diagnostic["range"]["start"]["character"], start);
+    assert_eq!(diagnostic["range"]["end"]["character"], start + 3);
+    let (_, fixed) = fixes
+        .iter()
+        .find(|(title, _)| title == "Import `Point` from `./shapes`")
+        .unwrap_or_else(|| panic!("expected the import fix, got {fixes:?}"));
+    assert_eq!(
+        fixed,
+        &source.replace(
+            "{ origin, type Line } from \"./shapes\";",
+            "{ type Line, origin, Point } from \"./shapes\";\n"
+        )
+    );
+}
+
+#[test]
+fn a_homonym_offers_the_import_under_another_name() {
+    let source = "import { origin } from \"./shapes\";\ninterface Point { z: f64; }\nconst own: Point = { z: 1.5 };\nconst main = (): void => { print(own.z); print(origin().label); };\n";
+    let (_, fixes) = foreign_type_fixes(source, "E0609");
+    let (_, fixed) = fixes
+        .iter()
+        .find(|(title, _)| title == "Import `Point as OtherPoint` from `./shapes`")
+        .unwrap_or_else(|| panic!("expected the import fix, got {fixes:?}"));
+    assert!(
+        fixed.starts_with("import { origin, Point as OtherPoint } from \"./shapes\";\n"),
+        "{fixed}"
+    );
+}
+
+#[test]
+fn the_editor_sees_generic_functions_and_renamed_types_as_the_compiler_does() {
+    let directory = temp_workspace();
+    let root = directory.path();
+    fs::write(
+        root.join("src/shapes.tyr"),
+        "export interface Point { x: i32; }\nexport const origin = () => id<Point>({ x: 1 });\nexport function id<T>(v: T): T { return v; }\n",
+    )
+    .unwrap();
+    let main = root.join("src/main.tyr");
+    let source = "import { id, origin, Point as Q } from \"./shapes\";\nimport { origin as other } from \"./shapes\";\nconst main = (): void => {\n    const q: Q = origin();\n    const n: string = id(4);\n    const p = other();\n    print(q.x + p.x);\n    print(n);\n};\n";
+    fs::write(&main, source).unwrap();
+    let uri = file_uri(&main);
+    let mut lsp = LspProcess::start(root);
+    lsp.open(&main, 1, source);
+    let diagnostics = lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "E0308");
+    let errors = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| diagnostic["severity"] == 1)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["range"]["start"]["line"], 4);
+    let hover = lsp.request(
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 5, "character": 10}}),
+    );
+    let hover = hover.to_string();
+    assert!(hover.contains("p: Q"), "{hover}");
+    assert!(!hover.contains("__tyrus_"), "{hover}");
+}
+
+/// The errors the editor publishes for a file of the workspace, which is given
+/// one of its own so that an early, incomplete publication is not mistaken for
+/// the answer.
+fn published_errors(lsp: &mut LspProcess, path: &Path) -> Vec<Value> {
+    let source = format!(
+        "{}const deliberate: i32 = \"text\";\n",
+        fs::read_to_string(path).unwrap()
+    );
+    let line = source.lines().count() - 1;
+    lsp.open(path, 1, &source);
+    let published = lsp.wait_for_diagnostic(&file_uri(path), |diagnostic| {
+        diagnostic["code"] == "E0308" && diagnostic["range"]["start"]["line"] == line
+    });
+    published
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic["severity"] == 1 && diagnostic["range"]["start"]["line"] != line
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_route_and_its_untyped_controller_have_no_errors_in_the_editor() {
+    let directory = temp_workspace();
+    let root = directory.path();
+    fs::create_dir_all(root.join("src/routes")).unwrap();
+    fs::create_dir_all(root.join("src/controllers")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{ "project": { "name": "notes", "version": "0.1.0" } }"#,
+    )
+    .unwrap();
+    let controller = root.join("src/controllers/note.tyr");
+    fs::write(
+        &controller,
+        "import { HttpStatus } from \"tyrus:http\";\n\nexport const getNote = (req, res) => {\n  res.status(HttpStatus.Ok).send({ text: req.params.id });\n};\n",
+    )
+    .unwrap();
+    let route = root.join("src/routes/note.tyr");
+    fs::write(
+        &route,
+        "import { HttpRouter } from \"tyrus:http\";\nimport { getNote } from \"../controllers/note\";\n\nexport interface NoteParams {\n  id: string;\n}\n\nexport interface NoteReply {\n  text: string;\n}\n\nexport const noteRoutes = (app: HttpRouter): void => {\n  app.get(\"/notes/:id\", {\n    params: NoteParams,\n    response: { 200: NoteReply },\n    handler: getNote,\n  });\n};\n",
+    )
+    .unwrap();
+    let mut lsp = LspProcess::start(root);
+    for path in [&route, &controller] {
+        let errors = published_errors(&mut lsp, path);
+        assert!(errors.is_empty(), "{path:?}: {errors:#?}");
+    }
+}
+
+#[test]
+fn a_model_with_an_implicit_id_has_no_errors_in_the_editor() {
+    let directory = temp_workspace();
+    let root = directory.path();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{ "project": { "name": "notes", "version": "0.1.0" }, "database": { "backend": "sqlite", "path": "./app.db" } }"#,
+    )
+    .unwrap();
+    let model = root.join("src/model.tyr");
+    fs::write(
+        &model,
+        "@model(\"notes\")\nexport interface Note {\n    title: string;\n}\n",
+    )
+    .unwrap();
+    let mut lsp = LspProcess::start(root);
+    let errors = published_errors(&mut lsp, &model);
+    assert!(errors.is_empty(), "{errors:#?}");
+}

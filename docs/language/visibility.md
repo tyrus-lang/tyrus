@@ -97,6 +97,20 @@ A namespace import binds every export at once. Names out of scope are simply abs
 
 Reaching for `token.sign` from `src/main.tyr` fails the same way any name the module does not export fails.
 
+## Types keep their identity
+
+A type is the declaration that created it, not the name a file writes. Two files can each export a `Point`, and they stay two different types wherever their values go. An import may rename either one with `as`, and the new name still means the same type.
+
+<!-- @include: ../.fragments/language/visibility/types-across.md -->
+
+Assigning one to the other is an error even when the fields are equal, and the message names the module that declares the other type.
+
+A value may reach a file that never imports its type, for example as the result of an imported function. The file can hold it, compare it, store it in an array, and pass it on. Reading its members requires the import, and the error says which one is missing. The editor offers it as a Quick Fix.
+
+::: danger error
+<!-- @include: ../.fragments/language/visibility/types-across-error.md -->
+:::
+
 ## What `protect` rejects
 
 `protect` describes where a declaration is visible, so it needs a declaration to attach to. Two forms do not have one.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::type_label;
 use tyrus_core::analysis::Symbol;
 use tyrus_core::ast::{Expr, ExprKind, ParamPattern, Program, Type, ValidatorDecorator};
 use tyrus_core::collections::HashMap;
@@ -1359,7 +1360,7 @@ pub(super) fn object_projection_key_completion_items(
         .map(|field| CompletionItem {
             label: field.name.clone(),
             kind: Some(CompletionItemKind::PROPERTY),
-            detail: Some(field.ty.to_string()),
+            detail: Some(type_label(&field.ty)),
             documentation: Some(Documentation::String(
                 "Static key for object projection.".to_string(),
             )),
@@ -1605,7 +1606,7 @@ pub(super) fn mutex_guard_completion_items(payload: &Type) -> Vec<CompletionItem
     vec![CompletionItem {
         label: "value".to_string(),
         kind: Some(CompletionItemKind::FIELD),
-        detail: Some(payload.to_string()),
+        detail: Some(type_label(payload)),
         documentation: Some(Documentation::String(
             "The `Mutex<T>` value this guard holds the lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
         )),
@@ -1659,7 +1660,7 @@ pub(super) fn rwlock_read_guard_completion_items(payload: &Type) -> Vec<Completi
     vec![CompletionItem {
         label: "value".to_string(),
         kind: Some(CompletionItemKind::FIELD),
-        detail: Some(payload.to_string()),
+        detail: Some(type_label(payload)),
         documentation: Some(Documentation::String(
             "The `RwLock<T>` value this guard holds a read lock for. Read-only: this guard cannot write through it. Reads go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
         )),
@@ -1672,7 +1673,7 @@ pub(super) fn rwlock_write_guard_completion_items(payload: &Type) -> Vec<Complet
     vec![CompletionItem {
         label: "value".to_string(),
         kind: Some(CompletionItemKind::FIELD),
-        detail: Some(payload.to_string()),
+        detail: Some(type_label(payload)),
         documentation: Some(Documentation::String(
             "The `RwLock<T>` value this guard holds the exclusive write lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
         )),
@@ -2293,7 +2294,7 @@ pub(super) fn validator_completion_items(
 
 fn user_validator_completion_item(symbol: &Symbol) -> CompletionItem {
     let parameter_types = match symbol.semantic_type.as_ref() {
-        Some(Type::Function { params, .. }) => params.iter().skip(1).collect::<Vec<_>>(),
+        Some(Type::Function { params, .. }) => params.iter().collect::<Vec<_>>(),
         _ => Vec::new(),
     };
     let config_parameters = if symbol.parameters.len() > 1 {
@@ -2307,21 +2308,22 @@ fn user_validator_completion_item(symbol: &Symbol) -> CompletionItem {
                     ParamPattern::Array(_) => "constraint",
                     ParamPattern::Object(_) => "constraint",
                 };
-                format!("{name}: {}", param.ty)
+                format!("{name}: {}", type_label(&param.ty))
             })
             .collect::<Vec<_>>()
     } else {
         parameter_types
             .iter()
             .enumerate()
-            .map(|(index, ty)| format!("constraint{}: {ty}", index + 1))
+            .skip(1)
+            .map(|(index, ty)| format!("constraint{index}: {}", type_label(ty)))
             .collect()
     };
     let mut signature_parameters = vec![format!(
         "value: {}",
         parameter_types
             .first()
-            .map_or("unknown".to_string(), |ty| ty.to_string())
+            .map_or("unknown".to_string(), |ty| type_label(ty))
     )];
     signature_parameters.extend(config_parameters.iter().cloned());
     let signature = format!(
@@ -2463,7 +2465,7 @@ pub(super) fn fn_return_type_hints(
                 if let Some(Type::Function { ret, .. }) =
                     symbol.and_then(|symbol| symbol.semantic_type.as_ref())
                 {
-                    hints.push((offset, ret.to_string()));
+                    hints.push((offset, type_label(ret)));
                 }
             }
             index += 1;
@@ -2518,7 +2520,7 @@ pub(super) fn fn_return_type_hints(
         if let Some(Type::Function { ret, .. }) =
             symbol.and_then(|symbol| symbol.semantic_type.as_ref())
         {
-            hints.push((close_range.end, ret.to_string()));
+            hints.push((close_range.end, type_label(ret)));
         }
         index = close_index + 1;
     }
