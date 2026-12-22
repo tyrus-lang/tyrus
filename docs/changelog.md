@@ -99,6 +99,7 @@ A release of corrections. It fixes memory errors in compiled programs, runs the 
 - Errors about an `import` or an `export` show the file, the place and the name that was probably meant, and files that import each other are reported in the editor too (`E3323`).
 - The editor resolves, renames and shows the type of names declared by `match` patterns and by `catch`.
 - Autocomplete, hover and signature help show every export of the `tyrus:*` modules with the type the compiler checks. The completion of `writeFileSync` no longer inserts an `encoding` argument, types such as `DragEvent` and `FsError` are offered for import, and every example shown on hover compiles.
+- `tyrus fmt` keeps the quotation mark that needs fewer escapes: `'{"name":"Ada"}'` is no longer rewritten as `"{\"name\":\"Ada\"}"`, and the examples of the documentation use single quotes where a string holds double quotes.
 
 ## v0.2.0
 

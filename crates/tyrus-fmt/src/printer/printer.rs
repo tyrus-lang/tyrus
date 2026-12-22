@@ -1007,11 +1007,11 @@ impl Printer {
             self.push(&source);
             return;
         }
-        let quote = match self.config.quote_style {
+        let preferred = match self.config.quote_style {
             crate::config::QuoteStyle::Single => '\'',
             crate::config::QuoteStyle::Double | crate::config::QuoteStyle::Off => '"',
         };
-        self.push(&encode_string(s, quote));
+        self.push(&encode_string(s, fewer_escapes_quote(s, preferred)));
     }
 
     fn print_args_or_list(&mut self, args: &[Expr]) {
@@ -1710,6 +1710,18 @@ fn encode_template_text(text: &str) -> String {
     out
 }
 
+/// The preferred quotation mark, unless the text holds more of it than of
+/// the other one: `'{"id":1}'` stays readable instead of `"{\"id\":1}"`.
+fn fewer_escapes_quote(s: &str, preferred: char) -> char {
+    let other = if preferred == '"' { '\'' } else { '"' };
+    let count = |quote: char| s.chars().filter(|c| *c == quote).count();
+    if count(preferred) > count(other) {
+        other
+    } else {
+        preferred
+    }
+}
+
 fn encode_string(s: &str, quote: char) -> String {
     let mut out = String::new();
     out.push(quote);
@@ -1800,6 +1812,28 @@ mod tests {
         assert_eq!(
             result,
             "const main = (): void => {\n    const letter: char = \'A\';\n    const text: string = \"A\";\n};\n"
+        );
+    }
+
+    #[test]
+    fn a_string_keeps_the_quotation_mark_that_needs_fewer_escapes() {
+        let source = r#"const json:string="{\"email\":\"ada@example.com\"}";const plain:string='Ada';const both:string='say "hi", it\'s';const apostrophe:string="it's";"#;
+        let expected = "const json: string = '{\"email\":\"ada@example.com\"}';\nconst plain: string = \"Ada\";\nconst both: string = 'say \"hi\", it\\'s';\nconst apostrophe: string = \"it's\";\n";
+        let mut parser = tyrus_core::parser::Parser::from_source(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut printer = Printer::new(Config::default(), source);
+        printer.print_program(&program);
+        assert_eq!(printer.into_string(), expected);
+
+        let config = Config {
+            quote_style: crate::config::QuoteStyle::Single,
+            ..Config::default()
+        };
+        let mut printer = Printer::new(config, source);
+        printer.print_program(&program);
+        assert_eq!(
+            printer.into_string(),
+            "const json: string = '{\"email\":\"ada@example.com\"}';\nconst plain: string = 'Ada';\nconst both: string = 'say \"hi\", it\\'s';\nconst apostrophe: string = \"it's\";\n"
         );
     }
 

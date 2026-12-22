@@ -14,8 +14,8 @@ Pasa los valores iniciales como una cadena JSON. Las actualizaciones son objetos
 ```tyrus
 import { createForm } from "tyrus:web";
 
-const form = createForm("{\"email\":\"\",\"age\":0}");
-form("setValue", "{\"email\":\"ada@example.com\"}");
+const form = createForm('{"email":"","age":0}');
+form("setValue", '{"email":"ada@example.com"}');
 form("setTouched", "email");
 const email: string = form("getValue", "email");
 const dirty: boolean = form("isDirty") === "true";
@@ -49,12 +49,12 @@ Todas las acciones devuelven una cadena para mantener estable el tipo invocable 
 ```tyrus
 import { createFieldValidator, createForm } from "tyrus:web";
 
-const form = createForm("{\"email\":\"\",\"age\":\"\"}");
+const form = createForm('{"email":"","age":""}');
 const validateEmail = createFieldValidator("email");
 const validateAge = createFieldValidator("min", "18");
 const emailError: string = validateEmail(form("getValue", "email"));
 const ageError: string = validateAge(form("getValue", "age"));
-form("setError", "{\"email\":\"Invalid email address\"}");
+form("setError", '{"email":"Invalid email address"}');
 ```
 
 ## Datos de formulario del navegador

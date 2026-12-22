@@ -128,7 +128,7 @@ Forces every top-level function declaration to the arrow form or preserves the o
 
 ## `quote_style`
 
-Selects preferred string literal quotes. With `"off"`, the formatter preserves the original quotes and escapes of every string literal.
+Selects preferred string literal quotes. With `"off"`, the formatter preserves the original quotes and escapes of every string literal. A literal that holds more of the preferred quote than of the other keeps the other one, so `'{"name":"Alice"}'` needs no escapes.
 
 <!-- @include: ../.fragments/tooling/formatter-quote-style.md -->
 

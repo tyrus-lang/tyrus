@@ -128,7 +128,7 @@ Fuerza toda declaración de función de nivel superior a la forma arrow o preser
 
 ## `quote_style`
 
-Selecciona comillas preferidas para strings. Con `"off"`, el formateador preserva las comillas y escapes originales de cada literal de cadena.
+Selecciona comillas preferidas para strings. Con `"off"`, el formateador preserva las comillas y escapes originales de cada literal de cadena. Un literal que contiene más de la comilla preferida que de la otra conserva la otra, así que `'{"name":"Alice"}'` no necesita escapes.
 
 <!-- @include: ../../.fragments/tooling/formatter-quote-style.md -->
 

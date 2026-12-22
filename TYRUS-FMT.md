@@ -291,6 +291,7 @@ Preferred quotation mark for string literals.
 |------------|-----------------------------------|
 | `"double"` | `"double"`, `"single"`, `"off"` |
 
+- `"double"` and `"single"` name the preferred quotation mark; a literal that holds more of it than of the other one keeps the other one, so `'{"name":"Alice"}'` needs no escapes.
 - `"off"` preserves the quotation mark and escapes already written in each string literal.
 
 ---

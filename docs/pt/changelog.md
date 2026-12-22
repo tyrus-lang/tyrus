@@ -99,6 +99,7 @@ Uma versão de correções. Ela corrige erros de memória nos programas compilad
 - Os erros de um `import` ou `export` mostram o arquivo, o lugar e o nome que provavelmente se queria, e arquivos que importam um ao outro aparecem também no editor (`E3323`).
 - O editor resolve, renomeia e mostra o tipo dos nomes declarados por padrões de `match` e por `catch`.
 - O autocomplete, o hover e a ajuda de assinatura mostram todos os exports dos módulos `tyrus:*` com o tipo que o compilador verifica. O completion de `writeFileSync` não insere mais um argumento `encoding`, tipos como `DragEvent` e `FsError` são oferecidos para importação e todo exemplo mostrado no hover compila.
+- O `tyrus fmt` mantém a aspa que exige menos escapes: `'{"name":"Ada"}'` não é mais reescrito como `"{\"name\":\"Ada\"}"`, e os exemplos da documentação usam aspas simples quando a string contém aspas duplas.
 
 ## v0.2.0
 

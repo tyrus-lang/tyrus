@@ -11,7 +11,7 @@ description: Literais de string, template literals, interpolação, texto multil
 
 <!-- @include: ../../.fragments/language/strings/quoted-strings.md -->
 
-O formatter normaliza aspas conforme `quote_style`, exceto quando configurado como `"off"`, que preserva as aspas e escapes originais de cada literal de string.
+O formatter normaliza aspas conforme `quote_style`, exceto quando configurado como `"off"`, que preserva as aspas e escapes originais de cada literal de string. Um literal que contém mais da aspa preferida do que da outra mantém a outra, então `'{"name":"Alice"}'` não precisa de escapes.
 
 ## Strings multilinha
 

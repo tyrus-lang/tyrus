@@ -128,7 +128,7 @@ Força toda declaração de função de nível superior para a forma arrow ou pr
 
 ## `quote_style`
 
-Seleciona aspas preferidas para strings. Com `"off"`, o formatter preserva as aspas e escapes originais de cada literal de string.
+Seleciona aspas preferidas para strings. Com `"off"`, o formatter preserva as aspas e escapes originais de cada literal de string. Um literal que contém mais da aspa preferida do que da outra mantém a outra, então `'{"name":"Alice"}'` não precisa de escapes.
 
 <!-- @include: ../../.fragments/tooling/formatter-quote-style.md -->
 
