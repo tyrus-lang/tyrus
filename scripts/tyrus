@@ -53,15 +53,17 @@ else
     read -r tests_passed tests_failed < <(
         awk '/^test result:/ {p += $4; f += $6} END {print p, f}' "${test_log}"
     )
+    mkdir -p "${project_dir}/target"
     awk '
         /^---- .+ (stdout|stderr) ----$/ { capturing = 1 }
         capturing { print }
         capturing && /^test result: FAILED/ { capturing = 0; found = 1 }
         /^error: (test failed|could not compile)/ { print; found = 1 }
         END { if (!found) print "No test failures." }
-    ' "${test_log}" > "${project_dir}/errors.txt"
+    ' "${test_log}" > "${project_dir}/target/errors.txt"
     rm -f "${test_log}"
     echo "==> Test summary: ${tests_passed} passed, ${tests_failed} failed"
+    echo "==> Failures written to target/errors.txt"
 
     if [ "${test_status}" -ne 0 ]; then
         exit "${test_status}"

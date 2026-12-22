@@ -98,12 +98,28 @@ pub(crate) fn url_is_permitted(url: &reqwest::Url) -> bool {
     }
 }
 
+/// RFC 6761 reserves `.invalid` for names that must never resolve, and asks
+/// resolvers to answer it without a query: asking the network instead made
+/// the failure depend on how fast an outside server said no, and a slow one
+/// turned a missing host into a timeout.
+fn never_resolves(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "invalid" || host.ends_with(".invalid")
+}
+
 pub(crate) struct PolicyResolver;
 
 impl reqwest::dns::Resolve for PolicyResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         Box::pin(async move {
             let host = name.as_str().to_owned();
+            if never_resolves(&host) {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "names under `.invalid` never resolve",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
             let resolved = tokio::net::lookup_host((host.as_str(), 0))
                 .await?
                 .collect::<Vec<_>>();
@@ -198,6 +214,16 @@ mod tests {
 
     fn internal(text: &str) -> bool {
         address_is_internal(text.parse().expect("a test address parses"))
+    }
+
+    #[test]
+    fn names_under_invalid_never_resolve() {
+        assert!(super::never_resolves("a-name-that-does-not-exist.invalid"));
+        assert!(super::never_resolves("Host.INVALID."));
+        assert!(super::never_resolves("invalid"));
+        assert!(!super::never_resolves("invalid.example.com"));
+        assert!(!super::never_resolves("notinvalid"));
+        assert!(!super::never_resolves("example.com"));
     }
 
     #[test]

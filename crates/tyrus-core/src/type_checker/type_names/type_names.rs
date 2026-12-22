@@ -1,5 +1,5 @@
 use super::{TypeChecker, ValueType};
-use crate::ast::{Expr, Type};
+use crate::ast::{Expr, ExprKind, Type};
 use crate::keywords::PRIMITIVE_TYPES;
 use crate::module_loader::original_global_name;
 use crate::span::Span;
@@ -88,14 +88,16 @@ impl TypeChecker {
         if !matches!(actual, ValueType::Known(Type::Void)) {
             return false;
         }
+        let help = if matches!(value.kind(), ExprKind::Loop { .. }) {
+            "a `loop` gives the value of its `break`: write `break value;` where it ends"
+        } else {
+            "call it as a statement of its own, or return a value from the function it calls"
+        };
         self.error_at_with_help(
             "E3325",
             "this expression gives no value: its type is `void`".to_string(),
             value.span,
-            vec![
-                "call it as a statement of its own, or return a value from the function it calls"
-                    .to_string(),
-            ],
+            vec![help.to_string()],
         );
         true
     }

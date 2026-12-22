@@ -175,7 +175,9 @@ try {
         if ($collectFailure -and $line -match '^test result: FAILED') { $collectFailure = $false }
         if ($line -match '^error: (test failed|could not compile)') { $failureOutput.Add($line) }
     }
-    $errorsFile = Join-Path $projectDir 'errors.txt'
+    $targetDir = Join-Path $projectDir 'target'
+    New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+    $errorsFile = Join-Path $targetDir 'errors.txt'
     if ($failureOutput.Count -gt 0) {
         Set-Content -LiteralPath $errorsFile -Value $failureOutput
     } else {
@@ -189,6 +191,7 @@ try {
         $testsFailed += [int]$testResult.Groups[2].Value
     }
     Write-Host "==> Test summary: $testsPassed passed, $testsFailed failed"
+    Write-Host "==> Failures written to target/errors.txt"
     if ($testStatus -ne 0) {
         throw "Workspace tests failed with exit code $testStatus."
     }

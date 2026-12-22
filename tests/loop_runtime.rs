@@ -246,7 +246,10 @@ fn loop_without_a_break_value_is_void_in_expression_position() {
         String::from_utf8_lossy(&build.stdout)
     );
     let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(stderr.contains("E0308"), "expected E0308, got:\n{stderr}");
+    assert!(
+        stderr.contains("E3325") && stderr.contains("write `break value;`"),
+        "expected E3325 asking for a break value, got:\n{stderr}"
+    );
 }
 
 /// A `loop` with no `break` targeting it never falls through, so a `return`

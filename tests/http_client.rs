@@ -120,15 +120,28 @@ fn build(root: &std::path::Path, name: &str, source: &str) {
 }
 
 /// Waits until the server answers, so the client does not race its start.
-fn wait_until_serving(port: u16) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+///
+/// A server that exits first is reported with its status and stderr at once:
+/// waiting out the deadline for it only produced "never came up", with no
+/// cause, when the full suite ran under load.
+fn wait_until_serving(server: &mut ServerProcess, port: u16) {
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
             return;
         }
+        if let Some(child) = server.0.as_mut()
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+            }
+            panic!("the server exited with {status} before serving on port {port}:\n{stderr}");
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("the server never came up on port {port}");
+    panic!("the server did not answer on port {port} within 60 seconds");
 }
 
 const SERVER: &str = r#"
@@ -246,14 +259,14 @@ fn fetch_reads_what_a_tyrus_server_wrote() {
         &CLIENT.replace("PORT", &port.to_string()),
     );
 
-    let server = ServerProcess(Some(
+    let mut server = ServerProcess(Some(
         Command::new(server_root.join("target/debug").join("http-client-server"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
     ));
-    wait_until_serving(port);
+    wait_until_serving(&mut server, port);
 
     let output = Command::new(client_root.join("target/debug").join("http-client"))
         .output()
@@ -323,7 +336,7 @@ async function main(): Promise<void> {{
 "#
         ),
     );
-    let server = ServerProcess(Some(
+    let mut server = ServerProcess(Some(
         Command::new(
             server_root
                 .join("target/debug")
@@ -334,7 +347,7 @@ async function main(): Promise<void> {{
         .spawn()
         .unwrap(),
     ));
-    wait_until_serving(port);
+    wait_until_serving(&mut server, port);
 
     let output = Command::new(client_root.join("target/debug").join("http-client-stream"))
         .output()
@@ -400,7 +413,7 @@ async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpEr
 "#
         ),
     );
-    let server = ServerProcess(Some(
+    let mut server = ServerProcess(Some(
         Command::new(
             server_root
                 .join("target/debug")
@@ -411,7 +424,7 @@ async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpEr
         .spawn()
         .unwrap(),
     ));
-    wait_until_serving(port);
+    wait_until_serving(&mut server, port);
 
     let output = Command::new(client_root.join("target/debug").join("http-client-upload"))
         .current_dir(&client_root)
@@ -917,14 +930,14 @@ async function main(): Promise<void> {
         .replace("PORT", &port.to_string()),
     );
 
-    let server = ServerProcess(Some(
+    let mut server = ServerProcess(Some(
         Command::new(server_root.join("target/debug").join("http-verbs-server"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
     ));
-    wait_until_serving(port);
+    wait_until_serving(&mut server, port);
     let output = Command::new(client_root.join("target/debug").join("http-verbs"))
         .output()
         .unwrap();
@@ -1467,14 +1480,14 @@ async function main(): Promise<void> {
         .replace("PORT", &port.to_string()),
     );
 
-    let server = ServerProcess(Some(
+    let mut server = ServerProcess(Some(
         Command::new(server_root.join("target/debug").join("http-json-server"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
     ));
-    wait_until_serving(port);
+    wait_until_serving(&mut server, port);
     let output = Command::new(client_root.join("target/debug").join("http-json"))
         .output()
         .unwrap();
