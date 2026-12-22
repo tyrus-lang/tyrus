@@ -5,13 +5,17 @@ description: Choose what a component renders with a ternary, an empty fragment, 
 
 # Conditional Rendering
 
-A component chooses what to render with an expression that can change: a ternary for two branches, [`<Show>`](./show.md) for one condition with a fallback, and [`<Switch>` with `<Match>`](./switch.md) for several conditions. Each one follows the signals it reads and switches branches when they change. `tyrus:web` has no `If` component.
+A component chooses what to render with an expression that can change: a ternary for two branches, [`<Show>`](./show.md) for one condition with a fallback, and [`<Switch>` with `<Match>`](./switch.md) for several conditions. Each one follows the signals it reads and switches branches when they change.
 
 ## Ternary
 
 `condition ? a : b` chooses between two values: two texts, two elements, or one of each. Written in JSX, it is evaluated again whenever a signal it reads changes.
 
 <!-- @include: ../../.fragments/modules/web/conditional-rendering/ternary.md -->
+
+`<Show when={condition} fallback={b}>a</Show>` is the same choice written as a component: it renders its children while the condition holds and its `fallback` otherwise. The buttons above, written with `<Show>`:
+
+<!-- @include: ../../.fragments/modules/web/conditional-rendering/ternary-show.md -->
 
 ## Rendering Nothing
 

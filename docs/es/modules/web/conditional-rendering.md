@@ -5,13 +5,17 @@ description: Elija lo que renderiza un componente con un ternario, un fragmento 
 
 # Renderizado Condicional
 
-Un componente elige qué renderizar con una expresión que puede cambiar: un ternario para dos ramas, [`<Show>`](./show.md) para una condición con fallback, y [`<Switch>` con `<Match>`](./switch.md) para varias condiciones. Cada uno sigue las señales que lee y cambia de rama cuando cambian. `tyrus:web` no tiene un componente `If`.
+Un componente elige qué renderizar con una expresión que puede cambiar: un ternario para dos ramas, [`<Show>`](./show.md) para una condición con fallback, y [`<Switch>` con `<Match>`](./switch.md) para varias condiciones. Cada uno sigue las señales que lee y cambia de rama cuando cambian.
 
 ## Ternario
 
 `condición ? a : b` elige entre dos valores: dos textos, dos elementos o uno de cada. Escrito en JSX, se evalúa de nuevo cada vez que cambia una señal que lee.
 
 <!-- @include: ../../../.fragments/modules/web/conditional-rendering/ternary.md -->
+
+`<Show when={condición} fallback={b}>a</Show>` es la misma elección escrita como componente: renderiza sus hijos mientras la condición se cumple y su `fallback` en caso contrario. Los botones de arriba, escritos con `<Show>`:
+
+<!-- @include: ../../../.fragments/modules/web/conditional-rendering/ternary-show.md -->
 
 ## No Renderizar Nada
 
