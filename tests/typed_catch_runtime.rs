@@ -1899,3 +1899,136 @@ fn a_closure_inside_a_try_runs_and_throws_to_the_enclosing_catch() {
         "2\n1\ncaught too big\nfinally\n"
     );
 }
+
+#[test]
+fn every_exit_from_a_nested_block_of_a_catch_releases_the_caught_subtype() {
+    // The fields only the subtype has were released when the `catch` body
+    // ended or when one of its own statements left it; a `return`, `break`,
+    // `continue` or `throw` written inside an `if` left them behind.
+    let project = CatchProject::new(
+        r#"interface ConfigError extends Error {
+    path: string;
+}
+
+function loadConfig(path: string): string throws ConfigError {
+    const failure: ConfigError = { message: `missing ${path}`, code: "ERR_CONFIG", path: path };
+    throw failure;
+}
+
+function returnFromIf(flag: boolean): string throws Error {
+    try {
+        return loadConfig("return.json");
+    } catch (error) {
+        if (error is ConfigError) {
+            if (flag) {
+                return error.path;
+            }
+        }
+        throw error;
+    }
+}
+
+function leaveLoop(stop: boolean): string {
+    let reached = "none";
+    for (const round of [1, 2]) {
+        try {
+            return loadConfig("loop.json");
+        } catch (error) {
+            if (stop) {
+                reached = "break";
+                break;
+            }
+            if (round === 1) {
+                reached = "continue";
+                continue;
+            }
+            reached = "end";
+        }
+    }
+    return reached;
+}
+
+function throwAnother(): string throws Error {
+    try {
+        return loadConfig("other.json");
+    } catch (error) {
+        if (error.code === "ERR_CONFIG") {
+            const replaced: Error = { message: "replaced", code: "ERR_REPLACED" };
+            throw replaced;
+        }
+        return "";
+    }
+}
+
+const main = (): void => {
+    try {
+        console.log(returnFromIf(true));
+        console.log(returnFromIf(false));
+    } catch (error) {
+        console.log("caller", error.code, error.message);
+    }
+    console.log(leaveLoop(true), leaveLoop(false));
+    try {
+        console.log(throwAnother());
+    } catch (error) {
+        console.log("caller", error.code);
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "return.json\ncaller ERR_CONFIG missing return.json\nbreak end\ncaller ERR_REPLACED\n"
+    );
+}
+
+#[test]
+fn an_async_rethrow_releases_the_fields_of_the_caught_subtype() {
+    // An `async` function rethrows the `Error` it caught, and the fields only
+    // `ConfigError` has had no owner left once the error was on its way.
+    let project = CatchProject::new(
+        r#"interface ConfigError extends Error {
+    path: string;
+}
+
+function loadConfig(path: string): string throws ConfigError {
+    const failure: ConfigError = { message: "config is missing", code: "ERR_CONFIG", path: path };
+    throw failure;
+}
+
+async function pause(): Promise<void> { return; }
+
+async function readSettings(flag: boolean): Promise<string> throws Error {
+    try {
+        await pause();
+        return loadConfig("app.json");
+    } catch (error) {
+        if (error is ConfigError) {
+            console.log("is", error.path);
+        }
+        if (flag) {
+            return "";
+        }
+        throw error;
+    }
+}
+
+const main = async (): Promise<void> => {
+    try {
+        console.log(await readSettings(true));
+        console.log(await readSettings(false));
+    } catch (error) {
+        console.log("caller", error.code);
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "is app.json\n\nis app.json\ncaller ERR_CONFIG\n"
+    );
+}

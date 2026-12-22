@@ -48,6 +48,7 @@ Uma versão de correções. Ela corrige erros de memória nos programas compilad
 - `Ok` e `Err` aceitam qualquer valor atribuível ao tipo declarado.
 - Cadeias longas de operadores e de `else if` são aceitas, e o limite de aninhamento é apontado onde é atingido (`E3320`).
 - `@optional` e `@notNull` são aceitos em campos escritos com `?`.
+- Um `loop` sem `break valor;` usado como valor pede o `break valor;` que lhe dá um.
 
 ### Programas compilados
 
@@ -57,6 +58,8 @@ Uma versão de correções. Ela corrige erros de memória nos programas compilad
 - `match` sobre um enum sem valores entra no braço certo.
 - `finally`, `defer`, `break` e `continue` mantêm corretos o valor retornado e os tratadores de erro.
 - Os argumentos dados a `joinAll`, `race`, `connectWebSocket` e `fetch` são liberados uma única vez.
+- O cursor `after` passado a `findMany` continua utilizável depois da chamada.
+- Um `catch` deixado por `return`, `break`, `continue` ou `throw` dentro de um bloco aninhado libera o erro que capturou, e o mesmo vale para uma função `async` que o relança.
 - Coleções de `tyrus:algorithm` e roteadores passam de um dono para o seguinte por `return` e atribuição, e podem ser mantidos durante um `await`.
 - Tipos sem nome que diferem só nos campos não compartilham mais o código que os libera.
 - Muitas formas `async` que falhavam no build funcionam: desestruturação, `await` em atribuições e condições, `onfail` e `catch` dentro de laços, coleções mantidas através de um `await`.
@@ -87,6 +90,7 @@ Uma versão de correções. Ela corrige erros de memória nos programas compilad
 - Modelos de `tyrus:db` paginam por cursor.
 - `tyrus:db` encontra o arquivo SQLite a partir do diretório do projeto, explica uma tabela ausente e aceita literais inteiros nos filtros.
 - `tyrus:temporal` exporta `timeZone` e as diferenças arredondadas.
+- `fetch` responde a um nome sob `.invalid` com `ERR_HTTP_FETCH_DNS` na hora, sem consultar a rede.
 
 ### Ferramentas
 

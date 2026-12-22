@@ -483,6 +483,12 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);
+        // An exit from a nested block releases the storage before the release
+        // written for the statement that ends the `catch` body. Clearing the
+        // tag makes the second release find no subtype to drop.
+        self.builder
+            .build_store(storage.tag_slot, self.context.i64_type().const_zero())
+            .unwrap();
         Ok(())
     }
 
@@ -633,6 +639,7 @@ impl<'ctx> Codegen<'ctx> {
         let source = value;
         let source_plan = self.take_owned_native_result(value);
         let thrown = Self::thrown_value_kind(&thrown_ty);
+        self.release_subtype_left_by_async_rethrow(expr, fn_val)?;
         if let Some(completion) = self
             .async_finally_completion_scopes
             .last()
@@ -747,6 +754,14 @@ impl<'ctx> Codegen<'ctx> {
             self.discard_all_owned_native_results();
         }
         self.emit_active_async_error_cleanups(thrown_local);
+        let rethrown = match expr.kind() {
+            ExprKind::Ident(name) => Some(name.clone()),
+            _ => None,
+        };
+        self.emit_catch_binding_releases_since(
+            self.enclosing_catch_scope_depth(),
+            rethrown.as_deref(),
+        )?;
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
         if let Some(storage) = kept_error_subtype {
             self.emit_rethrow_kept_error_subtype(&storage, fn_val, owned)?;
@@ -758,6 +773,34 @@ impl<'ctx> Codegen<'ctx> {
         }
         let async_throw = self.async_throw_rejection(&thrown_ty, value, thrown)?;
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned, &thrown_ty)
+    }
+
+    /// An `async` function rethrows a caught error as the `Error` it was caught
+    /// as, so the fields only its subtype has are released here.
+    fn release_subtype_left_by_async_rethrow(
+        &mut self,
+        expr: &Expr,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        if self.async_results.is_empty() {
+            return Ok(());
+        }
+        let ExprKind::Ident(name) = expr.kind() else {
+            return Ok(());
+        };
+        let Some(storage) = self.kept_error_subtypes(name) else {
+            return Ok(());
+        };
+        let Some(owned_slot) = self
+            .catch_error_owned_slots
+            .iter()
+            .rev()
+            .find(|(binding, _)| binding == name)
+            .map(|(_, slot)| *slot)
+        else {
+            return Ok(());
+        };
+        self.emit_error_subtype_storage_release(fn_val, &storage, Some(owned_slot))
     }
 
     pub(crate) fn thrown_value_can_be_cloned(&self, ty: &Type) -> bool {
@@ -941,13 +984,73 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
             .collect::<Vec<_>>();
         for release in releases {
-            self.emit_conditional_catch_binding_release(
-                function,
-                release.owned_slot,
-                release.error_slot,
-                &release.catch_type,
-            )?;
+            self.emit_catch_binding_exit(function, &release)?;
         }
+        Ok(())
+    }
+
+    /// Releases the errors bound by the `catch` blocks that a `break`, a
+    /// `continue` or a `throw` leaves, those opened deeper than `depth`.
+    pub(crate) fn emit_catch_binding_releases_since(
+        &mut self,
+        depth: usize,
+        transferred: Option<&str>,
+    ) -> Result<(), String> {
+        if !self.async_results.is_empty() {
+            return Ok(());
+        }
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+        else {
+            return Ok(());
+        };
+        let releases = self
+            .catch_binding_releases
+            .iter()
+            .rev()
+            .filter(|release| {
+                release.function == function
+                    && release.scope_depth > depth
+                    && transferred != Some(release.name.as_str())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for release in releases {
+            self.emit_catch_binding_exit(function, &release)?;
+        }
+        Ok(())
+    }
+
+    /// Releases a caught error and the subtype it arrived as, then gives up its
+    /// ownership, so a later exit of the same path releases nothing.
+    fn emit_catch_binding_exit(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        release: &CatchBindingRelease<'ctx>,
+    ) -> Result<(), String> {
+        if self.current_block_terminated() {
+            return Ok(());
+        }
+        self.emit_conditional_catch_binding_release(
+            function,
+            release.owned_slot,
+            release.error_slot,
+            &release.catch_type,
+        )?;
+        let kept = self
+            .catch_error_subtypes
+            .iter()
+            .rev()
+            .find(|storage| storage.binding == release.name && storage.function == function)
+            .cloned();
+        if let Some(storage) = kept {
+            self.emit_error_subtype_storage_release(function, &storage, Some(release.owned_slot))?;
+        }
+        self.builder
+            .build_store(release.owned_slot, self.context.bool_type().const_zero())
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -965,6 +1068,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_slot,
             error_slot,
             catch_type: catch_type.clone(),
+            scope_depth: self.owned_native_vars.len(),
         });
     }
 
@@ -2374,6 +2478,7 @@ impl<'ctx> Codegen<'ctx> {
                 owned_slot,
                 error_slot: e_slot,
                 catch_type: catch_type.clone(),
+                scope_depth: self.owned_native_vars.len(),
             });
         }
         for stmt in catch_body {
@@ -2410,6 +2515,17 @@ impl<'ctx> Codegen<'ctx> {
                     )
             }) {
                 self.emit_error_subtype_storage_release(fn_val, storage, Some(owned_slot))?;
+            }
+            if !transfers_binding
+                && matches!(
+                    stmt.kind(),
+                    StmtKind::Throw(_) | StmtKind::Break(_) | StmtKind::Continue
+                )
+                && !self.current_block_terminated()
+            {
+                self.builder
+                    .build_store(owned_slot, self.context.bool_type().const_zero())
+                    .map_err(|error| error.to_string())?;
             }
             self.emit_stmt(stmt, fn_val)?;
         }

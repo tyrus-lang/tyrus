@@ -48,6 +48,7 @@ Una versión de correcciones. Corrige errores de memoria en los programas compil
 - `Ok` y `Err` aceptan cualquier valor asignable al tipo declarado.
 - Se aceptan cadenas largas de operadores y de `else if`, y el límite de anidamiento se señala donde se alcanza (`E3320`).
 - `@optional` y `@notNull` se aceptan en campos escritos con `?`.
+- Un `loop` sin `break valor;` usado como valor pide el `break valor;` que le da uno.
 
 ### Programas compilados
 
@@ -57,6 +58,8 @@ Una versión de correcciones. Corrige errores de memoria en los programas compil
 - `match` sobre un enum sin valores entra en el brazo correcto.
 - `finally`, `defer`, `break` y `continue` mantienen correctos el valor devuelto y los manejadores de error.
 - Los argumentos dados a `joinAll`, `race`, `connectWebSocket` y `fetch` se liberan una sola vez.
+- El cursor `after` pasado a `findMany` sigue siendo utilizable después de la llamada.
+- Un `catch` abandonado por `return`, `break`, `continue` o `throw` dentro de un bloque anidado libera el error que capturó, y lo mismo vale para una función `async` que lo relanza.
 - Las colecciones de `tyrus:algorithm` y los routers pasan de un dueño al siguiente por `return` y asignación, y pueden mantenerse durante un `await`.
 - Los tipos sin nombre que solo difieren en sus campos ya no comparten el código que los libera.
 - Muchas formas `async` que fallaban en el build funcionan: desestructuración, `await` en asignaciones y condiciones, `onfail` y `catch` dentro de bucles, colecciones conservadas a través de un `await`.
@@ -87,6 +90,7 @@ Una versión de correcciones. Corrige errores de memoria en los programas compil
 - Los modelos de `tyrus:db` paginan por cursor.
 - `tyrus:db` encuentra el archivo SQLite desde el directorio del proyecto, explica una tabla ausente y acepta literales enteros en los filtros.
 - `tyrus:temporal` exporta `timeZone` y las diferencias redondeadas.
+- `fetch` responde a un nombre bajo `.invalid` con `ERR_HTTP_FETCH_DNS` al instante, sin consultar la red.
 
 ### Herramientas
 

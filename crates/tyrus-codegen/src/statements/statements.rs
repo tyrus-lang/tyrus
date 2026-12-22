@@ -31,6 +31,7 @@ pub(super) struct CatchBindingRelease<'ctx> {
     owned_slot: PointerValue<'ctx>,
     error_slot: PointerValue<'ctx>,
     catch_type: Type,
+    scope_depth: usize,
 }
 
 #[derive(Clone)]

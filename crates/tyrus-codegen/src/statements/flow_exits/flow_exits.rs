@@ -468,6 +468,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.emit_pending_validation_cleanups_since(target.validation_depth);
                 self.emit_async_error_cleanups_since(target.error_cleanup_depth);
+                self.emit_catch_binding_releases_since(target.scope_depth, None)?;
                 self.restore_catch_contexts_since(target.scope_depth);
                 self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
                 self.builder
@@ -536,6 +537,7 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(depth) = loop_target {
                     self.emit_async_error_cleanups_since(depth);
                 }
+                self.emit_catch_binding_releases_since(scope_depth, None)?;
                 self.restore_catch_contexts_since(scope_depth);
                 self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
                 self.builder

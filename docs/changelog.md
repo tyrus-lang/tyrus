@@ -48,6 +48,7 @@ A release of corrections. It fixes memory errors in compiled programs, runs the 
 - `Ok` and `Err` accept any value assignable to the declared type.
 - Long chains of operators and of `else if` are accepted, and the nesting limit is reported where it is reached (`E3320`).
 - `@optional` and `@notNull` are accepted on fields written with `?`.
+- A `loop` without `break value;` used as a value asks for the `break value;` that gives it one.
 
 ### Compiled programs
 
@@ -57,6 +58,8 @@ A release of corrections. It fixes memory errors in compiled programs, runs the 
 - `match` over an enum without values enters the right arm.
 - `finally`, `defer`, `break` and `continue` keep the returned value and the error handlers right.
 - Arguments given to `joinAll`, `race`, `connectWebSocket` and `fetch` are released once.
+- The `after` cursor given to `findMany` stays usable after the call.
+- A `catch` left by a `return`, `break`, `continue` or `throw` inside a nested block releases the error it caught, and so does an `async` function that rethrows it.
 - Collections of `tyrus:algorithm` and routers pass from one owner to the next through `return` and assignment, and can be kept across an `await`.
 - Types without a name that differ only in their fields no longer share the code that releases them.
 - Many `async` forms that failed to build work: destructuring, `await` in assignments and conditions, `onfail` and `catch` inside loops, collections kept across an `await`.
@@ -87,6 +90,7 @@ A release of corrections. It fixes memory errors in compiled programs, runs the 
 - Models of `tyrus:db` page by cursor.
 - `tyrus:db` finds the SQLite file from the project directory, explains a missing table, and accepts integer literals in filters.
 - `tyrus:temporal` exports `timeZone` and the rounded differences.
+- `fetch` answers a name under `.invalid` with `ERR_HTTP_FETCH_DNS` at once, without asking the network.
 
 ### Tools
 

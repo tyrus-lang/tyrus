@@ -116,11 +116,16 @@ impl<'ctx> Codegen<'ctx> {
         };
         let path = self.const_string_abi(&target, "db.async.target");
         let count_sql = self.const_string_abi(count_sql.unwrap_or(""), "db.async.count.sql");
-        let after = if let Some(value) = after {
-            self.emit_expr_as(value, &Type::Str)?.into_struct_value()
+        let (after, after_owned) = if let Some(value) = after {
+            let emitted = self.emit_expr_as(value, &Type::Str)?;
+            let owned = self.take_owned_native_result(emitted).is_some()
+                || self.async_owned_string_expression(value);
+            (emitted.into_struct_value(), owned)
         } else {
-            self.const_string_abi("", "db.async.after")
-                .into_struct_value()
+            let empty = self
+                .const_string_abi("", "db.async.after")
+                .into_struct_value();
+            (empty, false)
         };
         let cursor_field = self
             .const_string_abi(cursor_field.unwrap_or(""), "db.async.cursor.field")
@@ -204,7 +209,12 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: async database dispatcher returned no Promise")?;
         self.emit_string_release(encoded_parameters)?;
         self.emit_string_release(encoded_count_parameters)?;
-        self.emit_string_release(after)?;
+        // The dispatcher copies the cursor. A binding or a field the cursor was
+        // read from keeps its own string, so only a temporary made for this call
+        // is released here.
+        if after_owned {
+            self.emit_string_release(after)?;
+        }
         self.emit_string_release(cursor_field)?;
         let promise_type = Type::Apply {
             name: "DbPromise".to_string(),

@@ -426,7 +426,7 @@ const main = async (): Promise<void> => {
         printError(second.code);
         return;
     };
-    print(names(second), second.hasMore ?? true);
+    print(names(second), second.hasMore ?? true, after === (first.nextCursor ?? ""));
 
     const matching = await User.findMany({ name: "Ada" }, { paginate: true, pageSize: 1, cursor: true }) onfail {
         printError(matching.code);
@@ -467,7 +467,7 @@ const main = async (): Promise<void> => {
     );
     assert!(
         String::from_utf8_lossy(&output.stdout)
-            .ends_with("4 Ada,Grace,Linus true\nAda false\nAda true\n"),
+            .ends_with("4 Ada,Grace,Linus true\nAda false true\nAda true\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
