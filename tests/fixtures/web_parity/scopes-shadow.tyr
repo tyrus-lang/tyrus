@@ -1,0 +1,52 @@
+function value(): i32 {
+    return 9;
+}
+
+function pick(n: i32): Result<i32, string> {
+    if (n > 5) {
+        return Err("no");
+    }
+
+    return Ok(n);
+}
+
+enum S {
+    A,
+    B(i32),
+}
+
+function main(): void {
+    match (pick(1)) {
+        Ok(value) => {
+            print(value);
+        }
+        Err(e) => {
+            print(e);
+        }
+    }
+
+    const s: S = S.B(4);
+
+    match (s) {
+        S.B(value) => {
+            print(value);
+        }
+        S.A => {
+            print("a");
+        }
+    }
+
+    try {
+        const value = 3;
+        print(value);
+        boom();
+    } catch (value: string) {
+        print(value);
+    }
+
+    print(value());
+}
+
+function boom(): void throws string {
+    throw "bang";
+}

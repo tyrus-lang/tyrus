@@ -1,0 +1,52 @@
+interface N {
+    n: i32;
+    s: string;
+}
+
+const mk = (n: i32): N? => {
+    if (n < 0) {
+        return;
+    }
+
+    return {
+        n,
+        s: "s" + `${n}`,
+    };
+};
+
+function main(): void {
+    let p = mk(1);
+
+    if (p) {
+        if (p.n === 1) {
+            p = mk(-1);
+            print(p?.n ?? 7);
+        }
+
+        print(p?.n ?? 8);
+    }
+
+    let v: i32 | string = 1;
+
+    if (typeof v === "i32") {
+        if (v > 0) {
+            v = "q" + "r";
+        }
+
+        print(typeof v);
+
+        if (typeof v === "string") {
+            print(v.length);
+        }
+    }
+
+    let k = mk(4);
+
+    if (!k) {
+        return;
+    }
+
+    k.n += 1;
+    k.s += "z";
+    print(k.n, k.s);
+}

@@ -48,20 +48,19 @@ impl AutoRouteProject {
             r#"import { createRouter, fetch, HttpClientResponse, HttpError, HttpRouter, HttpServer, ServerOptions } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const app: HttpRouter = createRouter();
-        const server = app.listen(0, { host: "127.0.0.1" }) onfail {
-            printError(`${server.code}: ${server.message}`);
-            return;
-        };
-        const response: HttpClientResponse = await fetch(`http://127.0.0.1:${server.port()}/health`);
-        console.log(response.status());
-        console.log(response.text());
-        response.close();
-        await server.close();
-    } catch (error: HttpError) {
-        printError(error.code);
-    }
+    const app: HttpRouter = createRouter();
+    const server = app.listen(0, { host: "127.0.0.1" }) onfail {
+        printError(`${server.code}: ${server.message}`);
+        return;
+    };
+    const response: HttpClientResponse = await fetch(`http://127.0.0.1:${server.port()}/health`) onfail {
+        printError(response.code);
+        return;
+    };
+    console.log(response.status());
+    console.log(response.text());
+    response.close();
+    await server.close();
 }
 "#,
         )

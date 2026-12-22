@@ -1480,7 +1480,7 @@ import { DuplexStream, StreamError } from "tyrus:stream";
 
 async function checkHttp(): Promise<void> {
     try {
-        const response = await fetch.get("http://127.0.0.1:1/");
+        const response = await fetch.get("http://127.0.0.1:1/") onfail { throw response; };
         console.log("http reached", response.status());
     } catch (error) {
         console.log("http", error is HttpError, error is NetError, error.code.startsWith("ERR_HTTP_"));

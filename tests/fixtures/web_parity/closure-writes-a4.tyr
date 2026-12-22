@@ -1,0 +1,9 @@
+function main(): void {
+    let text = "x".repeat(5);
+    const add = (s: string): void => {
+        text = text + s;
+    };
+    add("y".repeat(8));
+    add("z");
+    print(text);
+}

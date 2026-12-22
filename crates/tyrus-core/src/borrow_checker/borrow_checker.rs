@@ -22,8 +22,8 @@ mod state;
 mod statements;
 
 use cfg::*;
-pub(crate) use liveness::closure_capture_names;
 use liveness::*;
+pub(crate) use state::is_sync_array_method;
 use state::*;
 
 #[cfg(test)]
@@ -43,13 +43,27 @@ pub struct BorrowChecker {
     pub(crate) replacing_imports: HashSet<String>,
     pub(crate) async_depth: usize,
     pub(crate) in_non_escaping_callback: bool,
+    /// The closures that stay in the frame that created them. They work on the
+    /// bindings themselves and take nothing from them.
+    pub(crate) confined_closures: crate::escape_analysis::ConfinedClosures,
     pub(crate) interface_fields: HashMap<String, Vec<Field>>,
     pub(crate) resolved_bindings: HashMap<String, Type>,
-    pub(crate) reactive_bindings: HashSet<String>,
     pub(crate) current_liveness: Option<HashMap<crate::span::Span, HashSet<String>>>,
     pub(crate) field_move_sites: HashMap<(String, String), crate::span::Span>,
     pub(crate) error_move_sites: HashMap<String, crate::span::Span>,
+    /// The statement or expression being checked, and the one each error was
+    /// reported in.
+    pub(crate) current_site: Option<crate::span::Span>,
+    pub(crate) error_sites: HashMap<String, crate::span::Span>,
     pub(crate) closure_capture_errors: HashSet<String>,
+    /// For every closure being checked, how many scopes enclose it and the
+    /// outer bindings it writes to.
+    pub(crate) closure_writes: Vec<(usize, Vec<OuterWrite>)>,
+    /// The collections whose methods are running the callback being checked,
+    /// with the method.
+    pub(crate) visited: Vec<(OuterWrite, String)>,
+    /// What the closure checked last writes to.
+    pub(crate) last_closure_writes: Vec<OuterWrite>,
 }
 impl Default for BorrowChecker {
     fn default() -> Self {
@@ -72,13 +86,18 @@ impl BorrowChecker {
             replacing_imports: HashSet::default(),
             async_depth: 0,
             in_non_escaping_callback: false,
+            confined_closures: crate::escape_analysis::ConfinedClosures::default(),
             interface_fields: HashMap::default(),
             resolved_bindings: HashMap::default(),
-            reactive_bindings: HashSet::default(),
             current_liveness: None,
             field_move_sites: HashMap::default(),
             error_move_sites: HashMap::default(),
+            current_site: None,
+            error_sites: HashMap::default(),
             closure_capture_errors: HashSet::default(),
+            closure_writes: Vec::new(),
+            visited: Vec::new(),
+            last_closure_writes: Vec::new(),
         }
     }
 
@@ -107,6 +126,12 @@ impl BorrowChecker {
         self.error_move_sites.get(message).copied()
     }
 
+    /// The smallest statement or expression the rendered error `message` was
+    /// reported in.
+    pub fn error_site(&self, message: &str) -> Option<crate::span::Span> {
+        self.error_sites.get(message).copied()
+    }
+
     /// Whether the value the rendered error `message` reports as moved was
     /// taken by a closure capturing it, at the span `move_site` returns.
     pub fn moved_by_capture(&self, message: &str) -> bool {
@@ -114,6 +139,7 @@ impl BorrowChecker {
     }
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        self.confined_closures = crate::escape_analysis::analyze_confined_closures(program);
         for item in &program.items {
             if let Item::InterfaceDecl { name, fields, .. } = item {
                 self.interface_fields.insert(name.clone(), fields.clone());
@@ -189,7 +215,7 @@ impl BorrowChecker {
                     name,
                     false,
                     Type::Function {
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        params: params.iter().map(Param::received_type).collect(),
                         ret: Box::new(ret_type.clone()),
                     },
                 );

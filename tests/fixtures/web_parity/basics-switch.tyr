@@ -1,0 +1,31 @@
+enum C {
+    Red,
+    Green,
+    Blue,
+}
+
+function n(c: C): string {
+    switch (c) {
+        case C.Red:
+            return "r";
+        case C.Green:
+            return "g";
+        default:
+            return "?";
+    }
+}
+
+function main(): void {
+    print(n(C.Red), n(C.Green), n(C.Blue));
+
+    switch (3) {
+        case 1:
+            print("one");
+            break;
+        case 3:
+            print("three");
+            break;
+        default:
+            print("d");
+    }
+}

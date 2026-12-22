@@ -103,6 +103,7 @@ impl<'ctx> Codegen<'ctx> {
                 let mut offset: u64 = 0;
                 for (arg, ty) in args.iter().zip(types) {
                     let value = self.emit_expr_as(arg, ty)?;
+                    let value = self.own_enum_argument(arg, value, ty)?;
                     let llvm_ty = self.llvm_type(ty);
                     let size = self.type_layout(ty).0 as u64;
                     let arg_alloca = self.builder.build_alloca(llvm_ty, "enum.arg").unwrap();
@@ -130,7 +131,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             EnumPayload::Struct(fields) => {
                 if let Some(arg) = args.first() {
-                    let arg_value = self.emit_expr_as(arg, &Type::Object(fields.clone()))?;
+                    let payload = Type::Object(fields.clone());
+                    let arg_value = self.emit_expr_as(arg, &payload)?;
+                    let arg_value = self.own_enum_argument(arg, arg_value, &payload)?;
                     if let BasicValueEnum::StructValue(struct_val) = arg_value {
                         let mut offset: u64 = 0;
                         for (i, field) in fields.iter().enumerate() {
@@ -142,8 +145,9 @@ impl<'ctx> Codegen<'ctx> {
                                     &format!("enum.field.{}", field.name),
                                 )
                                 .map_err(|e| format!("extract_value failed: {e}"))?;
-                            let llvm_ty = self.llvm_type(&field.ty);
-                            let size = self.type_layout(&field.ty).0 as u64;
+                            let stored = field_storage_type(field);
+                            let llvm_ty = self.llvm_type(&stored);
+                            let size = self.type_layout(&stored).0 as u64;
                             let field_alloca = self
                                 .builder
                                 .build_alloca(llvm_ty, "enum.field.alloca")
@@ -189,7 +193,11 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(with_tag, payload_value, 1, "enum.value")
             .map_err(|e| format!("insert enum payload failed: {e}"))?;
 
-        Ok(enum_value.into_struct_value().into())
+        let enum_value: BasicValueEnum<'ctx> = enum_value.into_struct_value().into();
+        if self.enum_owns_payload(type_name) {
+            self.record_owned_native_result(enum_value, Type::Named(type_name.to_string()));
+        }
+        Ok(enum_value)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -236,7 +244,33 @@ impl<'ctx> Codegen<'ctx> {
                 let element = element.as_ref().clone();
                 return self.emit_array_with_capacity(args, &element);
             }
+            // A lent union goes whole, also where a condition settled which
+            // variant it holds.
+            (
+                union @ (Type::Union(_) | Type::Result { .. }),
+                ExprKind::Borrow {
+                    name, place: None, ..
+                },
+            ) => {
+                let lent = Expr::synthetic(ExprKind::Ident(name.clone()));
+                return self.emit_expr_as(&lent, union);
+            }
             _ => {}
+        }
+        if let Some(from) = self.shape_to_convert(expr, expected) {
+            return self.emit_converted_shape(expr, &from, expected);
+        }
+        if let ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } = expr.kind()
+            && (self.ternary_to_convert(expr, expected)
+                || [then_expr, else_expr].iter().any(|arm| {
+                    matches!(arm.kind(), ExprKind::ObjectLit(_) | ExprKind::ArrayLit(_))
+                }))
+        {
+            return self.emit_ternary(cond, then_expr, else_expr, Some(expected));
         }
         // A tuple filling an array is copied into storage the array owns: the
         // tuple lives in a stack slot, and an array outlives the scope it was
@@ -301,7 +335,18 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(callee.as_str(), "Ok" | "Err") && args.len() == 1 {
                     let variant = if callee == "Ok" { 0 } else { 1 };
                     let payload_ty = &variants[variant];
-                    let payload = self.emit_expr_as(&args[0], payload_ty)?;
+                    let pending = self.pending_owned_native_results.len();
+                    let mut payload = self.emit_expr_as(&args[0], payload_ty)?;
+                    if self.rebuilds_result_payload(&args[0], payload_ty) {
+                        if self.owes_new_box(&args[0], payload_ty, pending) {
+                            self.record_owned_native_result_with(
+                                payload,
+                                payload_ty.clone(),
+                                crate::ReleasePlan::Value,
+                            );
+                        }
+                        payload = self.own_promise_payload(&args[0], payload, payload_ty)?;
+                    }
                     self.forget_owned_native_result(payload);
                     self.forget_conditionally_owned_result(payload);
                     let union_ty = self.union_llvm_type(&variants);
@@ -1362,8 +1407,13 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         field: &str,
     ) -> Result<(PointerValue<'ctx>, Type), String> {
-        let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+        let (base_ptr, base_ty) = self.emit_present_place_ptr(object)?;
         let resolved = transparent_codegen_type(&base_ty).clone();
+        if let Type::Union(variants) = &resolved
+            && !Self::union_is_payload_free(variants)
+        {
+            return self.emit_union_field_place(variants, base_ptr, field);
+        }
         let (index, field_ty) = match &resolved {
             Type::Named(name) => {
                 let fields = self
@@ -1399,6 +1449,138 @@ impl<'ctx> Codegen<'ctx> {
             .build_struct_gep(struct_ty, base_ptr, index as u32, field)
             .unwrap();
         Ok((field_ptr, field_ty))
+    }
+
+    /// Where the variant a union holds keeps `field`. The checker allows this
+    /// only for a field with one type in every variant.
+    fn emit_union_field_place(
+        &mut self,
+        variants: &[Type],
+        union_ptr: PointerValue<'ctx>,
+        field: &str,
+    ) -> Result<(PointerValue<'ctx>, Type), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: union field place outside a function")?;
+        let tag = self.load_union_tag(variants, union_ptr)?;
+        let merge = self
+            .context
+            .append_basic_block(function, "union.place.merge");
+        let unknown = self
+            .context
+            .append_basic_block(function, "union.place.unknown");
+        let blocks = (0..variants.len())
+            .map(|index| {
+                let block = self
+                    .context
+                    .append_basic_block(function, &format!("union.place.variant.{index}"));
+                (self.context.i8_type().const_int(index as u64, false), block)
+            })
+            .collect::<Vec<_>>();
+        self.builder
+            .build_switch(tag, unknown, &blocks)
+            .map_err(|error| format!("union place switch: {error}"))?;
+        self.builder.position_at_end(unknown);
+        self.builder
+            .build_unreachable()
+            .map_err(|error| format!("union place unreachable: {error}"))?;
+
+        let mut places = Vec::with_capacity(variants.len());
+        let mut field_ty: Option<Type> = None;
+        for (variant, (_, block)) in variants.iter().zip(blocks) {
+            self.builder.position_at_end(block);
+            let resolved = self.resolve_type(variant);
+            let ty = self
+                .field_type_on(&resolved, field)
+                .map(|ty| self.resolve_type(&ty))
+                .ok_or_else(|| format!("error: `{resolved}` has no field `{field}`"))?;
+            if *field_ty.get_or_insert_with(|| ty.clone()) != ty {
+                return Err(format!(
+                    "error: cannot assign to field `{field}`, which has another type in each variant"
+                ));
+            }
+            let index = match transparent_codegen_type(&resolved) {
+                Type::Named(name) => self
+                    .interfaces
+                    .get(name)
+                    .and_then(|fields| fields.iter().position(|candidate| candidate.name == field))
+                    .map(|index| index as u32),
+                _ => self.struct_field_index(&resolved, field),
+            }
+            .ok_or_else(|| format!("error: `{resolved}` has no field `{field}`"))?;
+            let payload = self.union_payload_slot(variants, union_ptr, variant, "union.place")?;
+            let place = self
+                .builder
+                .build_struct_gep(
+                    self.llvm_type(&resolved).into_struct_type(),
+                    payload,
+                    index,
+                    field,
+                )
+                .map_err(|error| error.to_string())?;
+            let end = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: union field place lost its block")?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+            places.push((place, end));
+        }
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(
+                self.context.ptr_type(inkwell::AddressSpace::default()),
+                field,
+            )
+            .map_err(|error| error.to_string())?;
+        for (place, block) in &places {
+            phi.add_incoming(&[(place, *block)]);
+        }
+        let field_ty = field_ty.ok_or("internal: a union with no variants")?;
+        Ok((phi.as_basic_value().into_pointer_value(), field_ty))
+    }
+
+    /// Where the value `place` holds lives, and the type it has here. The
+    /// checker lets a write reach into an optional or a union only where a
+    /// condition settled what it holds, so what is written is the present value
+    /// or the variant, and not the binding around it.
+    pub(crate) fn emit_present_place_ptr(
+        &mut self,
+        place: &Expr,
+    ) -> Result<(PointerValue<'ctx>, Type), String> {
+        let (mut slot, mut ty) = self.emit_place_ptr(place)?;
+        loop {
+            match transparent_codegen_type(&ty).clone() {
+                Type::Optional(inner) => {
+                    slot = self
+                        .builder
+                        .build_load(
+                            self.context.ptr_type(inkwell::AddressSpace::default()),
+                            slot,
+                            "optional.place",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .into_pointer_value();
+                    ty = self.resolve_type(&inner);
+                }
+                Type::Union(variants) if !Self::union_is_payload_free(&variants) => {
+                    let Some(settled) = self
+                        .referent_type_hint(place)
+                        .map(|hint| self.resolve_type(&hint))
+                        .filter(|settled| variants.contains(settled))
+                    else {
+                        return Ok((slot, ty));
+                    };
+                    slot = self.union_payload_slot(&variants, slot, &settled, "union.place")?;
+                    ty = settled;
+                }
+                _ => return Ok((slot, ty)),
+            }
+        }
     }
 
     pub(crate) fn emit_place_ptr(
@@ -1459,7 +1641,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_place_ptr_object_field(object, field)
             }
             ExprKind::IndexAccess { object, index } => {
-                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+                let (base_ptr, base_ty) = self.emit_present_place_ptr(object)?;
                 let resolved = transparent_codegen_type(&base_ty).clone();
                 match &resolved {
                     Type::Array(element) => {

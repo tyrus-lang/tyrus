@@ -1,0 +1,7 @@
+function f(x: u8): string {
+    match (x) {
+        200 => { return "a"; }
+        _ => { return "b"; }
+    }
+}
+function main(): void { print(f(200), f(2)); }

@@ -10,9 +10,9 @@ type Bad = Parameters<NotFn>; // [!code error]
 ```
 
 ```text
-error[utility-non-function]: `Parameters` requires a function type, found `i32`
+error[E3210]: `Parameters` requires a function type, found `i32`
 at /src/main.tyr:1:1
-type NotFn = i32;
+type Fn = (i32, string) => boolean;
 ^
 ```
 :::

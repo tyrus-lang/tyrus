@@ -82,8 +82,8 @@ mod test;
 mod validators;
 
 use helpers::{
-    closure_captures, const_float_literal, field_storage_type, infer_codegen_generics,
-    is_float_type, is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
+    const_float_literal, field_storage_type, infer_codegen_generics, is_float_type,
+    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
     native_collection_handle, numeric_constant_type, transparent_codegen_type,
 };
 
@@ -152,18 +152,23 @@ pub struct Codegen<'ctx> {
     vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
     resource_vars: Vec<HashMap<String, bool>>,
     var_concrete_types: Vec<HashMap<String, Type>>,
+    /// The part of `var_concrete_types` that conditions settled, which holds
+    /// wherever the checker accepts it, loops included.
+    condition_settled_types: Vec<HashMap<String, Type>>,
+    /// The optional bindings the arm being typed knows to be present.
+    present_in_arm: std::cell::RefCell<Vec<(String, Type)>>,
     non_zero_vars: Vec<HashSet<String>>,
     narrowed_paths: Vec<HashSet<String>>,
-    owned_closure_vars: Vec<HashSet<String>>,
-    owned_closure_drop_fns: Vec<HashMap<String, FunctionValue<'ctx>>>,
     owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
+    /// The storage of locals a closure of this frame assigns. Whatever runs,
+    /// each owns its value, so the closure can release what it replaces.
+    lent_bindings: HashSet<PointerValue<'ctx>>,
     for_index_hint: Option<Type>,
     pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
-    for_of_iterable_cleanups: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
     interned_strings: std::cell::RefCell<HashMap<String, inkwell::values::GlobalValue<'ctx>>>,
     pending_owned_native_guard: Vec<(usize, usize)>,
     pending_conditionally_owned_results: Vec<(BasicValueEnum<'ctx>, Type, IntValue<'ctx>)>,
-    conditionally_owned_vars: Vec<HashMap<String, IntValue<'ctx>>>,
+    conditionally_owned_vars: Vec<HashMap<String, PointerValue<'ctx>>>,
     mutable_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// A synchronous `string[]` local's ownership *mode*, a stack slot holding
     /// an `i8`, the array sibling of `mutable_string_ownership` and the
@@ -187,7 +192,6 @@ pub struct Codegen<'ctx> {
     /// also entered into `owned_native_vars`: the two are mutually exclusive
     /// per binding.
     string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
-    pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     capture_test_assertions: bool,
     contained_arrays: tyrus_core::escape_analysis::ContainedArrays,
     async_capture_param_count: usize,
@@ -196,9 +200,9 @@ pub struct Codegen<'ctx> {
     confined_closures: tyrus_core::escape_analysis::ConfinedClosures,
     /// The bindings and loops that cannot alias what they read, because it
     /// changes while they are alive. See `core/value_ownership`.
+    exit_narrowing: tyrus_core::exit_narrowing::ExitNarrowing,
     borrowed_bindings: tyrus_core::borrowed_bindings::BorrowedBindings,
     confined_closure_pending: bool,
-    closure_env_on_stack: bool,
     stack_array_pending: bool,
     /// What the array literal just emitted actually did, as opposed to what it
     /// was asked to do. The declaration reads this to decide whether to claim
@@ -212,8 +216,6 @@ pub struct Codegen<'ctx> {
     user_validator_names: HashSet<String>,
     extension_methods: Vec<ExtensionMethod>,
     behavior_targets: HashMap<String, Vec<Type>>,
-    fn_owned_returns: HashSet<String>,
-    fn_conditionally_owned_returns: HashSet<String>,
     fn_db_async_returns: HashSet<String>,
     fn_throws: HashMap<String, Vec<Type>>,
     /// Local closures declared with `throws`, whose variable type does not
@@ -307,6 +309,7 @@ struct BreakTarget<'ctx> {
     block: BasicBlock<'ctx>,
     finally_depth: usize,
     validation_depth: usize,
+    error_cleanup_depth: usize,
     scope_depth: usize,
     value_slot: Option<(PointerValue<'ctx>, Type)>,
 }
@@ -316,6 +319,8 @@ struct FinallyScope {
     body: Vec<Stmt>,
     catches_throw: bool,
     loop_depth: usize,
+    /// Scopes around the `try`. The body runs with the handlers installed there.
+    scope_depth: usize,
 }
 
 #[derive(Clone)]

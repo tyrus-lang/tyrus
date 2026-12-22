@@ -9,118 +9,93 @@ description: Primitivas para aplicações web reativas, montagem no DOM e roteam
 
 ## Importações
 
-<SignatureBlock label="Importações">import { ErrorBoundary, ErrorBoundaryProps, DragEvent, EventTarget, FocusEvent, For, ForProps, VirtualFor, VirtualForProps, FormEvent, KeyboardEvent, Link, LinkProps, Match, MatchProps, MouseEvent, NavLink, NavLinkProps, Outlet, Portal, PortalProps, Route, RouteProps, Router, Routes, Show, ShowProps, Switch, SwitchProps, SafeHtml, WebError, batch, clearInterval, clearStorage, clearTimeout, copyElementText, clipboardWriteBlob, copyToClipboard, escapeHtmlToSafeHtml, computed, createTask, effect, fetchJson, fetchText, getStorageItem, loadWasm, location, mount, navigate, onCleanup, onMount, onOnlineChange, params, patchJson, queryPermission, postJson, putJson, deleteJson, unsafeRawHtml, removeStorageItem, readFromClipboard, requestNotificationPermission, renderToString, resource, setInterval, setStorageItem, setTimeout, setTitle, setSignalValue, Signal, signal, startTransition, TouchEvent, Suspense, SuspenseProps, Task, TaskHandle, transition, untrack, windowScroll, windowSize } from "tyrus:web";</SignatureBlock>
+Importe cada nome do `tyrus:web` pelo nome, inclusive os tipos citados numa anotação de tipo:
 
-## Itens Exportados
+<!-- @include: ../../../.fragments/modules/web/index/imports.md -->
 
-| Item | Assinatura | Finalidade |
-|------|------------|------------|
-| [`signal`](./signal.md) | `<T>(initial: T) => [Signal<T>, (value: T) => void]` | Cria um contêiner de estado reativo granular. |
-| [`setSignalValue`](./signal.md#armazenar-funções-como-valores) | `<T>(setter: (value: T) => void, value: T) => void` | Armazena diretamente um valor que seja função, sem interpretá-lo como atualizador. |
-| [`computed`](./computed.md) | `<T>(fn: () => T) => Signal<T>` | Cria um valor reativo derivado com rastreamento automático de dependências. |
-| [`effect`](./effect.md) | `(fn: () => void \| (() => void)) => void` | Executa um efeito colateral que reage a alterações de sinais. |
-| [`batch`](./signal.md) | `<T>(fn: () => T) => T` | Suprime notificações intermediárias e aplica atualizações de sinais em lote. |
-| [`untrack`](./signal.md#untrack) | `<T>(fn: () => T) => T` | Executa uma função lendo sinais sem registrar dependências no escopo reativo chamador. |
-| [`createRoot`](./signal.md#createroot) | `<T>(fn: (dispose: () => void, registerCleanup: (cleanup: () => void) => void) => T) => T` | Cria uma raiz de computação isolada com descarte e registro de limpezas vinculadas ao owner. |
-| [`Show`](./types/showprops.md) | `(props: ShowProps) => VNode` | Renderização condicional declarativa sem desmontar toda a árvore. |
-| [`For`](./for.md) | `(props: ForProps) => VNode` | Renderização de listas com reconciliação opcional por `keyBy`, escopos por item e fallback. |
-| [`VirtualFor`](./virtual-for.md) | `(props: VirtualForProps) => VNode` | Renderiza uma janela de coleção keyed com altura fixa, margem adicional e contêiner acessível. |
-| [`Switch`](./types/switchprops.md) | `(props?: SwitchProps) => VNode` | Contêiner condicional exclusivo que renderiza a primeira ramificação verdadeira. |
-| [`Match`](./types/matchprops.md) | `(props: MatchProps) => VNode` | Ramo condicional avaliado sequencialmente dentro de `<Switch>`. |
-| [`ErrorBoundary`](./error-boundary.md) | `(props: ErrorBoundaryProps) => VNode` | Captura falhas de renderização, efeitos, manipuladores de eventos e fetchers de recursos filhos e exibe interface de contingência. |
-| [`Suspense`](./suspense.md) | `(props: SuspenseProps) => VNode` | Coordena recursos e Promises retornadas por manipuladores de eventos, effects e callbacks `onMount` descendentes. |
-| [`Task`](./tasks.md) | (props: { task: TaskHandle<T, E>; autoRun?: boolean }) => VNode | Executa uma tarefa ligada ao owner e a cancela quando o owner do componente é descartado. |
-| [Diagnósticos de acessibilidade](./accessibility.md) | Avisos do compilador e do Language Server | Verifica nomes acessíveis comuns, referências locais a IDs e alternativas de teclado para interações JSX. |
-| [`resource`](./suspense.md) | `<T>(fetcher: (signal: unknown) => Promise<T>, initial?: T) => [Resource<T>, () => void]` | Cria um recurso de dados reativo assíncrono com estados pendente, sucesso, erro e cancelado, preserva o último valor durante a atualização e oferece cancelamento explícito. |
-| [`createTask`](./tasks.md) | <T, E>(work: (signal: unknown) => Promise<Result<T, E>>, concurrency?: string) => TaskHandle<T, E> | Cria uma tarefa repetível com estados Result tipados e concorrência latest, parallel ou queue. |
-| [`transition`](./transitions.md) | `() => [() => boolean, (fn: () => unknown) => Promise<void>]` | Acompanha tarefas sobrepostas com um sinal local de pendência. |
-| [`startTransition`](./transitions.md) | `(fn: () => unknown) => Promise<void>` | Cede uma tarefa de timer do navegador antes do callback e acompanha tarefas sobrepostas globalmente. |
-| [`renderToString`](./ssr.md) | `(vnode: VNode) => string` | Serializa sincronamente uma árvore do virtual DOM para HTML estático; não oferece tratamento de requisições do servidor nem hidratação. |
-| [`Portal`](./portal.md) | `(props?: PortalProps, ...children: VNode[]) => VNode` | Monta nós de virtual DOM em um elemento DOM de destino ou no document.body. |
-| [`Dynamic`](./dynamic.md) | `(props: DynamicProps, ...children: VNode[]) => VNode` | Renderiza um componente ou tag decidido dinamicamente em tempo de execucao. |
-| [`onMount`](./lifecycle.md) | `<T>(fn: () => T) => void` | Agenda um callback de ciclo de vida para rodar após a montagem no DOM. |
-| [`onOnlineChange`](./lifecycle.md) | `(callback: (online: boolean) => void) => () => void` | Assina mudanças de conectividade do navegador com listeners compartilhados e contexto do callback vinculado ao owner. |
-| [Formulários](./forms.md) | `createForm` e `createFieldValidator` | Valores reativos, validação, campos repetidos de formulário e estado de envio. |
-| [`onCleanup`](./lifecycle.md) | `(fn: () => void) => void` | Registra uma rotina de descarte para limpeza do escopo reativo. |
-| [`mount`](./mount.md) | `(selector: string, root: VNode) => () => void` | Monta uma árvore de virtual DOM e retorna uma função idempotente para descartá-la. |
-| [`unsafeRawHtml`](./raw-html.md) | `(html: SafeHtml) => VNode` | Produz um nó de virtual DOM com HTML não escapado a partir de um valor seguro opaco. |
-| [`sanitizeHtml`](./raw-html.md) | `(html: string) => SafeHtml` | Sanitiza a marcação HTML e retorna o tipo opaco `SafeHtml`. |
-| [`escapeHtmlToSafeHtml`](./raw-html.md) | `(text: string) => SafeHtml` | Escapa o texto e o retorna como `SafeHtml` opaco para a fronteira de HTML cru. |
-| [`Router`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Contêiner de roteamento que rastreia navegações do navegador. |
-| [`Routes`](./router.md) | `(props: any, ...children: VNode[]) => VNode` | Comutador reativo que atualiza cirurgicamente a visão ativa. |
-| [`Route`](./route.md) | `(props: RouteProps) => VNode` | Declara um padrão de caminho de URL e seu componente associado. |
-| [`Link`](./link.md) | `(props: LinkProps, ...children: VNode[]) => VNode` | Link de navegação no cliente sem recarregamento de página. |
-| [`NavLink`](./link.md) | `(props: NavLinkProps, ...children: VNode[]) => VNode` | Link reativo que alterna automaticamente a classe CSS ativa. |
-| [`Outlet`](./outlet.md) | `() => VNode` | Espaço reservado para renderização de rotas filhas em layouts persistentes. |
-| [`navigate`](./navigate.md) | `(to: string) => void` | Dispara transições de rota no cliente via código. |
-| [`params`](./router-primitives.md) | `() => Record<string, string>` | Retorna uma visão reativa dos parâmetros extraídos da rota ativa. |
-| [`location`](./router-primitives.md) | `() => LocationInfo` | Retorna acessores para caminho atual, busca e hash da URL. |
-| [`fetchJson`](./index.md) | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP GET no navegador e retorna o JSON interpretado ou um erro estruturado. |
-| [`postJson`](./index.md) | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP POST com corpo JSON e retorna o JSON interpretado ou um erro estruturado. |
-| `putJson` / `patchJson` | `<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP PUT ou PATCH e retorna o JSON interpretado ou um erro estruturado. |
-| `deleteJson` | `<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>` | Executa uma requisição HTTP DELETE e retorna o JSON interpretado ou um erro estruturado. |
-| `fetchText` | `(url: string, signal?: unknown) => Promise<Result<string, WebError>>` | Executa uma requisição HTTP e retorna o texto ou um erro estruturado. |
-| [`setTitle`](./lifecycle.md) | `(title: string) => void` | Atualiza o título da aba do documento no navegador. |
-| [`getStorageItem`](./lifecycle.md) | `(key: string) => string?` | Lê uma chave do localStorage do navegador. |
-| [`setStorageItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no localStorage do navegador. |
-| [`removeStorageItem`](./lifecycle.md) | `(key: string) => void` | Remove um item do localStorage do navegador. |
-| [`clearStorage`](./lifecycle.md) | `() => void` | Limpa todos os dados armazenados no localStorage. |
-| [`getSessionItem`](./lifecycle.md) | `(key: string) => string?` | Lê uma chave do sessionStorage do navegador. |
-| [`setSessionItem`](./lifecycle.md) | `(key: string, value: string) => void` | Salva um par chave-valor no sessionStorage do navegador. |
-| [`removeSessionItem`](./lifecycle.md) | `(key: string) => void` | Remove um item do sessionStorage do navegador. |
-| [`clearSession`](./lifecycle.md) | `() => void` | Limpa todos os dados armazenados no sessionStorage. |
-| [`getCookie`](./lifecycle.md) | `(name: string) => string?` | Lê o valor de um cookie a partir de document.cookie. |
-| [`setCookie`](./lifecycle.md) | `(name: string, value: string) => void` | Grava um cookie em document.cookie. |
-| [`removeCookie`](./lifecycle.md) | `(name: string) => void` | Remove um cookie de document.cookie. |
-| [`clipboardWriteText`](./lifecycle.md) | `(text: string) => Promise<Result<void, WebError>>` | Escreve texto na área de transferência e retorna erros estruturados do navegador. |
-| [`clipboardReadText`](./lifecycle.md) | `() => Promise<Result<string, WebError>>` | Lê texto da área de transferência e retorna erros estruturados do navegador. |
-| [`copyToClipboard`](./lifecycle.md) | `(text: string) => Promise<Result<boolean, WebError>>` | Grava texto na área de transferência e retorna erros estruturados para navegadores sem suporte, contexto inseguro, permissão negada, cancelamento ou falha da operação. |
-| [`readFromClipboard`](./lifecycle.md) | `() => Promise<Result<string, WebError>>` | Lê texto da área de transferência e retorna erros estruturados para navegadores sem suporte, contexto inseguro, permissão negada, cancelamento ou falha da operação. |
-| [`copyElementText`](./lifecycle.md) | `(selector: string) => Promise<Result<boolean, WebError>>` | Copia o texto de um elemento e retorna erros estruturados de seletor, segurança, permissão e navegador. |
-| [`clipboardWriteBlob`](./lifecycle.md) | `(blobData: string, mimeType: string) => Promise<Result<boolean, WebError>>` | Escreve conteúdo rico na área de transferência e retorna erros estruturados de suporte, segurança, permissão e navegador. |
-| [`requestAnimationFrame`](./lifecycle.md) | `(fn: () => void) => i32` | Agenda retorno de chamada antes da próxima repintura. |
-| [`cancelAnimationFrame`](./lifecycle.md) | `(id: i32) => void` | Cancela uma requisição de quadro de animação. |
-| [`performanceNow`](./lifecycle.md) | `() => f64` | Retorna carimbo de data/hora de alta resolução em milissegundos. |
-| [`scrollTo`](./lifecycle.md) | `(x: i32, y: i32) => void` | Rola a janela até coordenadas específicas. |
-| [`scrollBy`](./lifecycle.md) | `(x: i32, y: i32) => void` | Desloca a rolagem da janela pelo valor fornecido. |
-| [`isOnline`](./lifecycle.md) | `() => boolean` | Retorna true se o navegador possuir conectividade com a rede. |
-| [`vibrate`](./lifecycle.md) | `(durationMs: i32) => boolean` | Aciona vibração no dispositivo quando suportado. |
-| [`prefersColorScheme`](./lifecycle.md) | `() => string` | Retorna o tema preferido do sistema operacional. |
-| [`prefersReducedMotion`](./lifecycle.md) | `() => boolean` | Verifica se redução de movimento foi solicitada. |
-| [`setCssVariable`](./lifecycle.md) | `(name: string, value: string) => void` | Define variável CSS na raiz do documento. |
-| [`getCssVariable`](./lifecycle.md) | `(name: string) => string` | Lê valor computado de variável CSS. |
-| [`requestFullscreen`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Solicita o modo de tela cheia e informa API indisponível, contexto inseguro, cancelamento ou falha do navegador. |
-| [`exitFullscreen`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Encerra o modo de tela cheia e informa API indisponível ou falhas do navegador. |
-| [`isFullscreen`](./lifecycle.md) | `() => boolean` | Retorna true se estiver em tela cheia. |
-| [`requestIdleCallback`](./lifecycle.md) | `(fn: () => void) => i32` | Agenda tarefa em período ocioso da UI. |
-| [`cancelIdleCallback`](./lifecycle.md) | `(id: i32) => void` | Cancela tarefa ociosa agendada. |
-| [`speak`](./lifecycle.md) | `(text: string) => void` | Sintetiza voz a partir de texto. |
-| [`cancelSpeech`](./lifecycle.md) | `() => void` | Interrompe reprodução de fala ativa. |
-| [`share`](./lifecycle.md) | `(title: string, text: string, url: string) => Promise<Result<void, WebError>>` | Abre o compartilhamento nativo e retorna erros estruturados de suporte, contexto inseguro, cancelamento, permissão ou navegador. |
-| [`canShare`](./lifecycle.md) | `() => boolean` | Verifica suporte a compartilhamento nativo. |
-| [`requestNotificationPermission`](./lifecycle.md) | `() => Promise<Result<string, WebError>>` | Solicita permissão para notificações do sistema e informa falhas do navegador com códigos estáveis. |
-| [`queryPermission`](./lifecycle.md) | `(name: string) => Promise<Result<string, WebError>>` | Consulta o estado de uma permissão do navegador e informa APIs incompatíveis ou falhas de consulta com códigos estáveis. |
-| [`showNotification`](./lifecycle.md) | `(title: string, body: string) => void` | Exibe notificação no sistema operacional. |
-| [`setAppBadge`](./lifecycle.md) | `(count: i32) => Promise<Result<void, WebError>>` | Define o indicador do ícone do aplicativo ou retorna erros estruturados de suporte, segurança e navegador. |
-| [`clearAppBadge`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Limpa o indicador do ícone do aplicativo ou retorna erros estruturados de suporte, segurança e navegador. |
-| [`windowWidth`](./lifecycle.md) | `() => i32` | Retorna largura interna da janela em pixels. |
-| [`windowHeight`](./lifecycle.md) | `() => i32` | Retorna altura interna da janela em pixels. |
-| [`windowSize`](./lifecycle.md#dimensoes-reativas-da-janela) | `() => [() => i32, () => i32]` | Retorna largura e altura reativas da janela, compartilhando um listener de redimensionamento entre owners ativos. |
-| [`windowScrollX`](./lifecycle.md) | `() => i32` | Retorna coordenada horizontal de rolagem da janela. |
-| [`windowScrollY`](./lifecycle.md) | `() => i32` | Retorna coordenada vertical de rolagem da janela. |
-| [`windowScroll`](./lifecycle.md#dimensoes-reativas-da-janela) | `() => [() => i32, () => i32]` | Retorna coordenadas reativas de rolagem horizontal e vertical, compartilhando um listener entre owners ativos. |
-| [`getCurrentPosition`](./lifecycle.md) | `() => Promise<Result<GeoPosition, WebError>>` | Obtém a posição geográfica atual ou retorna um erro estruturado do navegador. |
-| [`getBattery`](./lifecycle.md) | `() => Promise<Result<BatteryInfo, WebError>>` | Retorna o status da bateria ou um erro estruturado de suporte/leitura. |
-| [`requestWakeLock`](./lifecycle.md) | `() => Promise<Result<boolean, WebError>>` | Solicita uma trava de tela e informa falhas de suporte, contexto inseguro, permissão ou cancelamento. |
-| [`releaseWakeLock`](./lifecycle.md) | `() => Promise<Result<void, WebError>>` | Libera uma trava de tela ativa e informa falhas na liberação. |
-| [`broadcastPost`](./lifecycle.md) | `(channel: string, message: string) => void` | Transmite mensagem entre abas do navegador. |
-| [`broadcastSubscribe`](./lifecycle.md) | `(channel: string, handler: (message: string) => void) => () => void` | Inscreve-se em mensagens de broadcast entre abas. |
-| [`registerServiceWorker`](./lifecycle.md) | `(scriptUrl: string) => Promise<Result<void, WebError>>` | Registra um Service Worker ou retorna um erro estruturado do navegador; o funcionamento offline depende da implementação do worker. |
-| [`unregisterServiceWorker`](./lifecycle.md) | `() => Promise<Result<boolean, WebError>>` | Remove o registro do Service Worker e informa falhas de consulta ou remoção. |
-| [`announce`](./lifecycle.md) | `(message: string) => void` | Injeta mensagem em região viva ARIA. |
-| [`createIntersectionObserver`](./lifecycle.md) | `(selector: string, callback: (isIntersecting: boolean) => void) => () => void` | Observa intersecção de elemento no viewport. |
-| [`createResizeObserver`](./lifecycle.md) | `(selector: string, callback: (width: i32, height: i32) => void) => () => void` | Observa alterações de tamanho de elemento. |
-| [`loadWasm`](./wasm.md) | `<T>(url: string, imports?: unknown) => Promise<Result<T, WebError>>` | Carrega e instancia um módulo WebAssembly e retorna falhas recuperáveis como `WebError`. |
+## Referência por Tema
+
+Todos os exports do `tyrus:web`, agrupados pela página que os documenta. Para escolher entre ramos num componente, veja [Renderização Condicional](./conditional-rendering.md).
+
+### Componentes
+
+<!-- @include: ../../../.fragments/modules/web/index/components.md -->
+
+### Reatividade
+
+<!-- @include: ../../../.fragments/modules/web/index/reactivity.md -->
+
+### Ciclo de Vida
+
+<!-- @include: ../../../.fragments/modules/web/index/lifecycle.md -->
+
+### Montagem e Renderização
+
+<!-- @include: ../../../.fragments/modules/web/index/rendering.md -->
+
+### Roteamento
+
+<!-- @include: ../../../.fragments/modules/web/index/routing.md -->
+
+### Formulários
+
+<!-- @include: ../../../.fragments/modules/web/index/forms.md -->
+
+### Temporizadores e Agendamento
+
+<!-- @include: ../../../.fragments/modules/web/index/timers.md -->
+
+### HTTP e Rede
+
+<!-- @include: ../../../.fragments/modules/web/index/networking.md -->
+
+### Armazenamento
+
+<!-- @include: ../../../.fragments/modules/web/index/storage.md -->
+
+### Área de Transferência
+
+<!-- @include: ../../../.fragments/modules/web/index/clipboard.md -->
+
+### DOM e Elementos
+
+<!-- @include: ../../../.fragments/modules/web/index/dom.md -->
+
+### Página, Histórico e Rolagem
+
+<!-- @include: ../../../.fragments/modules/web/index/page.md -->
+
+### Arquivos e Downloads
+
+<!-- @include: ../../../.fragments/modules/web/index/files.md -->
+
+### Dispositivo e Recursos do Navegador
+
+<!-- @include: ../../../.fragments/modules/web/index/device.md -->
+
+### Mídia, Áudio e Fala
+
+<!-- @include: ../../../.fragments/modules/web/index/media.md -->
+
+### Interação, Gestos e Animação
+
+<!-- @include: ../../../.fragments/modules/web/index/interaction.md -->
+
+### Texto, Formatação e Codificação
+
+<!-- @include: ../../../.fragments/modules/web/index/text-utilities.md -->
+
+### Workers e Mensagens
+
+<!-- @include: ../../../.fragments/modules/web/index/workers.md -->
+
+### Utilitários Reativos
+
+<!-- @include: ../../../.fragments/modules/web/index/reactive-utilities.md -->
+
+### Tipos
+
+<!-- @include: ../../../.fragments/modules/web/index/types.md -->
 
 ## Conceitos Principais
 
@@ -153,28 +128,15 @@ TYRUS_PUBLIC_API_URL=https://api.example.com
 const apiUrl: string = process.env.TYRUS_PUBLIC_API_URL;
 ```
 
-## Tratamento de Resultados JSON
+## Comportamento da Linguagem no Navegador
 
-Todos os helpers HTTP (`fetchJson`, `postJson`, `putJson`, `patchJson`, `deleteJson` e `fetchText`) são cumpridos com `Ok(value)` em caso de sucesso ou `Err(WebError)` em caso de falha de requisição, status HTTP, cancelamento, serialização ou leitura do corpo. Trate o erro com `onfail`; o tipo genérico descreve o formato JSON esperado, mas não faz validação de esquema em runtime.
+Um projeto web é escrito em JavaScript, sem programa nativo. A linguagem se comporta como nos outros alvos: `match`, `defer`, `?`, `onfail`, divisão inteira, cópia de valores, comparações e `await` em qualquer posição dão os mesmos resultados, e um índice fora dos limites ou uma divisão inteira por zero encerra o programa com erro. As diferenças são:
 
-```tyrus
-import { WebError, fetchJson, signal } from "tyrus:web";
-
-interface Post {
-    id: usize;
-    title: string;
-}
-
-async function loadPosts(): Promise<void> {
-    let [failureCode, setFailureCode] = signal<string>("");
-    const posts: Post[] = await fetchJson<Post[]>("/api/posts") onfail {
-        setFailureCode(posts.code);
-        return;
-    };
-}
-```
-
-`WebError.code` é estável e pode ser usado em lógica do programa. Os prefixos são `FETCH`, `POST`, `PUT`, `PATCH`, `DELETE` e `TEXT`; cada método usa códigos de requisição, HTTP e leitura apropriados, e os métodos com corpo também podem retornar `*_SERIALIZE`.
+- Inteiros são exatos até 9007199254740991 (2^53 - 1) em valor absoluto. Valores maiores de `i64`, `u64` e `i128` perdem precisão; guarde identificadores grandes como `string`.
+- O estouro de um inteiro não encerra o programa: o resultado continua crescendo além dos limites do tipo.
+- O `tyrus check` recusa o que uma página não tem. O [`E3318`](../../language/errors.md) aponta o import de um módulo que executa nativamente, como `tyrus:fs`, e o [`E3319`](../../language/errors.md) aponta um valor ou método sem equivalente no navegador, como `decimal`.
+- Uma página tem um único tipo de número e nenhum `char`. `typeof`, `is` e `print` sobre uma união cujas variantes são o mesmo valor em JavaScript, como `i32 | f64`, são `E3319`.
+- Decorators de validação não são verificados na página; valide formulários com [`createFieldValidator`](./forms.md) e mantenha os validadores onde os dados são recebidos.
 
 ## Propriedade reativa
 
@@ -194,4 +156,4 @@ O manifesto versão 3 permanece em `dist/module-graph.json`; `dynamicImports` ma
 
 ## Builds de produção
 
-`tyrus build --release` compila o programa nativo com otimizações de release e grava JavaScript compacto em `dist/app.js` e em cada chunk de rota; quando a aplicação gera CSS, `dist/app.css` também é compactado. O build remove comentários JavaScript e espaços desnecessários, preservando limites de linha, strings, expressões regulares e o conteúdo de template literals. Ele não renomeia identificadores nem faz tree shaking.
+`tyrus build --release` grava JavaScript compacto em `dist/app.js` e em cada chunk de rota; quando a aplicação gera CSS, `dist/app.css` também é compactado. O build remove comentários JavaScript e espaços desnecessários, preservando limites de linha, strings, expressões regulares e o conteúdo de template literals. Ele não renomeia identificadores nem faz tree shaking.

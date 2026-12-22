@@ -22,6 +22,27 @@ impl<'ctx> Codegen<'ctx> {
         self.destructure_binding_types(bindings, &array_type, false)
     }
 
+    /// Where the field `binding` names is stored in `object_type`, which may be
+    /// an interface or an object type without a name, and the type it has there.
+    fn destructured_field(
+        &self,
+        object_type: &Type,
+        binding: &DestructureBinding,
+    ) -> Result<(u32, Type), String> {
+        let fields = self
+            .declared_fields(object_type)
+            .ok_or_else(|| format!("error: cannot destructure non-object type `{object_type}`"))?;
+        let name = crate::core::source_binding_name(&binding.name);
+        let field = fields
+            .iter()
+            .find(|candidate| candidate.name == name)
+            .ok_or_else(|| format!("error: type `{object_type}` has no field `{name}`"))?;
+        let index = self
+            .struct_field_index(object_type, &field.name)
+            .ok_or_else(|| format!("internal: field `{name}` has no slot in `{object_type}`"))?;
+        Ok((index, self.resolve_type(&field_storage_type(field))))
+    }
+
     /// The bindings a destructuring of a value of `source_type` declares,
     /// each with the type it is stored as.
     pub(crate) fn destructure_binding_types(
@@ -31,31 +52,11 @@ impl<'ctx> Codegen<'ctx> {
         object: bool,
     ) -> Result<Vec<(String, Type)>, String> {
         if object {
-            let Type::Named(name) = transparent_codegen_type(source_type) else {
-                return Err(format!(
-                    "error: cannot destructure non-object type `{source_type}`"
-                ));
-            };
-            let interface = self
-                .interfaces
-                .get(name.as_str())
-                .cloned()
-                .unwrap_or_default();
             return bindings
                 .iter()
                 .map(|binding| {
-                    let field = interface
-                        .iter()
-                        .find(|candidate| {
-                            candidate.name == crate::core::source_binding_name(&binding.name)
-                        })
-                        .ok_or_else(|| {
-                            format!("error: type `{name}` has no field `{}`", binding.name)
-                        })?;
-                    Ok((
-                        binding.name.clone(),
-                        self.resolve_type(&field_storage_type(field)),
-                    ))
+                    let (_, ty) = self.destructured_field(source_type, binding)?;
+                    Ok((binding.name.clone(), ty))
                 })
                 .collect();
         }
@@ -150,9 +151,9 @@ impl<'ctx> Codegen<'ctx> {
                 let is_resource_call = matches!(
                     value.kind(),
                     ExprKind::FnCall { callee, .. }
-                        if callee == "resource"
-                            || callee == tyrus_core::web::RESOURCE_TARGET
-                            || tyrus_core::module_loader::original_global_name(callee) == "resource"
+                        if !self.is_project_callee(callee)
+                            && (callee == "resource"
+                                || callee == tyrus_core::web::RESOURCE_TARGET)
                 );
                 let array_type = self
                     .expr_type_hint(value)
@@ -212,6 +213,18 @@ impl<'ctx> Codegen<'ctx> {
                             self.mark_owned_synchronous_value(&binding.name);
                         }
                     }
+                    if tuple_owned || matches!(value.kind(), ExprKind::Await(_)) {
+                        for (index, element) in elements.iter().enumerate().skip(bindings.len()) {
+                            let unread = self
+                                .builder
+                                .build_extract_value(tuple, index as u32, "destructure.unread")
+                                .map_err(|error| error.to_string())?;
+                            let element = self.resolve_type(element);
+                            if !element.is_plain_data() {
+                                self.emit_owned_native_value_free(unread, &element);
+                            }
+                        }
+                    }
                     return Ok(());
                 }
                 let Type::Array(element) = transparent_codegen_type(&array_type) else {
@@ -228,7 +241,7 @@ impl<'ctx> Codegen<'ctx> {
                 let array_plan = self.take_owned_native_result(array_value);
                 let clones_elements = (array_plan.is_some() || source_changes)
                     && self.async_results.is_empty()
-                    && !resolved_element.is_copy()
+                    && !resolved_element.is_plain_data()
                     && self.async_owned_value_supported(&resolved_element);
                 let array = array_value.into_struct_value();
                 let data = self
@@ -309,40 +322,21 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self
                     .expr_type_hint(value)
                     .ok_or_else(|| "error: cannot infer object type for destructure".to_string())?;
-                let Type::Named(name) = transparent_codegen_type(&object_type) else {
-                    return Err(format!(
-                        "error: cannot destructure non-object type `{object_type}`"
-                    ));
-                };
                 let val = self.emit_expr(value)?;
                 // As with an array, a temporary object is released whole, so
                 // each binding takes a clone of the field it names.
                 let object_plan = self.take_owned_native_result(val);
-                let interface = self
-                    .interfaces
-                    .get(name.as_str())
-                    .cloned()
-                    .unwrap_or_default();
                 for binding in bindings {
-                    let index = interface
-                        .iter()
-                        .position(|candidate| {
-                            candidate.name == crate::core::source_binding_name(&binding.name)
-                        })
-                        .ok_or_else(|| {
-                            format!("error: type `{name}` has no field `{}`", binding.name)
-                        })?;
+                    let (index, resolved_ty) = self.destructured_field(&object_type, binding)?;
                     let field_val = self
                         .builder
-                        .build_extract_value(val.into_struct_value(), index as u32, &binding.name)
+                        .build_extract_value(val.into_struct_value(), index, &binding.name)
                         .map_err(|e| e.to_string())?;
-                    let field_ty = field_storage_type(&interface[index]);
-                    let resolved_ty = self.resolve_type(&field_ty);
                     let alloca =
                         self.destructure_binding_slot(fn_val, &binding.name, &resolved_ty)?;
                     let clones_field = (object_plan.is_some() || source_changes)
                         && self.async_results.is_empty()
-                        && !resolved_ty.is_copy()
+                        && !resolved_ty.is_plain_data()
                         && self.async_owned_value_supported(&resolved_ty);
                     let frame_owned = self.async_frame_owns_value(&binding.name);
                     if clones_field || frame_owned {

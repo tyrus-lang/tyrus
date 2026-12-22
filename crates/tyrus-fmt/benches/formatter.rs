@@ -124,7 +124,7 @@ fn main() {
         "unused import removal",
         iterations,
         || program.clone(),
-        |mut program| remove_unused_imports(&mut program),
+        |mut program| remove_unused_imports(&mut program, &source),
     );
     measure_batched(
         "import sorting",

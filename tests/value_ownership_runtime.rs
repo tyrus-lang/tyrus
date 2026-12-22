@@ -309,3 +309,432 @@ const main = (): void => {
     );
     assert_eq!(project.build_and_run(), "xx\nnumber\nround-0\n");
 }
+
+#[test]
+fn a_closure_stays_where_it_was_read_from() {
+    let project = OwnershipProject::new(
+        r#"interface Button {
+    press: () => string;
+}
+
+interface Form {
+    submit: [() => string, i32];
+}
+
+const shout = (text: string): (() => string) => {
+    const held: string = text.toUpperCase();
+    return (): string => held;
+};
+
+const main = (): void => {
+    const button: Button = { press: shout("press") };
+    const press = button.press;
+    print(press());
+    print(button.press());
+
+    const pair: [() => string, i32] = [press, 1];
+    if (pair[1] === 1) {
+        const copy = pair;
+        print(copy[0]());
+    }
+    print(pair[0]());
+
+    const form: Form = { submit: pair };
+    const submit = form.submit;
+    print(submit[0]());
+    print(form.submit[0]());
+    print(press());
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "PRESS\n".repeat(7));
+}
+
+#[test]
+fn a_function_with_an_optional_parameter_is_called_with_or_without_it() {
+    let project = OwnershipProject::new(
+        r#"interface Counter {
+    show: (count: i32, unit?: string) => string;
+}
+
+const counter: Counter = {
+    show: (count: i32, unit?: string): string => count.toString() + (unit ?? "-")
+};
+
+const main = (): void => {
+    const unit = "u".repeat(2);
+    print(counter.show(1));
+    print(counter.show(2, unit));
+    print(counter.show(3, "x".repeat(2)));
+    const shown = counter.show(4, unit);
+    print(shown);
+    const show = counter.show;
+    print(show(5));
+    print([counter.show][0](6, unit));
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "1-\n2uu\n3xx\n4uu\n5-\n6uu\n");
+}
+
+#[test]
+fn a_union_may_start_with_a_function_type() {
+    let project = OwnershipProject::new(
+        r#"const shout = (text: string): (() => string) => {
+    const held: string = text.toUpperCase();
+    return (): string => held;
+};
+
+const pick = (lazy: boolean): (() => string) | string => {
+    if (lazy) {
+        return shout("later");
+    }
+    return "now".repeat(2);
+};
+
+const main = (): void => {
+    const first = pick(true);
+    if (typeof first === "string") {
+        print(first);
+    } else {
+        const say = first;
+        print(say());
+    }
+    const second = pick(false);
+    if (typeof second === "string") {
+        print(second);
+    }
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "LATER\nnownow\n");
+}
+
+#[test]
+fn deferred_promises_and_callbacks_own_their_payload() {
+    let project = OwnershipProject::new(
+        r#"interface Part {
+    name: string;
+    tags: string[];
+}
+
+const part = (name: string): Part => ({ name: name.repeat(2), tags: [name] });
+
+const settle = (name: string): Promise<Part> => {
+    const { promise, resolve } = Promise.withResolvers<Part>();
+    const again = resolve;
+    const value = part(name);
+    resolve(value);
+    again(part("ignored"));
+    return promise;
+};
+
+const suffix = (text: string): ((value: string) => string) => {
+    const held = text.repeat(2);
+    return (value: string): string => value + held;
+};
+
+const main = async (): Promise<void> => {
+    const settled = await settle("a");
+    print(settled.name + settled.tags[0]);
+    const made = await Promise.resolve("b").then((name: string): Part => part(name));
+    print(made.name);
+    const decorated = await Promise.resolve("c").then(suffix("!"));
+    print(decorated);
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "aaa\nbb\nc!!\n");
+}
+
+#[test]
+fn a_value_is_rebuilt_when_it_is_stored_as_a_wider_type() {
+    let project = OwnershipProject::new(
+        r#"interface Sorted {
+    name: string;
+    count: i32;
+}
+
+interface Wide {
+    tags: (string?)[];
+    sorted: Sorted;
+    note?: string;
+}
+
+const first = (values: (string?)[]): string => values[0] ?? "none";
+
+const widen = (values: string[]): (string | i32)[] => values;
+
+const pick = (left: boolean): (string?)[] => {
+    const a = ["left"];
+    const b = ["right"];
+    return left ? a : b;
+};
+
+const parse = (valid: boolean): Result<string, string> => {
+    if (valid) {
+        return Ok("parsed".toUpperCase());
+    }
+    return Err("broken".toUpperCase());
+};
+
+const main = (): void => {
+    const words = ["a".repeat(2), "b".repeat(2)];
+    print(first(words));
+    const optional: (string?)[] = [...words];
+    print(optional[1] ?? "none");
+    const wide = widen(words);
+    const last = wide[1];
+    if (typeof last === "string") {
+        print(last);
+    }
+    const written: { count: i32, name: string } = { count: 3, name: "c".repeat(2) };
+    const value: Wide = { tags: ["d".repeat(2)], sorted: written };
+    print(`${value.sorted.name} ${value.sorted.count} ${value.tags[0] ?? "none"} ${value.note ?? "none"}`);
+    print(pick(false)[0] ?? "none");
+    const parsed: Result<string?, string> = parse(true);
+    match (parsed) {
+        Ok(text) => { print(text ?? "none"); }
+        Err(error) => { print(error); }
+    }
+    const pair: [string, i32] = ["e".repeat(2), 1];
+    const loose: [string?, i32] = pair;
+    print(loose[0] ?? "none");
+    const numbers: (i32?)[] = [1, 2].map((item) => item + 1);
+    print(numbers[1] ?? 0);
+};
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "aa\nbb\nbb\ncc 3 dd none\nright\nPARSED\nee\n3\n"
+    );
+}
+
+#[test]
+fn an_awaited_value_is_rebuilt_and_an_optional_survives_an_await() {
+    let project = OwnershipProject::new(
+        r#"interface Sorted {
+    name: string;
+    count: i32;
+}
+
+const text = async (): Promise<string> => "a".repeat(3);
+const list = async (): Promise<string[]> => ["b".repeat(2)];
+const written = async (): Promise<{ count: i32, name: string }> => ({ count: 4, name: "c".repeat(2) });
+const passed = async (): Promise<string?> => text();
+
+const main = async (): Promise<void> => {
+    let kept: string? = "start";
+    kept = await text();
+    print(kept ?? "none");
+    const local = "d".repeat(2);
+    const boxed: string? = local;
+    const items: (string?)[] = await list();
+    print(items[0] ?? "none");
+    const sorted: Sorted = await written();
+    print(`${sorted.name} ${sorted.count} ${boxed ?? "none"}`);
+    let either: string | i32 = 1;
+    either = await text();
+    if (typeof either === "string") {
+        print(either);
+    }
+    let empty: string?;
+    print((await passed()) ?? "none");
+    empty = "e".repeat(2);
+    print(empty ?? "none");
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "aaa\nbb\ncc 4 dd\naaa\naaa\nee\n");
+}
+
+#[test]
+fn a_branch_that_leaves_narrows_the_rest_of_the_block() {
+    let project = OwnershipProject::new(
+        r#"interface Part {
+    name: string;
+}
+
+type Shape = { kind: "point", x: i32 } | { kind: "text", text: string };
+
+const describe = (value: Part | string | i32): string => {
+    if (typeof value === "string") {
+        return value.toUpperCase();
+    }
+    if (typeof value === "i32") {
+        return `${value + 1}`;
+    }
+    return value.name;
+};
+
+const shape = (value: Shape): string => {
+    if (value.kind === "point") {
+        return `${value.x}`;
+    }
+    return value.text;
+};
+
+const shout = (value: string?): string => {
+    if (!value) {
+        return "nothing";
+    }
+    return value.toUpperCase();
+};
+
+const total = (values: (Part | string)[]): usize => {
+    let length = 0 as usize;
+    for (const value of values) {
+        if (typeof value === "string") {
+            continue;
+        }
+        length += value.name.length;
+    }
+    return length;
+};
+
+const made = (asText: boolean): (() => string) | string => {
+    if (asText) {
+        return "text";
+    }
+    const held = "z".repeat(3);
+    return (): string => held;
+};
+
+const pause = async (): Promise<void> => {};
+
+const later = async (value: Part | string): Promise<string> => {
+    if (typeof value === "string") {
+        await pause();
+        return value;
+    }
+    await pause();
+    const name = value.name;
+    await pause();
+    return name + value.name;
+};
+
+const main = async (): Promise<void> => {
+    print(describe("a"), describe(1), describe({ name: "b".repeat(2) }));
+    print(shape({ kind: "point", x: 3 }), shape({ kind: "text", text: "t".repeat(2) }));
+    print(shout("c"), total(["skipped", { name: "four" }]));
+    const call = made(false);
+    if (typeof call === "string") {
+        return;
+    }
+    print(call());
+    print(await later("d"), await later({ name: "e".repeat(2) }));
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "A 2 bb\n3 tt\nC 4\nzzz\nd eeee\n");
+}
+
+#[test]
+fn both_arms_of_a_ternary_own_what_they_yield() {
+    let project = OwnershipProject::new(
+        r#"interface Part {
+    name: string;
+}
+
+const text = (count: i32): string => "ab".repeat(count as usize);
+
+const missing = (): string? => {
+    return;
+};
+
+const main = (): void => {
+    const two = 2;
+    let value: string | i32 = 3;
+    for (let index = 0; index < 3; index += 1) {
+        value = two > index ? text(index + 1) : 4;
+    }
+    print(value);
+    const part: Part = two > 1 ? { name: text(2) } : { name: "x" };
+    print(part.name);
+    const either: Part | string = two > 1 ? { name: text(1) } : "x";
+    print(either);
+    const maybe: string? = two > 1 ? missing() : text(1);
+    print(maybe ?? "none");
+    const inferred = two > 1 ? text(1) : missing();
+    print(inferred ?? "none");
+    const words: string[] = two > 1 ? ["a", text(1)] : ["b"];
+    print(words);
+    const present: string? = text(2);
+    print(present ? present.length : 0);
+    const mixed: (string | i32 | Part)[] = [text(1), 2, { name: "p" }];
+    print(mixed);
+};
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "4\nabab\n{ name: \"ab\" }\nnone\nab\n[\"a\", \"ab\"]\n4\n[\"ab\", 2, { name: \"p\" }]\n"
+    );
+}
+
+#[test]
+fn an_enum_owns_what_its_variants_carry() {
+    let project = OwnershipProject::new(
+        r#"enum Event {
+    Text(string),
+    Batch { name: string, tags: string[] },
+    Quit,
+}
+
+const describe = (event: Event): string => {
+    match (event) {
+        Event.Text(text) => {
+            return text;
+        }
+        Event.Batch({ name, tags }) => {
+            return name + tags.join("+");
+        }
+        Event.Quit => {
+            return "quit";
+        }
+    }
+};
+
+const main = (): void => {
+    let current = Event.Quit;
+    for (let index = 0; index < 3; index += 1) {
+        current = Event.Text(`${index}`.repeat(4));
+    }
+    print(describe(current), describe(current));
+    const events = [current, Event.Batch({ name: "n".repeat(3), tags: ["a".repeat(2), "b"] })];
+    for (const event of events) {
+        print(describe(event));
+    }
+};
+"#,
+    );
+    assert_eq!(project.build_and_run(), "2222 2222\n2222\nnnnaa+b\n");
+}
+
+#[test]
+fn a_closure_that_stays_in_its_function_writes_to_the_outer_bindings() {
+    let project = OwnershipProject::new(
+        r#"const main = (): void => {
+    let text = "t".repeat(5);
+    let seen: string[] = [];
+    const add = (part: string): void => {
+        text += part;
+        seen.push(part);
+    };
+    add("a".repeat(3));
+    const list = ["l".repeat(4)];
+    text = list[0];
+    add("b");
+    ["x", "y"].forEach((part) => {
+        text += part;
+    });
+    print(text, seen, list);
+};
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "llllbxy [\"aaa\", \"b\"] [\"llll\"]\n"
+    );
+}

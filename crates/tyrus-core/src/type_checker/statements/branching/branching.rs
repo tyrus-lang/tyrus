@@ -1,6 +1,49 @@
 use super::*;
 
 impl TypeChecker {
+    /// An object literal thrown where no `catch` around it takes it has to be
+    /// one of the errors the function declares.
+    fn check_thrown_literal(&mut self, thrown: &Expr, actual: &ValueType) {
+        let declared = self.current_throws.last().cloned().unwrap_or_default();
+        if declared
+            .iter()
+            .any(|error| self.is_assignable(error, actual))
+        {
+            return;
+        }
+        let expected = self.try_catch_type.last().or(declared.first()).cloned();
+        if let Some(expected) = expected {
+            self.error_at_with_help(
+                "E0308",
+                format!(
+                    "type mismatch for `throw`: expected `{expected}`, found `{}`",
+                    actual.display()
+                ),
+                thrown.span,
+                vec![format!("give the thrown object the fields of `{expected}`")],
+            );
+            return;
+        }
+        let error = Type::Named("Error".to_string());
+        if self.is_assignable(&error, actual) {
+            self.error_at(
+                "E3011",
+                "thrown error `Error` must be caught or declared with `throws Error`".to_string(),
+                thrown.span,
+            );
+        } else {
+            self.error_at_with_help(
+                "E3011",
+                "thrown object must be caught or declared with `throws`".to_string(),
+                thrown.span,
+                vec![
+                    "throw an `Error`, as in `throw { message: \"...\", code: \"ERR_...\" }`, or an interface of your own, and name it after `throws`"
+                        .to_string(),
+                ],
+            );
+        }
+    }
+
     pub(super) fn check_branching_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::Switch {
@@ -9,11 +52,11 @@ impl TypeChecker {
                 default,
                 ..
             } => {
-                let _expr_ty = self.check_expr(expr);
+                let subject_ty = self.check_expr(expr);
                 self.branch_depth += 1;
                 self.control_stack.push(ControlContext::Switch);
                 for case in cases {
-                    let _ = self.check_expr(&case.value);
+                    self.check_switch_case(&case.value, &subject_ty);
                     self.check_block(&case.body);
                 }
                 if let Some(default_body) = default {
@@ -26,12 +69,21 @@ impl TypeChecker {
                 expr,
                 arms,
                 default,
+                result,
             } => {
-                let expr_ty = self.check_expr(expr);
-                if self.check_match_exhaustiveness(&expr_ty, arms, default.is_some())
-                    && !statement.span.is_dummy()
-                {
+                let mut expr_ty = self.check_expr(expr);
+                if self.refuse_no_value(expr, &expr_ty) {
+                    expr_ty = ValueType::Error;
+                }
+                let before = self.diagnostics.len();
+                let exhaustive = self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
+                if exhaustive && !statement.span.is_dummy() {
                     self.exhaustive_matches.insert(statement.span);
+                }
+                let pending = self.match_declaration.take();
+                if let Some(result) = result {
+                    self.check_match_gives_a_value(result, arms, exhaustive, before);
+                    self.match_declaration = Some(result.clone());
                 }
                 self.branch_depth += 1;
                 self.control_stack.push(ControlContext::Branch("match"));
@@ -39,6 +91,7 @@ impl TypeChecker {
                     self.push_scope();
                     self.check_match_pattern_support(&arm.pattern, &expr_ty, arm.pattern_span);
                     self.declare_match_bindings(&arm.pattern, &expr_ty, i);
+                    self.record_pattern_bindings(arm);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(guard);
                         self.require_assignable(&Type::Bool, &guard_ty, "match guard", "E0308");
@@ -51,6 +104,7 @@ impl TypeChecker {
                 if let Some(default_body) = default {
                     self.check_block(default_body);
                 }
+                self.match_declaration = pending;
                 self.control_stack.pop();
                 self.branch_depth -= 1;
             }
@@ -104,6 +158,8 @@ impl TypeChecker {
                     if !thrown_is_error {
                         self.require_assignable(&expected, &actual, "throw", "E0308");
                     }
+                } else if matches!(actual, ValueType::Object(_)) {
+                    self.check_thrown_literal(expr, &actual);
                 } else if let Some(expected) = open_catches.last().cloned() {
                     if !propagated {
                         self.require_assignable(&expected, &actual, "throw", "E0308");
@@ -157,7 +213,7 @@ impl TypeChecker {
                         ],
                     );
                 }
-                let captures = closure_capture_names(&[], body);
+                let captures = crate::free_names::closure_free_names(&[], body);
                 self.register_finalizer(*kind, *keyword_span, captures.clone());
                 self.finalizer_contexts.push(FinalizerContext {
                     kind: *kind,
@@ -206,6 +262,7 @@ impl TypeChecker {
                         kind: SymbolKind::Variable,
                         used: false,
                         array_len: None,
+                        narrowed: None,
                     },
                 );
                 let binds_error = matches!(catch_type, Type::Named(name) if name == "Error");

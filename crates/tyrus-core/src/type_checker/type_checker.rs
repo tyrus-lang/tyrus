@@ -6,12 +6,8 @@ use crate::ast::{
     desugar_pipeline, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
-use crate::async_types::{
-    owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
-    static_string_array_frame_literal,
-};
-use crate::borrow_checker::closure_capture_names;
 use crate::collections::{HashMap, HashSet};
+use crate::free_names::closure_free_names;
 use crate::module_types::{ForeignType, TypeDefinition, TypeDefinitionBody};
 use crate::numeric_types::{
     integer_type_bounds, is_float_type, is_integer_type, is_unsigned_integer_type,
@@ -32,6 +28,8 @@ mod api;
 mod async_checks;
 #[path = "calls/calls.rs"]
 mod calls;
+#[path = "console_output/console_output.rs"]
+mod console_output;
 #[path = "expressions/expressions.rs"]
 mod expressions;
 #[path = "http/http.rs"]
@@ -40,6 +38,10 @@ mod http;
 mod http_route_registry;
 #[path = "jsx_accessibility.rs"]
 mod jsx_accessibility;
+#[path = "jsx_branches.rs"]
+mod jsx_branches;
+#[path = "match_patterns/match_patterns.rs"]
+mod match_patterns;
 #[path = "methods/methods.rs"]
 mod methods;
 #[path = "return_inference/return_inference.rs"]
@@ -48,6 +50,10 @@ mod return_inference;
 mod statements;
 #[path = "support/support.rs"]
 pub(crate) mod support;
+#[path = "type_cycles/type_cycles.rs"]
+mod type_cycles;
+#[path = "type_names/type_names.rs"]
+mod type_names;
 #[path = "validators/validators.rs"]
 mod validators;
 
@@ -57,6 +63,7 @@ mod count;
 mod functional_arrays;
 
 use functional_arrays::is_functional_array_method;
+pub use support::promise_settled_result;
 pub(super) use support::*;
 pub use support::{
     MAX_ARRAY_REPEAT_COUNT, TupleSequence, const_assertion_type, integer_constant_value,
@@ -65,6 +72,7 @@ pub use support::{
 pub(crate) use support::{
     is_mutex_guard_typed, is_rwlock_read_guard_typed, is_rwlock_write_guard_typed,
 };
+pub(crate) use type_names::closest_name;
 
 pub use functional_arrays::is_functional_array_method as is_functional_array_method_surface;
 
@@ -88,7 +96,7 @@ pub struct CheckDiagnostic {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InferredExpression {
-    pub ordinal: u32,
+    pub span: Span,
     pub ty: String,
 }
 
@@ -98,7 +106,12 @@ pub struct CheckResult {
     pub expressions: Vec<InferredExpression>,
     pub contextual_parameters: Vec<InferredParameter>,
     pub arrow_signatures: HashMap<Span, Type>,
+    /// The default values each call of a local function left out.
+    pub omitted_arguments: HashMap<Span, Vec<Expr>>,
+    pub settled_types: crate::web_target::SettledTypes,
     pub onfail_bindings: Vec<InferredOnFailBinding>,
+    /// The names `match` patterns introduce, each over its whole pattern.
+    pub pattern_bindings: Vec<ResolvedBinding>,
     pub resolved_symbols: HashMap<String, Type>,
     pub resolved_bindings: Vec<ResolvedBinding>,
 }
@@ -291,6 +304,16 @@ struct Symbol {
     kind: SymbolKind,
     used: bool,
     array_len: Option<usize>,
+    /// Set while a condition settles part of what the binding holds.
+    narrowed: Option<Narrowed>,
+}
+
+/// Where a condition narrowed a binding, and the type it has without it.
+#[derive(Debug, Clone)]
+struct Narrowed {
+    declared: Type,
+    loops: usize,
+    functions: usize,
 }
 
 #[derive(Clone, PartialEq)]
@@ -316,6 +339,9 @@ struct FinalizerRegistration {
     keyword_span: Span,
     captures: HashSet<String>,
 }
+
+/// What a diagnostic calls the values of an enum whose variants hold values.
+const ENUMS_WITH_VALUES: &str = "enums that hold values";
 
 fn match_pattern_has_bindings(pattern: &MatchPattern) -> bool {
     match pattern {
@@ -353,7 +379,15 @@ pub struct TypeChecker {
     validate_db_schema: bool,
     db_models: HashMap<String, crate::ast::DbModelMetadata>,
     expression_types_by_span: HashMap<Span, Type>,
+    extension_calls: HashMap<Span, String>,
+    element_names: HashMap<Span, String>,
+    assignment_targets: HashMap<Span, Type>,
+    thrown_failures: HashSet<Span>,
+    /// The reads of a `Result` whose outcome a condition settled.
+    settled_results: HashSet<Span>,
     arrow_signatures: HashMap<Span, Type>,
+    /// The declaration that the `match` being checked gives its value to.
+    match_declaration: Option<crate::ast::MatchResult>,
     user_validators: HashMap<String, Type>,
     entry_point: bool,
     pending_entry_point_return_check: Option<(bool, Span)>,
@@ -370,6 +404,7 @@ pub struct TypeChecker {
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     onfail_bindings: Vec<InferredOnFailBinding>,
+    pattern_bindings: Vec<ResolvedBinding>,
     resolved_bindings: Vec<ResolvedBinding>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     data_interfaces: HashSet<String>,
@@ -382,6 +417,9 @@ pub struct TypeChecker {
     type_param_names: Vec<HashSet<String>>,
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
+    /// The parameters of each arrow function a `const` of a scope names.
+    local_functions: Vec<HashMap<String, Vec<Param>>>,
+    omitted_arguments: HashMap<Span, Vec<Expr>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
     extension_methods: Vec<ExtensionMethod>,
     behavior_targets: HashMap<String, Vec<Type>>,
@@ -391,6 +429,8 @@ pub struct TypeChecker {
     control_stack: Vec<ControlContext>,
     try_catch_type: Vec<Type>,
     awaited_operand: Option<Span>,
+    /// The calls handed to `Promise.allSettled`, whose failures become values.
+    settled_calls: HashSet<Span>,
     try_body_suspends: Vec<bool>,
     try_catch_suspends: Vec<bool>,
     try_finally_suspends: Vec<bool>,
@@ -432,8 +472,15 @@ pub struct TypeChecker {
     /// `is_join_handle_consumed`.
     awaited_promise_names: Vec<HashMap<String, Span>>,
     mutex_guard_names: Vec<HashSet<String>>,
+    /// The setters each scope got from `signal`. Besides the next value, a
+    /// setter takes a function that makes it from the current one.
+    signal_setters: Vec<HashSet<String>>,
     http_routes: Vec<Vec<http_route_registry::RegisteredRoute>>,
     exhaustive_matches: HashSet<Span>,
+    exit_narrowing: crate::exit_narrowing::ExitNarrowing,
+    /// For each scope, the bindings of outer scopes it sees with a narrower
+    /// type, with the scope that holds each and the type to give back.
+    restored_types: Vec<Vec<(usize, String, (ValueType, Option<Narrowed>))>>,
 }
 
 impl Default for TypeChecker {
@@ -585,6 +632,7 @@ impl TypeChecker {
                         field.span
                     };
                     self.check_type_name(&field.ty, anchor);
+                    self.check_value_type(&field.ty, anchor);
                 }
                 self.pop_type_param_constraints();
             }
@@ -644,7 +692,7 @@ impl TypeChecker {
                         self.error(
                             diagnostic.code,
                             diagnostic.message,
-                            diagnostic.subject.as_deref(),
+                            diagnostic.subject.as_deref().or(Some(name)),
                         );
                     }
                     resolved
@@ -660,6 +708,7 @@ impl TypeChecker {
                         kind: SymbolKind::Variable,
                         used: false,
                         array_len: None,
+                        narrowed: None,
                     },
                 );
             }
@@ -721,7 +770,7 @@ impl TypeChecker {
                         inferred_ret
                     };
                     let fn_type = Type::Function {
-                        params: params.iter().map(|p| p.ty.clone()).collect(),
+                        params: params.iter().map(Param::received_type).collect(),
                         ret: Box::new(inferred_ret),
                     };
                     self.arrow_signatures.insert(item.span(), fn_type.clone());
@@ -852,6 +901,7 @@ impl TypeChecker {
     fn check_function(&mut self, params: &[Param], ret_type: &Type, body: &[Stmt], is_async: bool) {
         for param in params {
             self.check_type_name(&param.ty, param.span);
+            self.check_value_type(&param.ty, param.span);
         }
         let anchor = self.current_span().unwrap_or(Span::DUMMY);
         self.check_type_name(ret_type, anchor);
@@ -903,6 +953,7 @@ impl TypeChecker {
                             kind: SymbolKind::Parameter,
                             used: false,
                             array_len: None,
+                            narrowed: None,
                         },
                     );
                     self.declare_validator_facts(name, facts);
@@ -932,6 +983,7 @@ impl TypeChecker {
                                 kind: SymbolKind::Parameter,
                                 used: false,
                                 array_len: None,
+                                narrowed: None,
                             },
                         );
                     }
@@ -973,6 +1025,7 @@ impl TypeChecker {
                                 kind: SymbolKind::Parameter,
                                 used: false,
                                 array_len: None,
+                                narrowed: None,
                             },
                         );
                         self.declare_validator_facts(name, facts);
@@ -1013,107 +1066,6 @@ impl TypeChecker {
         self.fn_depth -= 1;
         self.pop_scope();
         self.expected_return = previous_return;
-    }
-
-    fn check_match_exhaustiveness(
-        &mut self,
-        subject_ty: &ValueType,
-        arms: &[crate::ast::MatchArm],
-        has_default: bool,
-    ) -> bool {
-        let Some(variants) = self.match_subject_variants(subject_ty) else {
-            return false;
-        };
-        if variants.is_empty() {
-            return false;
-        }
-
-        let mut covered = vec![false; variants.len()];
-        let mut fully_covered = false;
-
-        for (arm_index, arm) in arms.iter().enumerate() {
-            let matched = if matches!(subject_ty, ValueType::Known(Type::Result { .. })) {
-                match &arm.pattern {
-                    MatchPattern::ResultVariant { success, .. } => vec![usize::from(!success)],
-                    MatchPattern::Binding(_) => vec![arm_index.min(1)],
-                    _ => match_pattern_variant_indices(
-                        &self.spelled_pattern(&arm.pattern),
-                        &variants,
-                    ),
-                }
-            } else {
-                match_pattern_variant_indices(&self.spelled_pattern(&arm.pattern), &variants)
-            };
-            let contributes = matched.iter().any(|index| !covered[*index]);
-
-            if fully_covered || matched.is_empty() || !contributes {
-                self.warning(
-                    "W0002",
-                    "unreachable match arm".to_string(),
-                    match_pattern_subject(&arm.pattern).as_deref(),
-                );
-            }
-
-            if arm.guard.is_none() {
-                for index in matched {
-                    covered[index] = true;
-                }
-                fully_covered = covered.iter().all(|is_covered| *is_covered);
-            }
-        }
-
-        if has_default {
-            return true;
-        }
-
-        let missing = variants
-            .iter()
-            .zip(&covered)
-            .filter(|(_, is_covered)| !**is_covered)
-            .map(|(variant, _)| variant.to_string())
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            self.error(
-                "E0004",
-                format!(
-                    "non-exhaustive match: missing pattern(s) for {}",
-                    missing.join(", ")
-                ),
-                None,
-            );
-            return false;
-        }
-        true
-    }
-
-    fn match_subject_variants(&self, subject_ty: &ValueType) -> Option<Vec<Type>> {
-        match subject_ty {
-            ValueType::Known(Type::Optional(inner)) => {
-                Some(vec![inner.as_ref().clone(), Type::Optional(inner.clone())])
-            }
-            ValueType::Known(Type::Union(variants)) => Some(variants.clone()),
-            ValueType::Known(Type::Result { success, error }) => {
-                Some(vec![success.as_ref().clone(), error.as_ref().clone()])
-            }
-            ValueType::Known(Type::Named(name)) => {
-                if let Some(enum_info) = self.enums.get(name)
-                    && enum_info.is_algebraic
-                {
-                    return Some(
-                        enum_info
-                            .members
-                            .iter()
-                            .map(|(member_name, _)| Type::Named(format!("{name}.{member_name}")))
-                            .collect(),
-                    );
-                }
-                match self.type_aliases.get(name) {
-                    Some(Type::Union(variants)) => Some(variants.clone()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
     }
 
     fn resolve_type_annotation(&mut self, ty: &Type) -> Type {
@@ -1378,13 +1330,15 @@ impl TypeChecker {
     }
 
     fn direct_onfail_exception(&self, value: &Expr) -> Option<Type> {
-        if matches!(value.kind(), ExprKind::Await(_)) {
-            return Some(Type::Named("Error".to_string()));
+        if let ExprKind::Await(awaited) = value.kind() {
+            return self
+                .direct_onfail_exception(awaited)
+                .or_else(|| Some(Type::Named("Error".to_string())));
         }
         let ExprKind::FnCall { callee, .. } = value.kind() else {
             return None;
         };
-        let effects = self.fn_throws.get(callee)?;
+        let effects = self.callee_effects(callee);
         (effects.len() == 1).then(|| effects[0].clone())
     }
 
@@ -1413,7 +1367,9 @@ impl TypeChecker {
         };
 
         self.check_onfail_handler(name, onfail, exception.clone());
-        if !matches!(self.expected_return, Some(Type::Void)) {
+        if !matches!(self.expected_return, Some(Type::Void))
+            && !self.onfail_handler_always_exits(onfail)
+        {
             self.check_unhandled_effect(
                 &exception,
                 "implicit error propagation from `onfail`",
@@ -1534,6 +1490,7 @@ impl TypeChecker {
                 kind: SymbolKind::Variable,
                 used: false,
                 array_len: None,
+                narrowed: None,
             },
         );
         match &onfail.handler {
@@ -1594,7 +1551,7 @@ impl TypeChecker {
                 self.refuse_escaping_mut_ref_captures(params, body, closure_span)
             };
         if is_async {
-            let mut captures = closure_capture_names(params, body)
+            let mut captures = closure_free_names(params, body)
                 .into_iter()
                 .filter(|name| !self.enums.contains_key(name) && !escaping_mut_refs.contains(name))
                 .filter_map(|name| {
@@ -1620,8 +1577,10 @@ impl TypeChecker {
                 );
             }
         }
-        if !self.confined_closures.contains_literal(closure_span) {
-            let declared_here = closure_capture_names(params, body);
+        // An array method runs its callback on the spot, with the bindings
+        // themselves: a write there is seen by the code after the call.
+        if !array_callback && !self.confined_closures.contains_literal(closure_span) {
+            let declared_here = closure_free_names(params, body);
             for (name, write_span) in
                 crate::escape_analysis::closure_assigned_captures(params, body)
             {
@@ -1632,6 +1591,26 @@ impl TypeChecker {
                     continue;
                 };
                 if !matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter) {
+                    continue;
+                }
+                if self.is_module_binding(&name) {
+                    self.error_at_with_help(
+                        "E0436",
+                        format!(
+                            "cannot assign to the module binding `{name}` from a closure that is kept"
+                        ),
+                        write_span,
+                        vec![
+                            "a closure that is kept, such as an HTTP handler, can run at the same time as others, and two writes at once lose one of them"
+                                .to_string(),
+                            format!(
+                                "hold the value in a `Mutex` from `tyrus:task` and write `{name}` through its guard: `const guard = await {name}.lock(); guard.value = ...;`"
+                            ),
+                        ],
+                    );
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.subject = Some(name);
+                    }
                     continue;
                 }
                 self.error_at_with_help(
@@ -1652,32 +1631,6 @@ impl TypeChecker {
                 if let Some(last) = self.diagnostics.last_mut() {
                     last.subject = Some(name);
                 }
-            }
-        }
-
-        let mut distant_captures = closure_capture_names(params, body)
-            .into_iter()
-            .filter(|name| !self.enums.contains_key(name))
-            .filter_map(|name| {
-                let declared_at = self.declaration_fn_depth(&name)?;
-                let crosses = self.fn_depth.checked_sub(declared_at)?;
-                (declared_at > 0 && crosses >= 1).then_some((name, crosses + 1))
-            })
-            .collect::<Vec<_>>();
-        distant_captures.sort();
-        for (name, levels) in distant_captures {
-            self.error_at_with_subject(
-                "E0435",
-                format!(
-                    "closure captures `{name}` from {levels} functions out; a closure can only capture from the function directly around it"
-                ),
-                closure_span,
-                name.clone(),
-            );
-            if let Some(last) = self.diagnostics.last_mut() {
-                last.help = vec![format!(
-                    "read `{name}` into a binding of the function directly around this closure, such as `const own = {name}.copy();` for a value that is not Copy, and capture that binding instead"
-                )];
             }
         }
 
@@ -1703,10 +1656,10 @@ impl TypeChecker {
                             .copied()
                             .unwrap_or("param")
                             .to_string();
-                        self.error(
+                        self.error_at(
                             "E0282",
                             format!("cannot infer type of parameter `{param_name}`"),
-                            Some(&param_name),
+                            parameter.span,
                         );
                     }
                 }
@@ -1782,19 +1735,13 @@ impl TypeChecker {
         };
         let function = if type_params.is_empty() {
             Type::Function {
-                params: resolved_params
-                    .iter()
-                    .map(|parameter| parameter.ty.clone())
-                    .collect(),
+                params: resolved_params.iter().map(Param::received_type).collect(),
                 ret: Box::new(return_type),
             }
         } else {
             Type::GenericFunction {
                 type_params: type_params.to_vec(),
-                params: resolved_params
-                    .iter()
-                    .map(|parameter| parameter.ty.clone())
-                    .collect(),
+                params: resolved_params.iter().map(Param::received_type).collect(),
                 ret: Box::new(return_type),
             }
         };
@@ -2151,10 +2098,13 @@ impl TypeChecker {
             let right_ty = &term_types[i + 1];
             match op {
                 BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => {
-                    self.numeric_result("comparison", left_ty, right_ty, left, right);
+                    self.numeric_result(binop_display_name(op), left_ty, right_ty, left, right);
                 }
                 BinOp::Eq => {
-                    if !types_overlap(left_ty, right_ty) {
+                    let absent_allowed = [left_ty, right_ty]
+                        .iter()
+                        .any(|ty| matches!(transparent_value_type(ty), Some(Type::Optional(_))));
+                    if absent_allowed || !types_overlap(left_ty, right_ty) {
                         self.error(
                             "E0308",
                             format!(
@@ -2197,6 +2147,9 @@ impl TypeChecker {
         span: Span,
         synchronous: bool,
     ) {
+        if !synchronous && self.settled_calls.contains(&span) {
+            return;
+        }
         let effect_is_error = self.type_extends_error(effect);
         let catches = |catch_type: &Type| {
             catch_type == effect
@@ -2309,8 +2262,22 @@ impl TypeChecker {
     }
 
     fn compared_by_contents(&self, ty: &ValueType) -> Option<(&'static str, bool)> {
+        if let Some(Type::Optional(inner)) = transparent_value_type(ty) {
+            return self
+                .compared_by_contents(&ValueType::Known(inner.as_ref().clone()))
+                .map(|(kind, _)| (kind, false));
+        }
         match ty {
+            ValueType::Known(Type::Named(name))
+                if self.enums.get(name).is_some_and(|info| info.is_algebraic) =>
+            {
+                Some((ENUMS_WITH_VALUES, false))
+            }
             ValueType::Known(Type::Array(_)) => Some(("arrays", true)),
+            ValueType::Known(Type::Union(variants)) => variants
+                .iter()
+                .find_map(|variant| self.compared_by_contents(&ValueType::Known(variant.clone())))
+                .map(|(kind, _)| (kind, false)),
             ValueType::Known(Type::Named(name)) if self.interfaces.contains_key(name) => {
                 Some(("objects", self.data_interfaces.contains(name)))
             }
@@ -2358,31 +2325,74 @@ impl TypeChecker {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn check_narrowed_block(
         &mut self,
         statements: &[Stmt],
+        condition: &Expr,
+        then_branch: bool,
+        definitely_executes: bool,
+    ) {
+        self.push_scope();
+        self.narrow_by_condition(condition, then_branch, Self::narrow_in_scope);
+        if !definitely_executes {
+            self.branch_depth += 1;
+        }
+        for statement in statements {
+            self.check_stmt(statement);
+        }
+        if !definitely_executes {
+            self.branch_depth -= 1;
+        }
+        self.pop_scope();
+    }
+
+    /// Gives each binding `condition` tests the type it has when the condition
+    /// holds, or when it does not.
+    fn narrow_by_condition(
+        &mut self,
+        condition: &Expr,
+        holds: bool,
+        bind: fn(&mut Self, &str, Symbol),
+    ) {
+        for (part, holds) in crate::exit_narrowing::condition_parts(condition, holds) {
+            self.narrow_for_branch(
+                null_narrowing(part).as_ref(),
+                result_narrowing(part).as_ref(),
+                typeof_narrowing(part).as_ref(),
+                discriminant_narrowing(part).as_ref(),
+                is_narrowing(part).as_ref(),
+                holds,
+                bind,
+            );
+        }
+    }
+
+    /// Gives each binding a condition tests the type it has in one branch.
+    #[allow(clippy::too_many_arguments)]
+    fn narrow_for_branch(
+        &mut self,
         null_narrowing: Option<&(String, bool)>,
         result_narrowing: Option<&ResultNarrowing>,
         typeof_narrowing: Option<&(String, String, bool)>,
         discriminant_narrowing: Option<&DiscriminantNarrowing>,
         is_narrowing: Option<&(String, Type, bool)>,
         then_branch: bool,
-        definitely_executes: bool,
+        bind: fn(&mut Self, &str, Symbol),
     ) {
-        self.push_scope();
         if let Some((name, non_null_in_then)) = null_narrowing {
             if *non_null_in_then == then_branch && name.contains('.') {
                 self.narrow_field_path(name);
             }
             if *non_null_in_then == then_branch
                 && let Some(symbol) = self.lookup(name).cloned()
-                && let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone()
+                && let ValueType::Known(ty) = &symbol.ty
+                && let Some(present) = present_type(ty)
             {
-                self.declare(
+                bind(
+                    self,
                     name,
                     Symbol {
-                        ty: ValueType::Known(*inner),
+                        ty: ValueType::Known(present),
                         ..symbol
                     },
                 );
@@ -2393,7 +2403,8 @@ impl TypeChecker {
                 if let Some(symbol) = self.lookup(&narrowing.name).cloned()
                     && let ValueType::Known(Type::Result { success, .. }) = symbol.ty
                 {
-                    self.declare(
+                    bind(
+                        self,
                         &narrowing.name,
                         Symbol {
                             ty: ValueType::Known(*success),
@@ -2404,7 +2415,8 @@ impl TypeChecker {
             } else if let Some(symbol) = self.lookup(&narrowing.name).cloned()
                 && let ValueType::Known(Type::Result { error, .. }) = symbol.ty
             {
-                self.declare(
+                bind(
+                    self,
                     &narrowing.name,
                     Symbol {
                         ty: ValueType::Known(*error),
@@ -2419,7 +2431,8 @@ impl TypeChecker {
             && let Some(narrowed_ty) =
                 narrowed_typeof_type(current_ty, type_name, *is_type_in_then == then_branch)
         {
-            self.declare(
+            bind(
+                self,
                 name,
                 Symbol {
                     ty: ValueType::Known(narrowed_ty),
@@ -2437,7 +2450,8 @@ impl TypeChecker {
                 narrowing.matches_in_then == then_branch,
             )
         {
-            self.declare(
+            bind(
+                self,
                 &narrowing.name,
                 Symbol {
                     ty: ValueType::Known(narrowed_ty),
@@ -2454,7 +2468,8 @@ impl TypeChecker {
                         .narrowed_error_subtype(current_ty, target_type)
                         .or_else(|| narrowed_is_type(current_ty, target_type, true));
                     if let Some(narrowed_ty) = narrowed {
-                        self.declare(
+                        bind(
+                            self,
                             name,
                             Symbol {
                                 ty: ValueType::Known(narrowed_ty),
@@ -2468,7 +2483,8 @@ impl TypeChecker {
                     && let ValueType::Known(current_ty) = &symbol.ty
                     && let Some(narrowed_ty) = narrowed_is_type(current_ty, target_type, false)
                 {
-                    self.declare(
+                    bind(
+                        self,
                         name,
                         Symbol {
                             ty: ValueType::Known(narrowed_ty),
@@ -2478,16 +2494,91 @@ impl TypeChecker {
                 }
             }
         }
-        if !definitely_executes {
-            self.branch_depth += 1;
+    }
+
+    /// Gives `name` its narrowed type until the scope ends, on top of what an
+    /// earlier part of the same condition settled.
+    fn narrow_in_scope(&mut self, name: &str, mut narrowed: Symbol) {
+        narrowed.narrowed = self.narrowing_of(name);
+        let scope = self.scopes.last_mut().unwrap();
+        if let Some(symbol) = scope.get_mut(name) {
+            *symbol = narrowed;
+        } else {
+            self.declare(name, narrowed);
         }
-        for statement in statements {
-            self.check_stmt(statement);
+    }
+
+    fn narrowing_of(&self, name: &str) -> Option<Narrowed> {
+        let symbol = self.lookup(name)?;
+        let declared = match (&symbol.narrowed, &symbol.ty) {
+            (Some(narrowed), _) => narrowed.declared.clone(),
+            (None, ValueType::Known(ty)) => ty.clone(),
+            _ => return None,
+        };
+        Some(Narrowed {
+            declared,
+            loops: self.enclosing_loops(),
+            functions: self.fn_depth,
+        })
+    }
+
+    fn enclosing_loops(&self) -> usize {
+        self.control_stack
+            .iter()
+            .filter(|context| {
+                matches!(
+                    context,
+                    ControlContext::Loop | ControlContext::LoopExpr { .. }
+                )
+            })
+            .count()
+    }
+
+    /// The type an assignment to `symbol` may use: the declared one, unless a
+    /// loop or a function could run what a condition settled again.
+    fn assignable_type(&self, symbol: &Symbol) -> Option<Type> {
+        let narrowed = symbol.narrowed.as_ref()?;
+        (narrowed.loops == self.enclosing_loops() && narrowed.functions == self.fn_depth)
+            .then(|| narrowed.declared.clone())
+    }
+
+    /// Gives `name` back the type it was declared with, after an assignment
+    /// of a value its narrowed type does not hold.
+    fn forget_narrowing(&mut self, name: &str) {
+        for scope in self.scopes.iter_mut().rev() {
+            let Some(symbol) = scope.get_mut(name) else {
+                continue;
+            };
+            let Some(narrowed) = symbol.narrowed.take() else {
+                return;
+            };
+            symbol.ty = ValueType::Known(narrowed.declared);
         }
-        if !definitely_executes {
-            self.branch_depth -= 1;
+    }
+
+    /// Narrows a binding for the rest of the current block. It stays the same
+    /// symbol, so declaring the name again is still refused.
+    fn narrow_for_the_rest(&mut self, name: &str, narrowed: Symbol) {
+        let narrowing = self.narrowing_of(name);
+        let Some(scope) = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+        else {
+            return;
+        };
+        let Some(symbol) = self.scopes[scope].get_mut(name) else {
+            return;
+        };
+        let previous = (
+            std::mem::replace(&mut symbol.ty, narrowed.ty),
+            std::mem::replace(&mut symbol.narrowed, narrowing),
+        );
+        if scope + 1 < self.scopes.len()
+            && let Some(restored) = self.restored_types.last_mut()
+        {
+            restored.push((scope, name.to_string(), previous));
         }
-        self.pop_scope();
     }
 
     fn narrowed_discriminant_type(
@@ -2501,7 +2592,12 @@ impl TypeChecker {
         let narrowed = variants
             .into_iter()
             .filter(|variant| {
-                variant_discriminant_matches(variant, field, literal) == matches_branch
+                let fields = match transparent_type(variant) {
+                    Type::Named(name) => self.stored_fields(name).map(Type::Object),
+                    _ => None,
+                };
+                variant_discriminant_matches(fields.as_ref().unwrap_or(variant), field, literal)
+                    .is_none_or(|matches| matches == matches_branch)
             })
             .collect::<Vec<_>>();
         type_from_narrowed_variants(narrowed)
@@ -2699,14 +2795,7 @@ impl TypeChecker {
             return None;
         }
         for arg in args {
-            let ty = self.check_expr(arg);
-            if !is_console_value(&ty) {
-                self.error(
-                    "E0277",
-                    format!("`{callee}` does not support type `{}`", ty.display()),
-                    expression_subject(arg),
-                );
-            }
+            self.check_console_argument(&format!("`{callee}`"), arg);
         }
         Some(ValueType::Known(Type::Void))
     }
@@ -2736,7 +2825,7 @@ impl TypeChecker {
             );
             return None;
         }
-        let effects = self.fn_throws.get(name).cloned().unwrap_or_default();
+        let effects = self.callee_effects(name).to_vec();
         match effects.len() {
             0 => {
                 self.error_on_expr(
@@ -2920,6 +3009,9 @@ impl TypeChecker {
         code: &'static str,
         prefer_declaration: bool,
     ) {
+        if matches!(actual, ValueType::Error) || self.names_unknown_type(expected) {
+            return;
+        }
         if let ValueType::Known(Type::Throws { effects, .. }) = actual {
             let declared = match expected {
                 Type::Throws { effects, .. } => effects.clone(),
@@ -2976,6 +3068,9 @@ impl TypeChecker {
         if let Some((field, expected_ty, actual_ty)) =
             self.object_field_type_mismatch(expected, actual)
         {
+            if self.reported_as_unknown_type(&expected_ty) {
+                return;
+            }
             self.error(
                 code,
                 format!(
@@ -3021,14 +3116,36 @@ impl TypeChecker {
                     );
                 return;
             }
+            // A callback that is not written in the call has no parameter to
+            // point at there, so the method it is passed to names it.
+            let shown = subject
+                .strip_prefix("callback-param:")
+                .and_then(|rest| rest.split(':').next())
+                .map_or_else(
+                    || format!("`{subject}`"),
+                    |method| format!("a parameter of the `{method}` callback"),
+                );
             let message = format!(
-                "type mismatch for `{subject}`: expected `{expected}`, found `{}`",
+                "type mismatch for {shown}: expected `{expected}`, found `{}`",
                 actual.display()
             );
             if prefer_declaration {
                 self.error_on_declaration(code, message, Some(subject));
             } else {
                 self.error(code, message, Some(subject));
+            }
+            if let ValueType::Known(Type::Ref(referent) | Type::MutRef(referent)) = actual
+                && self.is_assignable(expected, &ValueType::Known((**referent).clone()))
+                && let Some(last) = self.diagnostics.last_mut()
+            {
+                let borrow = if matches!(actual, ValueType::Known(Type::MutRef(_))) {
+                    "&mut"
+                } else {
+                    "&"
+                };
+                last.help = vec![format!(
+                    "`{subject}` takes a value of type `{expected}`, not a reference to one: remove the `{borrow}` to give it the value, or declare another binding to hold the reference"
+                )];
             }
         }
     }
@@ -3545,6 +3662,17 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
+        if matches!(name, "Ok" | "Err") {
+            self.error_at_with_help(
+                "E0425",
+                format!("`{name}(...)` can only be the value a function returns"),
+                self.current_span().unwrap_or(Span::DUMMY),
+                vec![format!(
+                    "write `return {name}(...);` in a function that returns `Result<T, E>`, and call that function here"
+                )],
+            );
+            return ValueType::Error;
+        }
         self.error_at_with_subject(
             "E0425",
             format!("use of undeclared identifier `{name}`"),
@@ -3673,6 +3801,7 @@ impl TypeChecker {
                         "there is no `any` type, every value is checked: write the concrete type, such as `FormEvent` for an input handler, or use `unknown` and narrow it with `is` before reading it".to_string(),
                     ],
                 );
+                self.point_at_subject(&name);
                 continue;
             }
             if self.reachable_only_types.contains(&name) {
@@ -3684,11 +3813,15 @@ impl TypeChecker {
                         "`{name}` reaches this module through an imported interface; add `{name}` to the import from the module that declares it"
                     )],
                 );
+                self.point_at_subject(&name);
                 continue;
             }
             let mut help = self.foreign_type_import_help(&name);
             if help.is_empty() {
                 help = native_type_import_help(&name);
+            }
+            if help.is_empty() {
+                help = self.similar_type_help(&name);
             }
             self.error_at_with_help(
                 "E0412",
@@ -3696,8 +3829,28 @@ impl TypeChecker {
                 span,
                 help,
             );
+            self.point_at_subject(&name);
         }
         resolved
+    }
+
+    /// Narrows the last diagnostic to where `name` is written inside its span.
+    fn point_at_subject(&mut self, name: &str) {
+        // A name written `shapes.Point` is found by its first part.
+        let written = crate::module_loader::namespace_member_display(name);
+        let written = written.as_deref().unwrap_or(name);
+        let first = written.split('.').next().unwrap_or(written);
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.subject = Some(first.to_string());
+        }
+    }
+
+    /// Whether `ty` names a type that does not exist. That was reported where
+    /// it is written, and nothing can be said about its values.
+    fn names_unknown_type(&self, ty: &Type) -> bool {
+        let mut missing = Vec::new();
+        self.collect_unknown_type_names(ty, &mut missing);
+        !missing.is_empty()
     }
 
     fn collect_unknown_type_names(&self, ty: &Type, missing: &mut Vec<String>) {
@@ -3780,29 +3933,6 @@ impl TypeChecker {
         }
     }
 
-    fn spelled_pattern(&self, pattern: &MatchPattern) -> MatchPattern {
-        match pattern {
-            MatchPattern::EnumVariant {
-                enum_name,
-                variant,
-                binding,
-            } => MatchPattern::EnumVariant {
-                enum_name: self.enum_spelling(enum_name).to_string(),
-                variant: variant.clone(),
-                binding: binding.clone(),
-            },
-            MatchPattern::Or(patterns) => MatchPattern::Or(
-                patterns
-                    .iter()
-                    .map(|pattern| self.spelled_pattern(pattern))
-                    .collect(),
-            ),
-            other => other.clone(),
-        }
-    }
-
-    /// A generic function is compiled again for each type it receives, so an
-    /// interface constraint asks for the fields and not for the same layout.
     /// What a value of the interface holds, whether or not the module imports
     /// it. Code that reads a member asks `interfaces` instead: a member is
     /// visible only where its type is imported.
@@ -3814,6 +3944,8 @@ impl TypeChecker {
         })
     }
 
+    /// A generic function is compiled again for each type it receives, so an
+    /// interface constraint asks for the fields and not for the same layout.
     fn satisfies_constraint(&self, constraint: &Type, actual: &Type) -> bool {
         if self.is_assignable(constraint, &ValueType::Known(actual.clone())) {
             return true;
@@ -3897,6 +4029,13 @@ impl TypeChecker {
                 || self.is_assignable(expected, &ValueType::Known(alias.clone())))
         {
             return true;
+        }
+        // What cannot be written through one name cannot be through the other.
+        if let (Type::Readonly(expected), ValueType::Known(Type::Readonly(actual))) =
+            (expected, actual)
+        {
+            return expected == actual
+                || self.is_assignable(expected, &ValueType::Known(actual.as_ref().clone()));
         }
         if matches!(expected, Type::Ref(_) | Type::MutRef(_)) {
             return is_assignable(expected, actual);
@@ -4040,16 +4179,34 @@ impl TypeChecker {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Known(actual_ty) => {
                     promise_payload(actual_ty).is_some_and(|actual_payload| {
-                        self.is_assignable(
-                            expected_payload,
-                            &ValueType::Known(actual_payload.clone()),
-                        )
+                        self.is_stored_alike(expected_payload, actual_payload)
+                            && self.is_assignable(
+                                expected_payload,
+                                &ValueType::Known(actual_payload.clone()),
+                            )
                     })
                 }
                 _ => false,
             };
         }
         is_assignable(expected, actual)
+    }
+
+    fn is_stored_alike(&self, left: &Type, right: &Type) -> bool {
+        is_stored_alike_with(left, right, &|name| {
+            let mut fields = self.interfaces.get(name)?.clone();
+            // A native struct keeps its declared order. A declaration of the
+            // program that only shares the name of one does not.
+            let is_native = crate::builtin_interfaces::builtin_interfaces()
+                .get(name)
+                .is_some_and(|native| *native == fields);
+            if !is_native {
+                crate::storage_layout::storage_order(&mut fields, &|name| {
+                    self.interfaces.get(name).map(Vec::as_slice)
+                });
+            }
+            Some(fields)
+        })
     }
 
     fn tuple_elements_assignable(&self, expected: &[Type], actual: &[Type]) -> bool {
@@ -4110,7 +4267,7 @@ impl TypeChecker {
         body: &[Stmt],
         closure_span: Span,
     ) -> HashSet<String> {
-        let mut names = closure_capture_names(params, body)
+        let mut names = closure_free_names(params, body)
             .into_iter()
             .filter(|name| {
                 self.lookup(name)
@@ -4139,6 +4296,45 @@ impl TypeChecker {
             }
         }
         names.into_iter().collect()
+    }
+
+    /// Reports a method that changes an array kept by an immutable binding,
+    /// however deep in its value the array is.
+    pub(super) fn refuse_change_through_immutable(&mut self, array: &Expr, method: &str) {
+        let mut root = array;
+        while let ExprKind::FieldAccess { object, .. } | ExprKind::IndexAccess { object, .. } =
+            root.kind()
+        {
+            root = object;
+        }
+        let ExprKind::Ident(name) = root.kind() else {
+            return;
+        };
+        let refused = self.lookup(name).is_some_and(|symbol| {
+            !symbol.mutable
+                && !matches!(&symbol.ty, ValueType::Known(ty)
+                    if matches!(ty, Type::Readonly(_))
+                        || is_mutex_guard_typed(ty)
+                        || is_rwlock_write_guard_typed(ty))
+        });
+        if !refused {
+            return;
+        }
+        let place = if std::ptr::eq(root, array) {
+            format!("on immutable array `{name}`")
+        } else {
+            format!("through immutable `{name}`")
+        };
+        let help = self.immutable_assignment_help(name);
+        self.error_at_with_help(
+            "E0384",
+            format!("cannot call mutating method `{method}` {place}"),
+            root.span,
+            help,
+        );
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.subject = Some(name.clone());
+        }
     }
 
     pub(super) fn immutable_assignment_message(&self, name: &str, message: String) -> String {
@@ -4225,6 +4421,39 @@ impl TypeChecker {
             .unwrap_or(false)
     }
 
+    /// An unknown field is said where its name is written, which ends the
+    /// access, and not over the whole chain that leads to it.
+    fn point_at_the_field(&mut self, before: usize, access: &Expr, field: &str) {
+        let span = access.span;
+        if span.is_dummy() || span.end - span.start <= field.len() {
+            return;
+        }
+        self.say_at_the_field(
+            before,
+            Span {
+                start: span.end - field.len(),
+                end: span.end,
+            },
+        );
+    }
+
+    fn say_at_the_field(&mut self, before: usize, span: Span) {
+        for diagnostic in &mut self.diagnostics[before..] {
+            if diagnostic.code == "E0609" {
+                diagnostic.span = Some(span);
+            }
+        }
+    }
+
+    fn fields_help<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+        let names = names.map(|name| format!("`{name}`")).collect::<Vec<_>>();
+        match names.len() {
+            0 => Vec::new(),
+            count if count > 12 => Vec::new(),
+            _ => vec![format!("the fields are {}", names.join(", "))],
+        }
+    }
+
     fn check_field_on_value(&mut self, object_ty: ValueType, field: &str) -> ValueType {
         let object_ty = match &object_ty {
             ValueType::Array(_) => match concrete_value_type(&object_ty) {
@@ -4237,6 +4466,11 @@ impl TypeChecker {
             && let Some(constraint) = self.type_param_constraint(name)
         {
             return self.check_field_on_value(ValueType::Known(constraint), field);
+        }
+        if let ValueType::Known(Type::Ref(inner) | Type::MutRef(inner)) = &object_ty
+            && matches!(inner.as_ref(), Type::Union(_))
+        {
+            return self.check_field_on_value(ValueType::Known((**inner).clone()), field);
         }
         if let ValueType::Known(Type::Readonly(inner)) = &object_ty {
             let field_ty = self.check_field_on_value(ValueType::Known((**inner).clone()), field);
@@ -4441,10 +4675,12 @@ impl TypeChecker {
             if let Some((_, field_ty)) = fields.iter().find(|(name, _)| name == field) {
                 return field_ty.clone();
             }
-            self.error(
+            let help = Self::fields_help(fields.iter().map(|(name, _)| name.as_str()));
+            self.error_with_help(
                 "E0609",
                 format!("no field `{field}` on object type"),
                 Some(field),
+                help,
             );
             return ValueType::Error;
         }
@@ -4456,10 +4692,12 @@ impl TypeChecker {
             {
                 return ValueType::Known(field_ty);
             }
-            self.error(
+            let help = Self::fields_help(fields.iter().map(|field| field.name.as_str()));
+            self.error_with_help(
                 "E0609",
                 format!("no field `{field}` on object type"),
                 Some(field),
+                help,
             );
             return ValueType::Error;
         }
@@ -4471,11 +4709,8 @@ impl TypeChecker {
             if let Some(underlying) = common_underlying_type(variants) {
                 return self.check_field_on_value(ValueType::Known(underlying), field);
             }
-            self.error(
-                "E0609",
-                format!("no common field `{field}` on every variant of union"),
-                Some(field),
-            );
+            let (message, help) = union_field_refusal(&resolved_variants, field, "union");
+            self.error_with_help("E0609", message, Some(field), help);
             return ValueType::Error;
         }
         if crate::test::is_chain_modifier(field)
@@ -4500,11 +4735,9 @@ impl TypeChecker {
                 if let Some(field_ty) = common_union_field_type(&resolved_variants, field) {
                     return ValueType::Known(field_ty);
                 }
-                self.error(
-                    "E0609",
-                    format!("no common field `{field}` on every variant of union `{name}`"),
-                    Some(field),
-                );
+                let (message, help) =
+                    union_field_refusal(&resolved_variants, field, &format!("union `{name}`"));
+                self.error_with_help("E0609", message, Some(field), help);
                 return ValueType::Error;
             }
             if let Some(field_ty) = self
@@ -4515,7 +4748,12 @@ impl TypeChecker {
             {
                 ValueType::Known(field_ty)
             } else {
-                let help = self.unimported_interface_help(&name);
+                let mut help = self.unimported_interface_help(&name);
+                if let Some(fields) = self.interfaces.get(&name) {
+                    help.extend(Self::fields_help(
+                        fields.iter().map(|field| field.name.as_str()),
+                    ));
+                }
                 self.error_with_help(
                     "E0609",
                     format!("no field `{field}` on type `{name}`"),
@@ -4527,10 +4765,12 @@ impl TypeChecker {
         } else if matches!(object_ty, ValueType::Error) {
             ValueType::Error
         } else {
-            self.error(
+            let help = self.missing_member_help(&object_ty, field);
+            self.error_with_help(
                 "E0609",
                 format!("cannot access field `{field}` on `{}`", object_ty.display()),
                 Some(field),
+                help,
             );
             ValueType::Error
         }
@@ -4606,25 +4846,41 @@ impl TypeChecker {
             );
         }
         if let Some(options) = args.get(1) {
-            let expected = Type::Named("FetchOptions".to_string());
-            let before = self.diagnostics.len();
-            let actual = self.check_expr_as(options, &expected);
-            let reported_specifically = self.diagnostics.len() > before;
-            if !reported_specifically && !self.is_assignable(&expected, &actual) {
-                self.error_at(
-                    "E0308",
-                    format!(
-                        "`fetch.{verb}` options expect `FetchOptions`, found `{}`",
-                        actual.display()
-                    ),
-                    options.span,
-                );
-            }
+            self.check_fetch_options(&format!("fetch.{verb}"), options);
         }
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Named("HttpClientResponse".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("HttpClientResponse".to_string())),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            }],
         })
+    }
+
+    fn check_fetch_options(&mut self, call: &str, options: &Expr) {
+        if !self.interfaces.contains_key("FetchOptions") {
+            self.error_at(
+                "E0412",
+                "cannot find type `FetchOptions` in this scope".to_string(),
+                options.span,
+            );
+            self.check_expr(options);
+            return;
+        }
+        let expected = Type::Named("FetchOptions".to_string());
+        let before = self.diagnostics.len();
+        let actual = self.check_expr_as(options, &expected);
+        let reported_specifically = self.diagnostics.len() > before;
+        if !reported_specifically && !self.is_assignable(&expected, &actual) {
+            self.error_at(
+                "E0308",
+                format!(
+                    "`{call}` options expect `FetchOptions`, found `{}`",
+                    actual.display()
+                ),
+                options.span,
+            );
+        }
     }
 
     fn check_fetch_stream(&mut self, args: &[Expr]) -> ValueType {
@@ -4654,24 +4910,14 @@ impl TypeChecker {
             );
         }
         if let Some(options) = args.get(1) {
-            let expected = Type::Named("FetchOptions".to_string());
-            let before = self.diagnostics.len();
-            let actual = self.check_expr_as(options, &expected);
-            let reported_specifically = self.diagnostics.len() > before;
-            if !reported_specifically && !self.is_assignable(&expected, &actual) {
-                self.error_at(
-                    "E0308",
-                    format!(
-                        "`fetch.stream` options expect `FetchOptions`, found `{}`",
-                        actual.display()
-                    ),
-                    options.span,
-                );
-            }
+            self.check_fetch_options("fetch.stream", options);
         }
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
-            args: vec![Type::Named("HttpClientStreamResponse".to_string())],
+            args: vec![Type::Result {
+                success: Box::new(Type::Named("HttpClientStreamResponse".to_string())),
+                error: Box::new(Type::Named("HttpError".to_string())),
+            }],
         })
     }
 
@@ -4868,6 +5114,13 @@ impl TypeChecker {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 
+    fn is_module_binding(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+            == Some(0)
+    }
+
     fn report_unused_imports(&mut self) {
         let unused = self
             .scopes
@@ -4905,8 +5158,11 @@ impl TypeChecker {
         self.joined_handle_names.push(HashMap::default());
         self.awaited_promise_names.push(HashMap::default());
         self.mutex_guard_names.push(HashSet::default());
+        self.signal_setters.push(HashSet::default());
+        self.local_functions.push(HashMap::default());
         self.http_routes.push(Vec::new());
         self.finalizer_scopes.push(Vec::new());
+        self.restored_types.push(Vec::new());
     }
 
     fn path_is_narrowed(&self, path: &str) -> bool {
@@ -4930,6 +5186,11 @@ impl TypeChecker {
 
     fn pop_scope(&mut self) {
         self.narrowed_paths.pop();
+        for (scope, name, previous) in self.restored_types.pop().into_iter().flatten().rev() {
+            if let Some(symbol) = self.scopes[scope].get_mut(&name) {
+                (symbol.ty, symbol.narrowed) = previous;
+            }
+        }
         debug_assert_eq!(self.finalizer_scopes.len(), self.scopes.len());
         debug_assert_eq!(self.constant_integers.len(), self.scopes.len());
         let finalizers = self
@@ -4951,6 +5212,8 @@ impl TypeChecker {
         self.joined_handle_names.pop();
         self.awaited_promise_names.pop();
         self.mutex_guard_names.pop();
+        self.signal_setters.pop();
+        self.local_functions.pop();
         self.http_routes.pop();
     }
 
@@ -5008,6 +5271,15 @@ impl TypeChecker {
         }
     }
 
+    fn is_signal_setter(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .zip(&self.signal_setters)
+            .rev()
+            .find(|(scope, _)| scope.contains_key(name))
+            .is_some_and(|(_, setters)| setters.contains(name))
+    }
+
     fn live_mutex_guard_name(&self) -> Option<&str> {
         self.mutex_guard_names
             .iter()
@@ -5024,251 +5296,30 @@ impl TypeChecker {
             .copied()
     }
 
-    fn declare_match_bindings(
+    /// Declares what a pattern inside another one binds. A name for the whole
+    /// subject stands for the value that is present, and `_` covers the rest; a
+    /// name for a part gets the part as it is, which may have no value.
+    fn declare_part_bindings(
         &mut self,
         pattern: &MatchPattern,
-        subject_ty: &ValueType,
+        part_ty: &ValueType,
         arm_index: usize,
     ) {
-        let resolved_ty = match subject_ty {
-            ValueType::Known(Type::Optional(inner)) => ValueType::Known(inner.as_ref().clone()),
-            ValueType::Known(Type::Union(variants)) => ValueType::Union(
-                variants
-                    .iter()
-                    .map(|t| match self.resolve_object_type(t) {
-                        Some(fields) => ValueType::Object(fields),
-                        None => ValueType::Known(t.clone()),
-                    })
-                    .collect(),
-            ),
-            ValueType::Known(Type::Result { success, error }) => {
-                let variant = match pattern {
-                    MatchPattern::ResultVariant { success: true, .. } => success,
-                    MatchPattern::ResultVariant { success: false, .. } => error,
-                    _ if arm_index == 0 => success,
-                    _ => error,
-                };
-                if crate::native_handles::is_handle_type(variant) {
-                    ValueType::Known((**variant).clone())
-                } else {
-                    match variant.as_ref() {
-                        Type::Named(name) if self.interfaces.contains_key(name) => {
-                            ValueType::Known((**variant).clone())
-                        }
-                        _ => match self.resolve_object_type(variant) {
-                            Some(fields) => ValueType::Object(fields),
-                            None => ValueType::Known((**variant).clone()),
-                        },
-                    }
-                }
-            }
-            ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
-                Some(Type::Union(variants)) => ValueType::Union(
-                    variants
-                        .iter()
-                        .map(|t| match self.resolve_object_type(t) {
-                            Some(fields) => ValueType::Object(fields),
-                            None => ValueType::Known(t.clone()),
-                        })
-                        .collect(),
-                ),
-                _ => subject_ty.clone(),
-            },
-            _ => subject_ty.clone(),
+        let MatchPattern::Binding(name) = pattern else {
+            self.declare_match_bindings(pattern, part_ty, arm_index);
+            return;
         };
-        match pattern {
-            MatchPattern::Binding(name) => {
-                self.declare(
-                    name,
-                    Symbol {
-                        ty: resolved_ty.clone(),
-                        mutable: false,
-                        kind: SymbolKind::Variable,
-                        used: false,
-                        array_len: None,
-                    },
-                );
-            }
-            MatchPattern::ResultVariant {
-                binding: Some(name),
-                ..
-            } => {
-                self.declare(
-                    name,
-                    Symbol {
-                        ty: resolved_ty.clone(),
-                        mutable: false,
-                        kind: SymbolKind::Variable,
-                        used: false,
-                        array_len: None,
-                    },
-                );
-            }
-            MatchPattern::Object(fields) => match &resolved_ty {
-                ValueType::Object(obj_fields) => {
-                    for field in fields {
-                        if let Some(binding) = &field.binding
-                            && let Some((_, field_ty)) =
-                                obj_fields.iter().find(|(k, _)| k == &field.key)
-                        {
-                            self.declare(
-                                binding,
-                                Symbol {
-                                    ty: field_ty.clone(),
-                                    mutable: false,
-                                    kind: SymbolKind::Variable,
-                                    used: false,
-                                    array_len: None,
-                                },
-                            );
-                        }
-                    }
-                }
-                ValueType::Union(variants) => {
-                    let matched_variant = variants.iter().find(|variant| {
-                        if let ValueType::Object(variant_fields) = variant {
-                            fields.iter().all(|field| {
-                                if let Some(lit) = &field.literal {
-                                    variant_fields.iter().any(|(k, v)| {
-                                        k == &field.key
-                                            && match (v, lit) {
-                                                (
-                                                    ValueType::Known(Type::Str),
-                                                    Expr {
-                                                        kind: ExprKind::StrLit(_),
-                                                        ..
-                                                    },
-                                                ) => true,
-                                                _ => true,
-                                            }
-                                    })
-                                } else {
-                                    variant_fields.iter().any(|(k, _)| k == &field.key)
-                                }
-                            })
-                        } else {
-                            false
-                        }
-                    });
-                    if let Some(ValueType::Object(variant_fields)) = matched_variant {
-                        for field in fields {
-                            if let Some(binding) = &field.binding
-                                && let Some((_, field_ty)) =
-                                    variant_fields.iter().find(|(k, _)| k == &field.key)
-                            {
-                                self.declare(
-                                    binding,
-                                    Symbol {
-                                        ty: field_ty.clone(),
-                                        mutable: false,
-                                        kind: SymbolKind::Variable,
-                                        used: false,
-                                        array_len: None,
-                                    },
-                                );
-                            }
-                        }
-                    } else {
-                        for field in fields {
-                            if let Some(binding) = &field.binding {
-                                for variant in variants {
-                                    if let ValueType::Object(vf) = variant
-                                        && let Some((_, field_ty)) =
-                                            vf.iter().find(|(k, _)| k == &field.key)
-                                    {
-                                        self.declare(
-                                            binding,
-                                            Symbol {
-                                                ty: field_ty.clone(),
-                                                mutable: false,
-                                                kind: SymbolKind::Variable,
-                                                used: false,
-                                                array_len: None,
-                                            },
-                                        );
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
+        self.declare(
+            name,
+            Symbol {
+                ty: part_ty.clone(),
+                mutable: false,
+                kind: SymbolKind::Variable,
+                used: false,
+                array_len: None,
+                narrowed: None,
             },
-            MatchPattern::EnumVariant {
-                enum_name,
-                variant,
-                binding: Some(binding),
-            } => {
-                let payload_ty = self
-                    .enums
-                    .get(enum_name)
-                    .and_then(|enum_info| {
-                        enum_info
-                            .members
-                            .iter()
-                            .position(|(name, _)| name == variant)
-                            .map(|index| match &enum_info.member_kinds[index] {
-                                EnumPayload::Unit => ValueType::Known(Type::Void),
-                                EnumPayload::Tuple(types) if types.len() == 1 => {
-                                    ValueType::Known(types[0].clone())
-                                }
-                                EnumPayload::Tuple(types) => {
-                                    ValueType::Known(Type::Tuple(types.clone()))
-                                }
-                                EnumPayload::Struct(fields) => ValueType::Object(
-                                    fields
-                                        .iter()
-                                        .map(|field| {
-                                            (
-                                                field.name.clone(),
-                                                ValueType::Known(field_value_type(field)),
-                                            )
-                                        })
-                                        .collect(),
-                                ),
-                            })
-                    })
-                    .unwrap_or_else(|| resolved_ty.clone());
-                self.declare_match_bindings(binding, &payload_ty, arm_index);
-            }
-            MatchPattern::Tuple(elements) => match &resolved_ty {
-                ValueType::Known(Type::Tuple(element_types))
-                    if element_types.len() == elements.len() =>
-                {
-                    for (element, ty) in elements.iter().zip(element_types.iter()) {
-                        self.declare_match_bindings(
-                            element,
-                            &ValueType::Known(ty.clone()),
-                            arm_index,
-                        );
-                    }
-                }
-                _ => {
-                    for element in elements {
-                        self.declare_match_bindings(element, &resolved_ty, arm_index);
-                    }
-                }
-            },
-            MatchPattern::Array { elements, .. } => {
-                let ValueType::Known(subject) = &resolved_ty else {
-                    return;
-                };
-                let Type::Array(element) = transparent_type(subject) else {
-                    return;
-                };
-                let element_ty = element.as_ref().clone();
-                for element in elements {
-                    let binding_ty = if element.is_rest() {
-                        ValueType::Known(Type::Array(Box::new(element_ty.clone())))
-                    } else {
-                        ValueType::Known(element_ty.clone())
-                    };
-                    self.declare_match_bindings(&element.pattern, &binding_ty, arm_index);
-                }
-            }
-            _ => {}
-        }
+        );
     }
 
     fn resolve_object_type(&self, ty: &Type) -> Option<Vec<(String, ValueType)>> {
@@ -5286,235 +5337,6 @@ impl TypeChecker {
                     .collect()
             }),
             _ => None,
-        }
-    }
-
-    fn check_match_pattern_support(
-        &mut self,
-        pattern: &MatchPattern,
-        subject_ty: &ValueType,
-        pattern_span: Span,
-    ) {
-        match pattern {
-            MatchPattern::Array { elements, span } => {
-                let ValueType::Known(subject) = subject_ty else {
-                    return;
-                };
-                let Type::Array(element_ty) = transparent_type(subject) else {
-                    self.error_at(
-                        "E0529",
-                        format!(
-                            "array match patterns require an array subject, found `{}`",
-                            subject_ty.display()
-                        ),
-                        *span,
-                    );
-                    return;
-                };
-                for element in elements {
-                    if element.is_rest() {
-                        if !matches!(
-                            element.pattern,
-                            MatchPattern::Binding(_) | MatchPattern::Wildcard
-                        ) {
-                            self.error_at(
-                                "E0793",
-                                "an array rest pattern must bind an identifier or use `_`"
-                                    .to_string(),
-                                element.span,
-                            );
-                        }
-                        continue;
-                    }
-                    match &element.pattern {
-                        MatchPattern::Binding(_) | MatchPattern::Wildcard => {}
-                        MatchPattern::Lit(literal) => {
-                            let actual = self.check_expr(literal);
-                            if !self.is_assignable(element_ty, &actual) {
-                                self.error_at(
-                                    "E0308",
-                                    format!(
-                                        "array pattern element must be `{element_ty}`, found `{}`",
-                                        actual.display()
-                                    ),
-                                    literal.span,
-                                );
-                            }
-                        }
-                        _ => self.error_at(
-                            "E0658",
-                            "nested array match patterns are not supported yet".to_string(),
-                            element.span,
-                        ),
-                    }
-                }
-            }
-            MatchPattern::Or(patterns) => {
-                if patterns.iter().any(match_pattern_has_bindings) {
-                    self.error_at(
-                        "E0658",
-                        "OR-pattern alternatives cannot introduce bindings yet".to_string(),
-                        pattern_span,
-                    );
-                } else {
-                    for alternative in patterns {
-                        self.check_match_pattern_support(alternative, subject_ty, pattern_span);
-                    }
-                }
-            }
-            MatchPattern::Object(fields) => {
-                for field in fields {
-                    if let Some(literal) = &field.literal
-                        && let ExprKind::ArrayLit(_) = literal.kind()
-                    {
-                        self.error(
-                            "E0658",
-                            "match array patterns are not supported yet".to_string(),
-                            None,
-                        );
-                    }
-                }
-            }
-            MatchPattern::Range {
-                start,
-                end,
-                inclusive,
-            } => {
-                let subject = subject_ty.clone();
-                let bound_ty = |this: &mut Self, bound: &Expr| -> ValueType {
-                    let actual = this.check_expr(bound);
-                    if !is_numeric(&actual) {
-                        this.error_at(
-                            "E0308",
-                            format!(
-                                "range pattern bound must be numeric, found `{}`",
-                                actual.display()
-                            ),
-                            bound.span,
-                        );
-                    } else if let ValueType::Known(expected) = &subject
-                        && !this.is_assignable(expected, &actual)
-                    {
-                        this.error_at(
-                            "E0308",
-                            format!(
-                                "range pattern bound must be `{expected}`, found `{}`",
-                                actual.display()
-                            ),
-                            bound.span,
-                        );
-                    }
-                    actual
-                };
-                let start_ty = start.as_ref().map(|bound| bound_ty(self, bound));
-                let end_ty = end.as_ref().map(|bound| bound_ty(self, bound));
-                if let (Some(start), Some(end)) = (start, end)
-                    && let (Some(start_value), Some(end_value)) =
-                        (numeric_literal_value(start), numeric_literal_value(end))
-                {
-                    let empty = if *inclusive {
-                        start_value > end_value
-                    } else {
-                        start_value >= end_value
-                    };
-                    if empty {
-                        self.warning_at(
-                            "W0003",
-                            "range pattern is empty or inverted: the start is not before the end"
-                                .to_string(),
-                            start.span,
-                        );
-                    }
-                }
-                let _ = (start_ty, end_ty);
-            }
-            MatchPattern::ResultVariant { .. } => {
-                if !matches!(subject_ty, ValueType::Known(Type::Result { .. })) {
-                    self.error(
-                        "E3073",
-                        "`Ok(...)` and `Err(...)` patterns require a `Result` subject".to_string(),
-                        None,
-                    );
-                }
-            }
-            MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
-            MatchPattern::Tuple(elements) => {
-                for element in elements {
-                    self.check_match_pattern_support(element, subject_ty, pattern_span);
-                }
-            }
-            MatchPattern::EnumVariant {
-                enum_name,
-                variant,
-                binding,
-            } => {
-                if let Some(enum_info) = self.enums.get(enum_name)
-                    && let Some(member_idx) = enum_info
-                        .members
-                        .iter()
-                        .position(|(name, _)| name == variant)
-                    && let Some(binding) = binding
-                {
-                    match (&enum_info.member_kinds[member_idx], binding.as_ref()) {
-                        (EnumPayload::Tuple(payload_types), MatchPattern::Tuple(elements)) => {
-                            if payload_types.len() != elements.len() {
-                                self.error_at_with_help(
-                                    "E3292",
-                                    format!(
-                                        "variant `{}.{}` expects {} field(s), but {} were given",
-                                        enum_name,
-                                        variant,
-                                        payload_types.len(),
-                                        elements.len()
-                                    ),
-                                    pattern_span,
-                                    vec![format!(
-                                        "bind every field, as in `{}.{}({})`",
-                                        enum_name,
-                                        variant,
-                                        enum_payload_binding_list(payload_types.len())
-                                    )],
-                                );
-                            }
-                        }
-                        (EnumPayload::Tuple(payload_types), MatchPattern::Binding(_))
-                            if payload_types.len() > 1 =>
-                        {
-                            self.error_at_with_help(
-                                "E3292",
-                                format!(
-                                    "variant `{}.{}` expects {} field(s), but 1 was given",
-                                    enum_name,
-                                    variant,
-                                    payload_types.len()
-                                ),
-                                pattern_span,
-                                vec![format!(
-                                    "bind every field, as in `{}.{}({})`",
-                                    enum_name,
-                                    variant,
-                                    enum_payload_binding_list(payload_types.len())
-                                )],
-                            );
-                        }
-                        (EnumPayload::Tuple(payload_types), _) if !payload_types.is_empty() => {}
-                        (EnumPayload::Unit, _) => {
-                            self.error_at_with_help(
-                                        "E3292",
-                                        format!(
-                                            "variant `{enum_name}.{variant}` has no payload, but a binding was given"
-                                        ),
-                                        pattern_span,
-                                        vec![format!(
-                                            "drop the binding and write `{}.{}`",
-                                            enum_name, variant
-                                        )],
-                                    );
-                        }
-                        _ => {}
-                    }
-                }
-            }
         }
     }
 
@@ -5728,6 +5550,15 @@ impl TypeChecker {
 
     fn error(&mut self, code: &'static str, message: String, subject: Option<&str>) {
         let span = self.current_span();
+        // A type that never ends is one mistake, however many times it is named.
+        if code == "E3206"
+            && self
+                .diagnostics
+                .iter()
+                .any(|known| known.message == message)
+        {
+            return;
+        }
         let help = default_help(code, &message);
         self.diagnostics.push(CheckDiagnostic {
             code,

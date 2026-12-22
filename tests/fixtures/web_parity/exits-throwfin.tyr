@@ -1,0 +1,26 @@
+interface E {
+    message: string;
+}
+
+function f(n: i32): void throws E {
+    let s: string = `a${n}`;
+
+    try {
+        const e: E = { message: s };
+        throw e;
+    } catch (q: E) {
+        const z: E = { message: q.message + "!" };
+        throw z;
+    } finally {
+        s = "new";
+        print(s);
+    }
+}
+
+function main(): void {
+    try {
+        f(1);
+    } catch (e: E) {
+        print(e.message);
+    }
+}

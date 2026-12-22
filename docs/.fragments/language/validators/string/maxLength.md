@@ -1,21 +1,21 @@
 ```tyrus
 interface Example {
-    @maxLength(50)
+    @maxLength(20)
     displayName: string;
 }
 
-const valid: Example = { displayName: "A".repeat(10) };
+const valid: Example = { displayName: "Ada Lovelace" };
 ```
 
 ::: danger error
 ```tyrus
-const invalid: Example = { displayName: "A".repeat(51) }; // [!code error]
+const invalid: Example = { displayName: "Augusta Ada King, Countess of Lovelace" }; // [!code error]
 ```
 
 ```text
-error[unhandled-throw]: validation of field `displayName` may throw `ValidationError`; catch it or add `throws ValidationError` to the enclosing function
+error[E3165]: `@maxLength(20)` failed for `displayName`: value must contain at most 20 characters
 at /src/main.tyr:6:41
-const invalid: Example = { displayName: "A".repeat(51) };
-                                        ^^^^^^^^^^^^^^
+const invalid: Example = { displayName: "Augusta Ada King, Countess of Lovelace" };
+                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 :::

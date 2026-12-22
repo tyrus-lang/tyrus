@@ -157,8 +157,8 @@ fn a_protect_export_is_refused_from_a_sibling_folder() {
         "the importing file must be cited: {error}"
     );
     assert!(
-        error.contains("note:") && error.contains("subfolders"),
-        "the note must explain the rule: {error}"
+        error.contains("limits it to") && error.contains("subfolders"),
+        "the message must explain the rule: {error}"
     );
     assert!(
         error.contains("help:") && error.contains("drop `protect`"),

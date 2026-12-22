@@ -1,0 +1,21 @@
+interface P {
+    name?: string;
+    tags?: string[];
+}
+
+const f = (p: P): string => {
+    if (p.name && p.tags && p.tags.length > 0) {
+        return p.name + p.tags[0];
+    }
+
+    return p.name ? p.name : "anon";
+};
+
+function main(): void {
+    print(f({
+        name: "a" + "b",
+        tags: ["c" + "d"],
+    }));
+    print(f({ name: "z" + "z" }));
+    print(f({ }));
+}

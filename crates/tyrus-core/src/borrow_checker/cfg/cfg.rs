@@ -1,4 +1,4 @@
-use super::liveness::{closure_capture_names, defined_names};
+use super::liveness::defined_names;
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 use crate::mentions::mention_expr;
@@ -446,6 +446,7 @@ impl CfgBuilder {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 let mut arm_entries = Vec::new();
                 for arm in arms {
@@ -603,7 +604,7 @@ fn collect_expr_carriers(target: &str, expr: &Expr, carriers: &mut Vec<(String, 
             carriers.push((target.to_string(), src.clone()));
         }
         ExprKind::ArrowFn { params, body, .. } => {
-            let captured = closure_capture_names(params, body);
+            let captured = crate::free_names::closure_free_names(params, body);
             for cap in captured {
                 carriers.push((target.to_string(), cap));
             }

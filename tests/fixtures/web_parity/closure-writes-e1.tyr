@@ -1,0 +1,9 @@
+function main(): void {
+    const s = ["m".repeat(9)];
+    const f = (): void => {
+        const q = s;
+        print(q);
+    };
+    f();
+    f();
+}

@@ -15,5 +15,6 @@ error[E0369]: operator `+` cannot be applied to `f64` and `integer literal`
 at /src/main.tyr:2:52
 const allNormal: boolean = temperatures.every(t => t + 1);
                                                    ^^^^^
+help: a `f64` is combined with floating-point literals: write `1.0`, not `1`
 ```
 :::

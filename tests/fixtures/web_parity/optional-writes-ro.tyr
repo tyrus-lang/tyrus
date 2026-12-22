@@ -1,0 +1,18 @@
+interface P {
+    name: string;
+}
+
+const f = (n: &P?): string => {
+    return n?.name ?? "-";
+};
+
+const h = (n: &string?): string => {
+    return n ?? "-";
+};
+
+function main(): void {
+    let p: P? = { name: "a" + "b" };
+    print(f(&p));
+    const s: string? = "x" + "y";
+    print(h(&s));
+}

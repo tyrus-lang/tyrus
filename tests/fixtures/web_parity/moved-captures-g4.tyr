@@ -1,0 +1,13 @@
+function mk(): () => string {
+    const s = "m".repeat(9);
+    return () => {
+        const q = s;
+        return q;
+    };
+}
+
+function main(): void {
+    const f = mk();
+    print(f());
+    print(f());
+}

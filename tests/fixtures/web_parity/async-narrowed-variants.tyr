@@ -1,0 +1,42 @@
+interface A {
+    kind: "a";
+    n: i32;
+}
+
+interface B {
+    kind: "b";
+    t: string;
+}
+
+const sleep = async (ms: i32): Promise<string> => {
+    return `${ms}` + "s";
+};
+
+const f = async (v: A | B, k?: string): Promise<string> => {
+    if (v.kind === "b" && k) {
+        await sleep(1);
+        print(v.t, k);
+        const w = await sleep(2);
+        return v.t + k + w;
+    }
+
+    if (v.kind === "a") {
+        await sleep(4);
+        return `${v.n}`;
+    }
+
+    await sleep(1);
+    return v.t;
+};
+
+async function main(): Promise<void> {
+    print(await f({ kind: "a", n: 3 }));
+    print(await f({
+        kind: "b",
+        t: "a" + "b",
+    }, "c" + "d"));
+    print(await f({
+        kind: "b",
+        t: "a" + "b",
+    }));
+}

@@ -434,7 +434,7 @@ fn rejects_unterminated_multiline_string() {
 
 #[test]
 fn text_outside_the_language_becomes_one_unrecognized_token_per_run() {
-    let source = "<p>Olá 🇧🇷 € #</p>";
+    let source = "Olá 🇧🇷 € #";
     let tokens = crate::lexer::lex_spanned(source).expect("JSX text must lex");
     let unrecognized = tokens
         .iter()
@@ -450,6 +450,20 @@ fn text_outside_the_language_becomes_one_unrecognized_token_per_run() {
 }
 
 #[test]
+fn the_text_of_an_element_is_one_token() {
+    let source = "const a = <p>Olá 🇧🇷 € # don't</p>;";
+    let tokens = crate::lexer::lex_spanned(source).expect("JSX text must lex");
+    let text = tokens
+        .iter()
+        .filter_map(|(token, range)| match token {
+            Token::Unrecognized(text) => Some((text.as_str(), &source[range.clone()])),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(text, vec![("Olá 🇧🇷 € # don't", "Olá 🇧🇷 € # don't")]);
+}
+
+#[test]
 fn an_unterminated_string_stays_a_lex_error() {
     for source in [r#"let s = "abc"#, "let s = 'abc", "let t = `hi ${na"] {
         assert!(
@@ -457,4 +471,38 @@ fn an_unterminated_string_stays_a_lex_error() {
             "`{source}` must not lex"
         );
     }
+}
+
+#[test]
+fn a_quote_inside_a_regex_or_a_text_block_opens_no_string() {
+    for (source, after) in [
+        (r#"f(/x"y/i); let n = 1;"#, "f ( RegexLit ) ; let n = 1 ;"),
+        (r"f(/it's/); let n = 1;", "f ( RegexLit ) ; let n = 1 ;"),
+        (
+            "f(\"\"\"it's \"a\" `b\"\"\"); let n = 1;",
+            "f ( StringLit ) ; let n = 1 ;",
+        ),
+    ] {
+        let written = crate::lexer::lex_spanned(source)
+            .unwrap()
+            .into_iter()
+            .map(|(token, range)| match token {
+                Token::RegexLit(_) => "RegexLit".to_string(),
+                Token::StringLit(_) => "StringLit".to_string(),
+                _ => source[range].to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(written, after, "{source}");
+    }
+}
+
+#[test]
+fn a_long_whole_float_is_accepted_when_it_is_exact() {
+    let source = "9007199254740991.0 9007199254740993.0";
+    let tokens = crate::lexer::lex_spanned(source).unwrap();
+    assert!(
+        matches!(&tokens[0].0, Token::FloatLit(value) if value.value() == 9_007_199_254_740_991.0)
+    );
+    assert_eq!(tokens[1].0, Token::FloatOverflowLit);
 }

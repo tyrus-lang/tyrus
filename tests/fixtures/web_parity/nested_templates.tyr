@@ -1,0 +1,10 @@
+function shout(text: string): string {
+    return text + "!";
+}
+
+function main(): void {
+    const count = 2;
+    print(`a${shout(`b-${count}`)}`);
+    print(`${count > 1 ? `big ${`in ${count}`}` : "x"} }`);
+    print(`q ${"`"} ${shout("}")} \` ${count}`);
+}

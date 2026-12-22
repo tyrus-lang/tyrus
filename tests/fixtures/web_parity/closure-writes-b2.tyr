@@ -1,0 +1,13 @@
+function make(p: string): (() => string)[] {
+    return [1, 2].map((x) => {
+        return () => {
+            return `${p}${x}`;
+        };
+    });
+}
+
+function main(): void {
+    for (const f of make("r".repeat(20))) {
+        print(f());
+    }
+}

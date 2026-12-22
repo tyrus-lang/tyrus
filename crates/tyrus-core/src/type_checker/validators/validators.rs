@@ -161,7 +161,11 @@ impl TypeChecker {
 
     pub(super) fn validate_field_decorators(&mut self, fields: &[Field]) {
         for field in fields {
-            self.validate_decorators_for_target(&field.name, &field.decorators, &field.ty);
+            self.validate_decorators_for_target(
+                &field.name,
+                &field.decorators,
+                &field_value_type(field),
+            );
         }
     }
 
@@ -174,7 +178,7 @@ impl TypeChecker {
                 .copied()
                 .unwrap_or("parameter")
                 .to_string();
-            self.validate_decorators_for_target(&name, &param.decorators, &param.ty);
+            self.validate_decorators_for_target(&name, &param.decorators, &param.received_type());
         }
     }
 

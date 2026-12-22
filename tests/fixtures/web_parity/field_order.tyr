@@ -1,0 +1,10 @@
+interface C { host: string; port: i32; alpha: boolean; zed: f64; }
+const c: C = { host: "h", port: 1, alpha: true, zed: 1.5 };
+interface N { zoo: i32; abc: i32; in1: C; }
+export const run = (): void => {
+  for (const key in c) { print(key); }
+  print(c.toJson());
+  const n: N = { zoo: 1, abc: 2, in1: { host: "h", port: 1, alpha: true, zed: 1.5 } };
+  print(n.toJson());
+  print(n.toJson({ pretty: true }));
+};

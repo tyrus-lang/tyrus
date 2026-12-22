@@ -13,7 +13,7 @@ const invalid: Example = { firstName: "" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@notEmpty()` failed for `firstName`: value must not be empty
+error[E3165]: `@notEmpty()` failed for `firstName`: value must not be empty
 at /src/main.tyr:6:39
 const invalid: Example = { firstName: "" };
                                       ^^

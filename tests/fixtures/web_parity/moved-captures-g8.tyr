@@ -1,0 +1,8 @@
+function main(): void {
+    const s = ["m".repeat(9)];
+    let o: string[][] = [];
+    [1, 2].forEach((x) => {
+        o.push(s);
+    });
+    print(o);
+}

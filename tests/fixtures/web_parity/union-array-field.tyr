@@ -1,0 +1,31 @@
+interface A {
+    kind: "a";
+    xs: string[];
+}
+
+interface B {
+    kind: "b";
+    xs: string[];
+}
+
+const f = (v: A | B): void => {
+    print(v.kind, v.xs.length, v.xs);
+    const k = v.xs;
+    print(k.map((s: string): string => {
+        return s + "!";
+    }));
+};
+
+function main(): void {
+    f({
+        kind: "a",
+        xs: ["a" + "b"],
+    });
+    f({
+        kind: "b",
+        xs: [
+            "c" + "d",
+            "e",
+        ],
+    });
+}

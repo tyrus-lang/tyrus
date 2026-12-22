@@ -1,6 +1,18 @@
 use super::*;
 
 impl TypeChecker {
+    /// Checks a loop body, which starts each time with `cond` holding.
+    fn check_body_while(&mut self, cond: &Expr, body: &[Stmt]) {
+        self.control_stack.push(ControlContext::Loop);
+        self.branch_depth += 1;
+        self.push_scope();
+        self.narrow_by_condition(cond, true, Self::narrow_in_scope);
+        self.check_block(body);
+        self.pop_scope();
+        self.branch_depth -= 1;
+        self.control_stack.pop();
+    }
+
     pub(super) fn check_loop_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::While { cond, body } => {
@@ -9,11 +21,7 @@ impl TypeChecker {
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "while condition");
                 }
-                self.control_stack.push(ControlContext::Loop);
-                self.branch_depth += 1;
-                self.check_block(body);
-                self.branch_depth -= 1;
-                self.control_stack.pop();
+                self.check_body_while(cond, body);
                 self.check_busy_wait_loop(cond, body, statement.span);
             }
             StmtKind::DoWhile { body, cond } => {
@@ -45,11 +53,7 @@ impl TypeChecker {
                     self.require_bool(&condition, "for condition");
                 }
                 self.check_stmt(update);
-                self.control_stack.push(ControlContext::Loop);
-                self.branch_depth += 1;
-                self.check_block(body);
-                self.branch_depth -= 1;
-                self.control_stack.pop();
+                self.check_body_while(cond, body);
                 self.pop_scope();
             }
             StmtKind::ForOf {
@@ -105,6 +109,15 @@ impl TypeChecker {
                 };
 
                 let Some(element_ty) = element_ty else {
+                    if matches!(iterable_ty, ValueType::Array(_)) {
+                        self.error_at_with_help(
+                            "E0310",
+                            "cannot infer the type of the elements of this array".to_string(),
+                            iterable.span,
+                            vec!["bind the array to a name with a type, as in `const items: Item[] = [...]`, and iterate over that name".to_string()],
+                        );
+                        return;
+                    }
                     self.error(
                         "E0308",
                         format!(
@@ -126,6 +139,7 @@ impl TypeChecker {
                         kind: SymbolKind::Variable,
                         used: false,
                         array_len: None,
+                        narrowed: None,
                     },
                 );
                 self.control_stack.push(ControlContext::Loop);
@@ -163,6 +177,7 @@ impl TypeChecker {
                         kind: SymbolKind::Variable,
                         used: false,
                         array_len: None,
+                        narrowed: None,
                     },
                 );
                 self.control_stack.push(ControlContext::Loop);

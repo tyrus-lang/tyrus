@@ -1,0 +1,14 @@
+function main(): void {
+    const s: string = "Olá, mundo 🌍 fim";
+    print(s.length, s.toUpperCase(), s.slice(0, 3), s.indexOf("mundo"));
+    print(s.includes("fim"), s.startsWith("Ol"), s.endsWith("m"));
+    print(s.split(" ").length, s.split(" ").join("|"));
+    print(
+        "  x ".trim() + "|",
+        "ab".repeat(3),
+        "abc".padStart(6, "*"),
+        "abc".padEnd(5, "-"),
+    );
+    print("a-b-c".replace("-", "+"));
+    print("abc".charAt(1));
+}

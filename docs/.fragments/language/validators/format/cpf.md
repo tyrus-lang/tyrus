@@ -13,7 +13,7 @@ const invalid: Example = { taxId: "12345678901" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@cpf()` failed for `taxId`: value must be a valid Brazilian CPF
+error[E3165]: `@cpf()` failed for `taxId`: value must be a valid Brazilian CPF
 at /src/main.tyr:6:35
 const invalid: Example = { taxId: "12345678901" };
                                   ^^^^^^^^^^^^^

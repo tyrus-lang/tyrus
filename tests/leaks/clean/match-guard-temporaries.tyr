@@ -1,0 +1,11 @@
+// A guard makes text of its own and reads the bindings of its pattern.
+interface P { name: string; tags: string[]; }
+function mk(n: usize): P { return { name: "n".repeat(n), tags: ["a".repeat(n)] }; }
+function f(n: usize): string {
+    match (mk(n)) {
+        ({ name: "nn", tags }) if (tags.length === 1) => { return tags[0].toUpperCase(); }
+        ({ name, tags }) if (name.toUpperCase() === "NNN") => { return `${name}${tags.length}`; }
+        ({ name }) => { return name; }
+    }
+}
+function main(): void { print(f(1), f(2), f(3)); }

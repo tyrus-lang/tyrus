@@ -1,0 +1,22 @@
+enum Sh {
+    Rect(f64, f64),
+    Nil,
+}
+
+function f(s: Sh): string {
+    match (s) {
+        Sh.Rect(w, h) if (h === 2.0) => {
+            return `two${w}`;
+        }
+        Sh.Rect(_, h) => {
+            return `h${h}`;
+        }
+        _ => {
+            return "r";
+        }
+    }
+}
+
+function main(): void {
+    print(f(Sh.Rect(3.0, 2.0)), f(Sh.Rect(3.0, 4.0)), f(Sh.Nil));
+}

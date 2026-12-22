@@ -9,14 +9,30 @@ pub struct Comment {
     pub is_doc: bool,
 }
 
+/// Every comment of `source`. What the lexer reads as a token is skipped whole,
+/// so an apostrophe in the text of an element does not open a string that hides
+/// the comments after it.
 pub fn extract_comments(source: &str) -> Vec<Comment> {
     let mut comments = Vec::new();
     let bytes = source.as_bytes();
     let mut i = 0;
     let mut line = 0;
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok();
+    let lexed = tokens.is_some();
+    let mut tokens = tokens
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, range)| range)
+        .peekable();
 
     while i < source.len() {
-        if matches!(bytes[i], b'\'' | b'"' | b'`') {
+        if let Some(token) = tokens.next_if(|token| token.start <= i) {
+            let end = token.end.max(i);
+            line += bytes[i..end].iter().filter(|&&byte| byte == b'\n').count();
+            i = end;
+            continue;
+        }
+        if !lexed && matches!(bytes[i], b'\'' | b'"' | b'`') {
             let quote = bytes[i];
             let start = i;
             i += 1;

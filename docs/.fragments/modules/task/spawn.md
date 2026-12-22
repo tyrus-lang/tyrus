@@ -3,12 +3,8 @@ import { NetError, resolve } from "tyrus:net";
 import { spawn } from "tyrus:task";
 
 async function lookup(host: string): Promise<string[]> {
-    try {
-        const addresses: string[] = await resolve(host, 2_000);
-        return addresses;
-    } catch (error: NetError) {
-        return [];
-    }
+    const addresses = await resolve(host, 2_000) onfail { return []; };
+    return addresses;
 }
 
 async function main(): Promise<void> {
@@ -27,7 +23,7 @@ async function main(): Promise<void> {
     const exampleAddresses: string[] = await first.join();
     const localAddresses: string[] = await second.join();
 
-    print(exampleAddresses.length > 0);
-    print(localAddresses.length > 0);
+    print(exampleAddresses.length > 0); // true
+    print(localAddresses.length > 0); // true
 }
 ```

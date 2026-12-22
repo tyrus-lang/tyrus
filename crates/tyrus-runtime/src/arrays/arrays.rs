@@ -1704,9 +1704,7 @@ pub unsafe extern "C" fn tyrus_array_toggle(
                 let elem = array_ref.data.add(index * element_size);
                 let left = elem.add(key_offset);
                 let right = item.add(key_offset);
-                if std::slice::from_raw_parts(left, key_size)
-                    == std::slice::from_raw_parts(right, key_size)
-                {
+                if array_values_equal(left, right, key_size, kind) {
                     found_index = Some(index);
                     break;
                 }

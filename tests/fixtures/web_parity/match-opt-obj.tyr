@@ -1,0 +1,10 @@
+interface P { x: i32; n: string; }
+function f(p: P?): string {
+    match (p) {
+        ({ x: 1, n }) => { return `one${n}`; }
+        ({ x, n }) => { return `${x}${n}`; }
+        _ => { return "absent"; }
+    }
+}
+function g(): P? { return; }
+function main(): void { print(f({ x: 1, n: "a" }), f({ x: 2, n: "b" }), f(g())); }

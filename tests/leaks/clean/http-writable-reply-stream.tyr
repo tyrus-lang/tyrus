@@ -1,0 +1,20 @@
+import { createRouter, fetch, HttpClientResponse, HttpError, HttpReply, HttpRequest, HttpRouter, HttpServer, HttpStatus, StreamBody } from "tyrus:http";
+import { WritableStream, StreamError } from "tyrus:stream";
+function unwrap<T>(result: Result<T, HttpError>): T throws HttpError {
+    match (result) { Ok(value) => { return value; } Err(error) => { throw error; } }
+}
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/w", { response: { 200: StreamBody }, handler: async (request, reply): Promise<void> => {
+        const body: WritableStream<u8[]> = reply.status(HttpStatus.Ok).stream();
+        await body.write([1, 2, 3]);
+        await body.close();
+    } });
+    try {
+        const server: HttpServer = unwrap(app.listen(0));
+        const response: HttpClientResponse = unwrap(await fetch(`http://127.0.0.1:${server.port()}/w`));
+        print(response.bytes().length);
+        response.close();
+        await server.close();
+    } catch (error: HttpError) { print(error.code); }
+}

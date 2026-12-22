@@ -1,0 +1,12 @@
+function make(p: string): string[] {
+    return [
+        p + "1",
+        p + "2",
+    ];
+}
+
+function main(): void {
+    for (const f of make("r".repeat(20))) {
+        print("x".repeat(3), f);
+    }
+}

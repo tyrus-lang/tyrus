@@ -529,7 +529,11 @@ fn is_tyrus_uri(uri: &Url) -> bool {
 }
 
 pub fn run() {
-    let runtime = tokio::runtime::Runtime::new().expect("failed to create LSP runtime");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(tyrus_core::COMPILER_STACK_SIZE)
+        .build()
+        .expect("failed to create LSP runtime");
     runtime.block_on(async {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();

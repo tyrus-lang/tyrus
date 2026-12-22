@@ -1,0 +1,10 @@
+interface P {
+    a: string;
+}
+
+function main(): void {
+    const p: P = { a: "x" };
+    print(`${p.a}`);
+    const r: string = p.toJson();
+    print(r);
+}

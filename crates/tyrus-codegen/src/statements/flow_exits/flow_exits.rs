@@ -144,6 +144,7 @@ impl<'ctx> Codegen<'ctx> {
                                 "async.return.adopt",
                             )
                             .unwrap();
+                        self.forget_owned_native_result(source.into());
                         if !matches!(value.kind(), ExprKind::Ident(_)) {
                             let free =
                                 self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
@@ -157,6 +158,30 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                     let emitted = self.emit_expr_as(value, &expected)?;
+                    if self.leaving_runs_code() && self.async_owned_value_supported(&expected) {
+                        let kept = self.keep_returned_value(value, emitted, &expected)?;
+                        self.emit_deferred_finalizers_since(
+                            fn_val,
+                            0,
+                            self.return_exit_reason(expr.as_ref()),
+                        )?;
+                        self.emit_pending_finally(fn_val, false, None)?;
+                        let Some(owned) = self.take_kept_return(kept, &expected) else {
+                            return Ok(());
+                        };
+                        self.emit_pending_validation_cleanups(None);
+                        if let Some(release) = self.returned_catch_binding(value) {
+                            self.emit_conditional_catch_binding_release(
+                                fn_val,
+                                release.owned_slot,
+                                release.error_slot,
+                                &release.catch_type,
+                            )?;
+                        }
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        self.emit_async_transferred_value_ready(result, owned, &expected);
+                        return Ok(());
+                    }
                     self.emit_deferred_finalizers_since(
                         fn_val,
                         0,
@@ -272,6 +297,24 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             self.emit_expr(e)?
                         };
+                        if let Some(expected) = expected.as_ref().filter(|expected| {
+                            self.leaving_runs_code() && self.async_owned_value_supported(expected)
+                        }) {
+                            let kept = self.keep_returned_value(e, val, expected)?;
+                            self.emit_deferred_finalizers_since(
+                                fn_val,
+                                0,
+                                self.return_exit_reason(expr.as_ref()),
+                            )?;
+                            self.emit_pending_finally(fn_val, false, None)?;
+                            let Some(owned) = self.take_kept_return(kept, expected) else {
+                                return Ok(());
+                            };
+                            self.emit_pending_validation_cleanups(None);
+                            self.emit_owned_closure_cleanups(None)?;
+                            self.builder.build_return(Some(&owned)).unwrap();
+                            return Ok(());
+                        }
                         self.emit_deferred_finalizers_since(
                             fn_val,
                             0,
@@ -289,7 +332,8 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_alloca(self.llvm_type(expected), "owned.return")
                                 .unwrap();
-                            if self.returns_whole_collection(e, val, expected)? {
+                            let moved = self.returns_without_copy(e, val, expected)?;
+                            if moved {
                                 self.builder.build_store(slot, val).unwrap();
                             } else {
                                 self.emit_async_clone_value_into(slot, val, expected)?;
@@ -299,35 +343,17 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_load(self.llvm_type(expected), slot, "owned.return.value")
                                 .unwrap();
                             self.emit_pending_validation_cleanups(None);
-                            self.emit_async_cleanup_source_expression(val, expected, e)?;
+                            if !moved {
+                                self.emit_async_cleanup_source_expression(val, expected, e)?;
+                            }
                             self.emit_owned_closure_cleanups(None)?;
                             self.discard_all_owned_native_results();
-                            self.emit_for_of_iterable_cleanups();
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
                             self.emit_pending_validation_cleanups(None);
-                            if expected.as_ref().is_some_and(|ty| {
-                                matches!(transparent_codegen_type(ty), Type::Function { .. })
-                            }) {
-                                let is_fresh = matches!(
-                                    e.kind(),
-                                    ExprKind::ArrowFn { .. }
-                                        | ExprKind::FnCall { .. }
-                                        | ExprKind::MethodCall { .. }
-                                        | ExprKind::CallValue { .. }
-                                );
-                                let is_owned_local = matches!(
-                                    e.kind(),
-                                    ExprKind::Ident(name) if self.is_owned_closure_binding(name)
-                                );
-                                if !is_fresh && !is_owned_local {
-                                    self.emit_closure_retain(val);
-                                }
-                            }
+                            self.report_returned_ownership(e, val, expected.as_ref());
                             self.transfer_owned_native_return(val);
-                            self.emit_conditional_return_owned_bit(fn_val, e);
                             self.emit_owned_closure_cleanups(transferred_local)?;
-                            self.emit_for_of_iterable_cleanups();
                             self.builder.build_return(Some(&val)).unwrap();
                         }
                     }
@@ -343,7 +369,6 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         self.emit_pending_validation_cleanups(None);
                         self.emit_owned_closure_cleanups(None)?;
-                        self.emit_for_of_iterable_cleanups();
                         let returns_optional = matches!(
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
@@ -425,6 +450,7 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap();
                     self.emit_pending_validation_cleanups_since(target.validation_depth);
+                    self.restore_catch_contexts_since(target.scope_depth);
                     self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
                     self.builder
                         .build_unconditional_branch(completion.entry)
@@ -441,6 +467,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 }
                 self.emit_pending_validation_cleanups_since(target.validation_depth);
+                self.emit_async_error_cleanups_since(target.error_cleanup_depth);
+                self.restore_catch_contexts_since(target.scope_depth);
                 self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
                 self.builder
                     .build_unconditional_branch(target.block)
@@ -475,6 +503,7 @@ impl<'ctx> Codegen<'ctx> {
                         .loop_stack
                         .last()
                         .ok_or("internal: continue outside loop")?;
+                    self.restore_catch_contexts_since(scope_depth);
                     self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
                     self.builder
                         .build_unconditional_branch(completion.entry)
@@ -495,10 +524,19 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 }
                 self.emit_pending_validation_cleanups(Some(loop_depth));
-                let (continue_bb, _, scope_depth) = *self
+                let (continue_bb, after_bb, scope_depth) = *self
                     .loop_stack
                     .last()
                     .ok_or("internal: continue outside loop")?;
+                let loop_target = self
+                    .break_targets
+                    .iter()
+                    .rfind(|target| target.block == after_bb)
+                    .map(|target| target.error_cleanup_depth);
+                if let Some(depth) = loop_target {
+                    self.emit_async_error_cleanups_since(depth);
+                }
+                self.restore_catch_contexts_since(scope_depth);
                 self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
                 self.builder
                     .build_unconditional_branch(continue_bb)
@@ -510,7 +548,73 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
+/// A returned value held on its own while the code that runs on the way out of
+/// the function does.
+struct KeptReturn<'ctx> {
+    name: String,
+    slot: PointerValue<'ctx>,
+}
+
 impl<'ctx> Codegen<'ctx> {
+    /// Whether a `return` here runs something of the program before leaving: a
+    /// `defer`, a `finally`, or the release of the error a `catch` holds.
+    fn leaving_runs_code(&self) -> bool {
+        !self.finally_scopes.is_empty()
+            || !self.async_catch_cleanup_scopes.is_empty()
+            || self.deferred_scopes.iter().any(|scope| !scope.is_empty())
+    }
+
+    /// Copies what is returned before that code can assign to, or release, the
+    /// place it was read from. The copy belongs to the current scope until it is
+    /// taken, so whatever replaces the `return` releases it. A `finally` that
+    /// always leaves does replace it, so nothing is copied for it.
+    fn keep_returned_value(
+        &mut self,
+        returned: &Expr,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<KeptReturn<'ctx>, String> {
+        let slot = self
+            .builder
+            .build_alloca(self.llvm_type(ty), "kept.return")
+            .unwrap();
+        // No variable of the program can have a name with a space.
+        let name = format!("kept return {}", returned.span.start);
+        let replaced = self
+            .finally_scopes
+            .iter()
+            .any(|scope| tyrus_core::exit_narrowing::leaves(&scope.body));
+        if !replaced {
+            self.emit_async_clone_value_into(slot, value, ty)?;
+        }
+        self.emit_async_cleanup_source_expression(value, ty, returned)?;
+        self.discard_all_owned_native_results();
+        if !replaced {
+            self.store_var(&name, slot, ty.clone());
+            if let Some(scope) = self.owned_native_vars.last_mut() {
+                scope.insert(name.clone(), ReleasePlan::Deep);
+            }
+        }
+        Ok(KeptReturn { name, slot })
+    }
+
+    /// The returned value, once everything that runs on the way out has run.
+    /// Nothing is left to return when that code always leaves by itself.
+    fn take_kept_return(
+        &mut self,
+        kept: KeptReturn<'ctx>,
+        ty: &Type,
+    ) -> Option<BasicValueEnum<'ctx>> {
+        if let Some(scope) = self.owned_native_vars.last_mut() {
+            scope.remove(&kept.name);
+        }
+        (!self.current_block_terminated()).then(|| {
+            self.builder
+                .build_load(self.llvm_type(ty), kept.slot, "kept.return.value")
+                .unwrap()
+        })
+    }
+
     /// The `Err` that `?` returns, as the enclosing function's own
     /// `Result<U, E>`: the propagated value is a `Result<T, E>` whose success
     /// side may differ in type and size. When `?` reads a place the scope

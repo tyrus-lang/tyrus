@@ -1,0 +1,12 @@
+export const run = (): void => {
+    let items: i32[] = [1, 2, 3, 4];
+    for (const i of items) { if (i === 1) { items[2] = 30; } print(i); }
+    let s: i32[] = [3, 1, 2];
+    for (const i of s) { if (i === 3) { s.sort(); } print(`s${i}`); }
+    let r: i32[] = [1, 2, 3];
+    for (const i of r) { if (i === 1) { r.pop(); r.push(9); r.push(10); } print(`r${i}`); }
+    let t: string[] = ["a", "b", "c"];
+    for (const i of t) { if (i === "a") { t[1] = "z"; } print(i); }
+    let u: string[] = ["a", "b", "c"];
+    for (const i of u) { if (i === "a") { u = ["k"]; u[0] = "m"; } print(i); }
+};

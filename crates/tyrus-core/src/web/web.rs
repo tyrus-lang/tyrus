@@ -118,6 +118,17 @@ pub(crate) fn web_builtins() -> HashMap<String, ExportInfo> {
     map
 }
 
+/// What the function of `tyrus:web` behind `target` returns.
+pub fn function_result(target: &str) -> Option<crate::ast::Type> {
+    crate::module_loader::native_builtins("tyrus:web")?
+        .values()
+        .find(|export| export.target == target)
+        .and_then(|export| match &export.ty {
+            crate::ast::Type::Function { ret, .. } => Some(ret.as_ref().clone()),
+            _ => None,
+        })
+}
+
 #[cfg(test)]
 mod route_prefetch_type_tests {
     use super::{link_props_fields, nav_link_props_fields};

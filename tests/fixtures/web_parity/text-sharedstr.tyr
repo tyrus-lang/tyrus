@@ -1,0 +1,15 @@
+function main(): void {
+    const s: string = " aB ";
+    print(
+        s.toUpperCase(),
+        s.toLowerCase(),
+        s.trim(),
+        s.trimStart(),
+        s.trimEnd(),
+        s.toString(),
+        s.copy(),
+        s.concat("x"),
+    );
+    const c: char = 'a';
+    print(c.toUpperCase(), c.toLowerCase(), c.toString());
+}

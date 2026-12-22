@@ -13,7 +13,7 @@ const invalid: Example = { members: [] }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@notEmptyItems()` failed for `members`: array must not be empty
+error[E3165]: `@notEmptyItems()` failed for `members`: array must not be empty
 at /src/main.tyr:6:37
 const invalid: Example = { members: [] };
                                     ^^

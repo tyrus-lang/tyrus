@@ -1,0 +1,7 @@
+function f(b: boolean): string {
+    match (b) {
+        true => { return "t"; }
+        false => { return "f"; }
+    }
+}
+function main(): void { print(f(true), f(false)); }

@@ -1,0 +1,50 @@
+// A field with one type in every variant can be written without settling which
+// variant the union holds.
+interface Note {
+    kind: "note";
+    text: string;
+    lines: string[];
+    count: i32;
+}
+
+interface Task {
+    kind: "task";
+    done: boolean;
+    count: i32;
+    lines: string[];
+    text: string;
+}
+
+const make = (step: i32): Note | Task => {
+    if (step === 0) {
+        return { kind: "note", text: `note ${step}`, count: step, lines: [`line ${step}`] };
+    }
+
+    return { kind: "task", text: `task ${step}`, count: step, lines: ["a", "b"], done: true };
+};
+
+const grow = (value: &mut Note | Task, suffix: string): void => {
+    value.text += suffix;
+    value.lines.push(`${suffix}${value.count}`);
+    value.count += 2;
+    value.lines[0] = "first".toUpperCase();
+};
+
+function main(): void {
+    for (let step = 0; step < 2; step++) {
+        let value = make(step);
+
+        grow(&mut value, "?".repeat(2));
+        value.text = `${value.text}.`;
+        print(value.text, value.count, value.lines);
+
+        let rows = [make(step), make(1)];
+
+        rows[1].text = "row".repeat(2);
+        print(rows[0].text, rows[1].text);
+
+        if (value.kind === "task") {
+            print(value.done);
+        }
+    }
+}

@@ -990,3 +990,107 @@ pub(super) fn a_missing_return_type_is_annotated_after_the_parameters() {
         "const make = (name: string): Part => ({ name: name });"
     );
 }
+
+#[test]
+pub(super) fn a_switch_child_that_is_not_a_match_publishes_its_tag_and_the_switch() {
+    let source = "import { Match as Branch, Switch, VNode } from \"tyrus:web\";\n\nconst Ready = (): VNode => <Branch when={true}>ready</Branch>;\nexport const View = (): VNode => <Switch><Ready /></Switch>;\nexport const Again = (): VNode => <Ready />;\n";
+    let path = std::path::Path::new("/view.tyr");
+    let program = analyze(source).program.expect("source parses");
+    let mut symbols = tyrus_core::module_types::ImportedSymbols::default();
+    for (name, local) in [
+        ("Match", "Branch"),
+        ("Switch", "Switch"),
+        ("VNode", "VNode"),
+    ] {
+        assert!(symbols.import_native("tyrus:web", name, local));
+    }
+    symbols.finish(
+        &program,
+        path,
+        &tyrus_core::module_types::ModuleRegistry::default(),
+        &tyrus_core::module_types::path_symbols(path),
+    );
+    let context = tyrus_core::analysis::AnalyzeContext {
+        web_target: true,
+        ..symbols.context()
+    };
+    let analysis = tyrus_core::analysis::analyze_with_context(source, context);
+    let child = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3326")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let ready = source.find("<Ready />").unwrap() + 1;
+    assert_eq!(child.range, ready..ready + "Ready".len());
+    let switch = source.find("<Switch>").unwrap() + 1;
+    assert!(
+        child
+            .related
+            .iter()
+            .any(|related| related.range == (switch..switch + "Switch".len()))
+    );
+    assert!(
+        child
+            .help
+            .iter()
+            .any(|help| help.contains("<Match when={...}>"))
+    );
+
+    let lone = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3327")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let branch = source.find("<Branch").unwrap() + 1;
+    assert_eq!(lone.range, branch..branch + "Branch".len());
+    assert!(lone.message.contains("`<Branch>`"));
+}
+
+#[test]
+pub(super) fn markup_after_and_points_at_the_element_and_offers_a_ternary() {
+    let source = "const on = true;\nconst view = <main>{on && <span>Hi</span>}</main>;\nconst other = <main>{on || on && <b>x</b>}</main>;\n";
+    let analysis = analyze(source);
+    let refused = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("found `VNode`")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(refused.len(), 2, "diagnostics: {:#?}", analysis.diagnostics);
+    let diagnostic = refused[0];
+    let expression = source.find("on && <span>").unwrap();
+    let element = source.find("<span>").unwrap();
+    let element_end = source.find("</span>").unwrap() + "</span>".len();
+    assert_eq!(diagnostic.range, expression..element_end);
+    assert!(
+        diagnostic
+            .related
+            .iter()
+            .any(|related| related.range == (element..element_end))
+    );
+    assert!(diagnostic.help.iter().any(|help| {
+        help.contains("condition ? <span>...</span> : <></>") && help.contains("<Show when=")
+    }));
+
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let path = std::path::Path::new("/workspace/src/main.tyr");
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(&uri, source, path, &[], &[], &[lsp_diagnostic]);
+    let edits = actions
+        .iter()
+        .filter_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => action.edit.as_ref(),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .flat_map(|edit| edit.changes.as_ref().unwrap().values().flatten())
+        .map(|edit| edit.new_text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(edits, vec!["on ? <span>Hi</span> : <></>"]);
+
+    let nested = diagnostic_to_lsp(&uri, source, refused[1]);
+    assert!(
+        quick_fixes_for_diagnostics(&uri, source, path, &[], &[], &[nested]).is_empty(),
+        "`? :` would bind the `||` too"
+    );
+}

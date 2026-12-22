@@ -13,7 +13,7 @@ const invalid: Example = { coordinates: [1.0, 2.0] }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@lengthItems(3)` failed for `coordinates`: array must contain exactly 3 items
+error[E3165]: `@lengthItems(3)` failed for `coordinates`: array must contain exactly 3 items
 at /src/main.tyr:6:41
 const invalid: Example = { coordinates: [1.0, 2.0] };
                                         ^^^^^^^^^^

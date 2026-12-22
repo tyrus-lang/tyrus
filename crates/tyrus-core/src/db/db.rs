@@ -40,8 +40,9 @@ pub use schema::{
 pub use sql::{
     SqlAggregate, SqlDecoderField, SqlGroup, SqlJoin, SqlJoinKind, SqlLiteralType, SqlOrder,
     SqlParseError, SqlPredicate, SqlProjection, SqlSelect, SqlToken, SqlTokenKind,
-    ValidatedSqlSelect, aggregate_projection_type, parse_select_sql, select_table_nullability,
-    tokenize_sql, validate_select_against_snapshot, validate_select_against_snapshot_with_mappings,
+    ValidatedSqlSelect, aggregate_projection_type, parse_select_shape, parse_select_sql,
+    select_table_nullability, tokenize_sql, validate_select_against_snapshot,
+    validate_select_against_snapshot_with_mappings,
 };
 
 pub fn db_error_fields() -> Vec<Field> {
@@ -84,6 +85,7 @@ pub fn apply_backend_model_defaults(program: &mut Program, backend: Option<&Data
                     unique: false,
                     default_value: None,
                     foreign_key: None,
+                    decorators: Vec::new(),
                     span: field.span,
                 });
             }
@@ -110,6 +112,7 @@ pub fn apply_backend_model_defaults(program: &mut Program, backend: Option<&Data
             unique: false,
             default_value: None,
             foreign_key: None,
+            decorators: Vec::new(),
             span,
         });
     }

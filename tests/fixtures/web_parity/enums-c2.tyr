@@ -1,0 +1,26 @@
+enum E {
+    A(string),
+    B,
+}
+
+let g: E = E.A("g".repeat(5));
+
+function main(): void {
+    match (g) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+
+    g = E.A("k".repeat(6));
+
+    match (g) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+}

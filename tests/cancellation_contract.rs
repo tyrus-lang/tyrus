@@ -431,7 +431,10 @@ import {{ fetch, HttpClientResponse, HttpError }} from "tyrus:http";
 import {{ cancel, sleepAsync }} from "tyrus:task";
 
 const download = async (): Promise<void> => {{
-    const response: HttpClientResponse = await fetch.get("http://127.0.0.1:{port}/slow");
+    const response: HttpClientResponse = await fetch.get("http://127.0.0.1:{port}/slow") onfail {{
+        console.log(response.code);
+        return;
+    }};
     console.log(`read ${{response.text().length}}`);
     response.close();
 }};

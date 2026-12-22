@@ -15,6 +15,16 @@ Múltiplos argumentos são unidos por um único espaço na mesma linha, com um `
 
 <!-- @include: ../../.fragments/language/console-print/console-log.md -->
 
+### Valores Compostos
+
+Uma `string` dentro de um array, uma tupla ou um objeto é escrita entre aspas, com as próprias aspas, quebras de linha e caracteres de controle escapados. Um campo opcional sem valor fica de fora, e um enum escreve o seu valor. Uma função, um `Map`, um `Set`, um `Result`, um enum cujas variantes carregam valores e um `T?` não têm forma de texto: escrever um deles, direto ou dentro de um objeto, é `E0277`, e o `help:` nomeia o campo que impede a escrita.
+
+<!-- @include: ../../.fragments/language/console-print/composed-values.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/console-print/without-text.md -->
+:::
+
 ## console.error
 
 `console.error` escreve em stderr. Ela aceita os mesmos tipos de argumento que `console.log`, os une do mesmo jeito e acrescenta o mesmo `\n` final.

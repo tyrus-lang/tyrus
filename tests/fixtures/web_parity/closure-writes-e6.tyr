@@ -1,0 +1,13 @@
+function eat(v: string[]): string[] {
+    return v;
+}
+
+function main(): void {
+    const s = ["m".repeat(9)];
+    const f = (): string[] => {
+        return eat(s);
+    };
+    print(f());
+    print(f());
+    print(s);
+}

@@ -1,0 +1,80 @@
+// `break`, `continue` and `return` from inside a `try` give back the handler
+// that was active before it, and an error that leaves a loop releases what the
+// loop iterates and the value a `return` was about to deliver.
+interface Failure {
+    message: string;
+}
+
+function fail(message: string): void throws Failure {
+    const failure: Failure = { message };
+    throw failure;
+}
+
+function leaves(): string {
+    for (const step of [1, 2, 3]) {
+        try {
+            if (step === 1) {
+                continue;
+            }
+
+            if (step === 3) {
+                break;
+            }
+
+            fail(`step ${step}`);
+        } catch (error: Failure) {
+            print("caught", error.message);
+        } finally {
+            print("finally", step);
+        }
+    }
+
+    return "left";
+}
+
+function replaced(): string throws Failure {
+    for (const word of ["a", "b"]) {
+        try {
+            return `returned ${word}`;
+        } catch (error: Failure) {
+            print("unreachable", error.message);
+        } finally {
+            fail(`after ${word}`);
+        }
+    }
+
+    return "none";
+}
+
+function nested(): void throws Failure {
+    for (const row of [1, 2]) {
+        for (const cell of ["x", "y"]) {
+            if (cell === "y") {
+                fail(`${row}${cell}`);
+            }
+        }
+    }
+}
+
+function main(): void {
+    print(leaves());
+
+    try {
+        print(replaced());
+    } catch (error: Failure) {
+        print("caught", error.message);
+    }
+
+    try {
+        nested();
+    } catch (error: Failure) {
+        print("caught", error.message);
+    }
+
+    try {
+        print(leaves());
+        fail("last");
+    } catch (error: Failure) {
+        print("caught", error.message);
+    }
+}

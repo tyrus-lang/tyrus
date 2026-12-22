@@ -1,21 +1,19 @@
 ---
 title: Tipo KeyboardEvent
-description: Identificação da tecla e métodos de controle dos eventos de teclado.
+description: Identidade da tecla e métodos de controle dos eventos de teclado.
 ---
 
 # KeyboardEvent
 
-Evento de teclado sintético repassado aos manipuladores `onKeyDown`, `onKeyUp` e `onKeyPress`:
+Recebido por `onKeyDown`, `onKeyUp` e `onKeyPress`:
 
 | Campo | Tipo | Descrição |
-|-------|------|-----------|
-| `target` | `EventTarget` | O elemento do DOM em foco durante a digitação. |
-| `key` | `string` | Valor textual da tecla pressionada (ex: `"Enter"`, `"Escape"`). |
-| `code` | `string` | Código físico do identificador da tecla. |
-| `preventDefault` | `() => void` | Cancela o comportamento padrão do navegador quando invocado. |
-| `stopPropagation` | `() => void` | Impede a propagação do evento na árvore DOM. |
-
-
-
+|-------|------|-------------|
+| `target` | [`EventTarget`](./eventtarget.md) | O elemento para o qual o evento foi disparado. |
+| `currentTarget` | [`EventTarget`](./eventtarget.md) | O elemento cujo handler está executando. |
+| `key` | `string` | O valor da tecla, como `"Enter"` ou `"a"`. |
+| `code` | `string` | A tecla física, como `"KeyA"`, qualquer que seja o layout do teclado. |
+| `preventDefault` | `() => void` | Cancela a ação padrão do navegador. |
+| `stopPropagation` | `() => void` | Impede que o evento chegue aos elementos acima. |
 
 <!-- @include: ../../../../.fragments/modules/web/types/keyboardevent.md -->

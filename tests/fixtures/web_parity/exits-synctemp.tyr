@@ -1,0 +1,14 @@
+function f(n: i32): string {
+    let s: string = `a${n}`;
+
+    defer {
+        s = `b${n}`;
+        print(s);
+    }
+
+    return s + "!";
+}
+
+function main(): void {
+    print(f(1));
+}

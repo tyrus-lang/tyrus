@@ -33,8 +33,7 @@
 | `E0432` | Unresolved import | Modules |
 | `E0433` | Unresolved module or type | Modules |
 | `E0434` | Test framework outside a test file | Modules |
-| `E0435` | Invalid value in a constant expression | Validation |
-| `E0436` | Functional array operation has no return value | Type checking |
+| `E0436` | Assignment to a captured copy | Ownership |
 | `E0500` | Assignment to immutable captured value | Ownership |
 | `E0502` | Conflicting borrow | Ownership |
 | `E0505` | Move while borrowed | Ownership |
@@ -73,9 +72,9 @@
 | `E2300` | Duplicate HTTP route | Modules |
 | `E2353` | Unknown object property | Type checking |
 | `E2493` | Tuple index out of range | Runtime safety |
-| `E2540` | Assignment to readonly value | Ownership |
-| `E2541` | Recursive interface definition | Type checking |
-| `E2542` | Invalid interface implementation | Type checking |
+| `E2540` | Mutation of a readonly collection | Ownership |
+| `E2541` | Assignment through a readonly value | Ownership |
+| `E2542` | Assignment to a readonly property | Ownership |
 | `E2543` | Invalid type alias | Type checking |
 | `E2741` | Missing required object property | Type checking |
 | `E2742` | Unsafe CORS credential configuration | Validation |
@@ -241,3 +240,13 @@
 | `E3315` | Optional call | Parse |
 | `E3316` | `&mut` reference without a place | Ownership |
 | `E3317` | `&mut` reference captured by a closure that may outlive it | Ownership |
+| `E3318` | Module not available on this target | Modules |
+| `E3319` | Not available on the web target | Type checking |
+| `E3320` | Nesting limit exceeded | Parse |
+| `E3321` | Type that holds itself | Type checking |
+| `E3322` | `match` arm without a value | Patterns |
+| `E3323` | Circular module import | Modules |
+| `E3324` | Loose equality operator | Parse |
+| `E3325` | No value where one is needed | Type checking |
+| `E3326` | Child of `<Switch>` that is not a `<Match>` | Type checking |
+| `E3327` | `<Match>` outside a `<Switch>` | Type checking |

@@ -23,6 +23,14 @@ fn spanned_diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     TypeChecker::new().check_program(&program)
 }
 
+fn assert_ok(source: &str) {
+    let errors = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| matches!(diagnostic.severity, CheckSeverity::Error))
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{source}\n{errors:#?}");
+}
+
 fn assert_error(source: &str, code: &str) {
     let diagnostics = diagnostics(source);
     assert!(
@@ -792,6 +800,17 @@ fn validates_optional_validator() {
         diagnostics("interface Session { @optional() token: string?; }"),
         Vec::<CheckDiagnostic>::new()
     );
+    for source in [
+        "interface Session { @optional() token?: string; }",
+        "interface Session { @notNull() @minLength(2) token?: string; }",
+        "function open(@optional() token?: string): void { print(token ?? \"\"); }",
+    ] {
+        assert_eq!(
+            diagnostics(source),
+            Vec::<CheckDiagnostic>::new(),
+            "{source}"
+        );
+    }
     assert_error("interface Bad { @optional() name: string; }", "E3161");
 }
 
@@ -1233,6 +1252,18 @@ fn reuses_validator_bounds_and_length_facts_for_conditions() {
         }),
         "expected impossible length warning, got {diagnostics:#?}"
     );
+}
+
+#[test]
+fn an_optional_parameter_stays_optional_through_a_function_type() {
+    let source = r#"
+        const show = (count: i32, unit?: string): string => unit ?? "-";
+        const run = (call: (count: i32, unit?: string) => string): string => call(1) + call(2, "u");
+        const text: string = run(show);
+        const direct: (count: i32, unit?: string) => string = show;
+        const last: string = direct(3);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
@@ -2387,13 +2418,135 @@ fn loop_statement_form_has_void_type() {
 }
 
 #[test]
+fn nothing_is_kept_from_a_call_that_gives_no_value() {
+    for statement in [
+        "const kept = done();",
+        "const kept: i32 = done();",
+        "const kept = [done()];",
+        "const kept = ready ? done() : done();",
+        "match (done()) { _ => { print(1); } }",
+        "const kept = [1, 2].map((n: i32): void => print(n));",
+        "let kept: void;",
+        "let kept: void[] = [];",
+        "const kept = (value: void): void => { print(1); };",
+    ] {
+        assert_error(
+            &format!(
+                "const done = (): void => {{ print(1); }}; const main = (): void => {{ const ready = true; {statement} }};"
+            ),
+            "E3325",
+        );
+    }
+    for statement in [
+        "const run: () => void = done; run();",
+        "const all: Array<() => void> = [done]; all[0]();",
+        "const waits: Promise<void> = Promise.resolve();",
+    ] {
+        assert_ok(&format!(
+            "const done = (): void => {{ print(1); }}; const main = (): void => {{ {statement} }};"
+        ));
+    }
+}
+
+#[test]
+fn a_method_of_a_value_that_failed_is_not_reported_again() {
+    let source =
+        "const main = (): void => { const kept = missing(); kept.update(1); kept.a.b(); };";
+    let errors = diagnostics(source);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].code, "E0425");
+}
+
+#[test]
+fn an_operator_names_itself_and_the_conversion_its_operands_need() {
+    let report = |expression: &str| {
+        diagnostics(&format!(
+            "const f = (a: i32, b: i64, c: f64, d: string): void => {{ print({expression}); }};"
+        ))
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0369")
+        .map(|diagnostic| (diagnostic.message, diagnostic.help.join("; ")))
+        .unwrap_or_default()
+    };
+    for (expression, message, help) in [
+        ("a <= b", "operator `<=` cannot", "`a as i64`"),
+        ("b * a", "operator `*` cannot", "`a as i64`"),
+        ("a + c", "operator `+` cannot", "`a as f64`"),
+        ("c * 2", "operator `*` cannot", "`2.0`"),
+        ("d + a", "operator `+` cannot", "template string"),
+    ] {
+        let (found, hint) = report(expression);
+        assert!(found.contains(message), "{expression}: {found}");
+        assert!(hint.contains(help), "{expression}: {hint}");
+    }
+}
+
+#[test]
+fn a_thrown_literal_is_caught_or_declared() {
+    let program = |signature: &str, thrown: &str| {
+        format!(
+            "interface Refused {{ code: string; at: i32; }} const fail = {signature} => {{ throw {thrown}; }};"
+        )
+    };
+    let error = r#"{ message: "x", code: "E" }"#;
+    assert_error(&program("(): void", error), "E3011");
+    assert_error(&program("async (): Promise<void>", error), "E3011");
+    assert_error(&program("(): void", "{ at: 1 }"), "E3011");
+    assert_error(&program("(): void throws Error", "{ at: 1 }"), "E0308");
+    assert_ok(&program("(): void throws Error", error));
+    assert_ok(&program(
+        "(): void throws Refused",
+        r#"{ code: "x", at: 1 }"#,
+    ));
+}
+
+#[test]
+fn promises_that_are_settled_need_no_catch() {
+    let source = r#"
+        const fail = async (n: i32): Promise<void> throws Error => {
+            throw { message: `${n}`, code: "E" };
+        };
+        const main = async (): Promise<void> => {
+            const settled = await Promise.allSettled([fail(1), fail(2)]);
+            print(settled.length);
+        };
+    "#;
+    assert_ok(source);
+    assert_error(
+        &source
+            .replace("allSettled", "all")
+            .replace("const settled = ", "")
+            .replace("print(settled.length);", ""),
+        "E3011",
+    );
+}
+
+#[test]
+fn an_immutable_binding_protects_the_arrays_inside_its_value() {
+    let program = |keyword: &str, statement: &str| {
+        format!(
+            "interface Board {{ cells: i32[][]; }} const main = (): void => {{ {keyword} grid: i32[][] = [[2, 1]]; {keyword} board: Board = {{ cells: [[1]] }}; {statement} }};"
+        )
+    };
+    for statement in [
+        "grid[0].push(3);",
+        "grid[0].sort();",
+        "board.cells.push([2]);",
+        "board.cells[0].reverse();",
+    ] {
+        assert_error(&program("const", statement), "E0384");
+        assert_ok(&program("let", statement));
+    }
+}
+
+#[test]
 fn loop_without_break_value_cannot_be_used_as_a_value() {
     let source = r#"
         const main = (): void => {
             const result: i32 = loop { break; };
         };
     "#;
-    assert_error(source, "E0308");
+    assert_error(source, "E3325");
 }
 
 #[test]
@@ -2560,7 +2713,7 @@ fn e0436_leaves_a_confined_closure_alone() {
             console.log(bump());
         }
     "#;
-    let diagnostics = diagnostics(source);
+    let diagnostics = spanned_diagnostics(source);
     assert!(
         !diagnostics
             .iter()
@@ -2578,7 +2731,7 @@ fn e0436_does_not_fire_on_a_read_only_capture() {
             return f;
         }
     "#;
-    let diagnostics = diagnostics(source);
+    let diagnostics = spanned_diagnostics(source);
     assert!(
         !diagnostics
             .iter()
@@ -2599,7 +2752,7 @@ fn e0436_ignores_a_local_of_the_closure() {
             return f;
         }
     "#;
-    let diagnostics = diagnostics(source);
+    let diagnostics = spanned_diagnostics(source);
     assert!(
         !diagnostics
             .iter()
@@ -3519,5 +3672,78 @@ fn checks_custom_validator_signatures_and_applications() {
             "type Validator = { isValid: true } | { isValid: false; message: string }; validator function username(value: string): Validator { return { isValid: true }; } function register(@username() value: string): void {}"
         ),
         Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn a_function_value_keeps_the_way_its_values_are_stored() {
+    for refused in [
+        "const g = (s?: string): string => s ?? \"-\"; const main = (): void => { const f: (s: string) => string = g; print(f(\"a\")); };",
+        "const g = (): string => \"q\"; const main = (): void => { const f: () => string? = g; print(f() ?? \"n\"); };",
+        "const main = (): void => { const f: () => i32? = (): i32 => 3; print(f() ?? 1); };",
+        "const run = (f: () => i32?): void => { print(f() ?? 1); }; const main = (): void => { run((): i32 => 3); };",
+        "const g = (n: i32 | string): i32 => 4; const main = (): void => { const f: (n: i32) => i32 = g; print(f(3)); };",
+        "const g = (a: string, b?: string): string => b ?? a; const main = (): void => { const f: (a: string) => string = g; print(f(\"a\")); };",
+        "const one = async (): Promise<i32> => 4; const main = async (): Promise<void> => { const p: Promise<i32?> = one(); print((await p) ?? 1); };",
+        "interface Page { flag: boolean; total: u64; } const one = async (): Promise<{ flag: boolean; total: u64 }> => ({ flag: true, total: 1u64 }); const two = (): Promise<Page> => { return one(); }; const main = async (): Promise<void> => { print((await two()).total); };",
+    ] {
+        assert_error(refused, "E0308");
+    }
+    for accepted in [
+        "const run = (f: () => i32?): void => { print(f() ?? 1); }; const main = (): void => { run(() => 3); run((): i32? => 3); };",
+        "const run = (f: (s?: string) => void): void => { f(\"k\"); }; const main = (): void => { run(() => print(\"x\")); run((s?: string) => print(s ?? \"n\")); };",
+        "const main = (): void => { const a: i32[] = [7]; const b: (i32?)[] = a; print(b[0] ?? 1); };",
+        // An interface is stored with its widest fields first, and this object
+        // is written in that order.
+        "interface Page { flag: boolean; total: u64; items: i32[]; } const one = async (): Promise<{ items: i32[]; total: u64; flag: boolean }> => ({ items: [1], total: 1u64, flag: true }); const two = (): Promise<Page> => { return one(); }; const main = async (): Promise<void> => { print((await two()).total); };",
+    ] {
+        assert_eq!(diagnostics(accepted), Vec::<CheckDiagnostic>::new());
+    }
+}
+
+#[test]
+fn a_callback_passed_by_name_is_called_by_its_method_in_the_message() {
+    let found = diagnostics(
+        "const g = (s?: string): string => s ?? \"-\"; const main = (): void => { const a: string[] = [\"a\"]; print(a.map(g)); };",
+    );
+    assert!(
+        found.iter().any(|diagnostic| diagnostic.message
+            == "type mismatch for a parameter of the `map` callback: expected `string`, found `string?`"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_result_payload_accepts_what_a_return_accepts() {
+    for (payload, value) in [
+        ("u16", "8080"),
+        ("i64", "-5"),
+        ("f32", "2.5"),
+        ("string?", "\"a\""),
+        ("string[]", "[]"),
+        ("i64[]", "[1, 2]"),
+        ("string | i32", "3"),
+        ("User", "{ id: 1 }"),
+    ] {
+        let source = format!(
+            "interface User {{ id: i64; name?: string; }}\nfunction f(): Result<{payload}, string> {{ return Ok({value}); }}"
+        );
+        assert_eq!(
+            diagnostics(&source),
+            Vec::<CheckDiagnostic>::new(),
+            "{source}"
+        );
+    }
+    assert_error(
+        "function f(): Result<u8, string> { return Ok(300); }",
+        "E0706",
+    );
+    assert_error(
+        "function f(): Result<u8, string> { return Ok(\"a\"); }",
+        "E0308",
+    );
+    assert_error(
+        "interface User { id: i64; }\nfunction f(): Result<User, string> { return Ok({}); }",
+        "E2741",
     );
 }

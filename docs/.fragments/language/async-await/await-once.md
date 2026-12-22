@@ -13,7 +13,7 @@ async function main(): Promise<void> {
 ```
 
 ```text
-error[async-promise-already-awaited]: `pending` was already consumed by an earlier `await`; a `Promise<T>` can only be awaited once
+error[E3006]: `pending` was already consumed by an earlier `await`; a `Promise<T>` can only be awaited once
 at /src/main.tyr:8:26
     const second = await pending;
                          ^^^^^^^

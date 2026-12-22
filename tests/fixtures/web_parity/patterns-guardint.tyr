@@ -1,0 +1,17 @@
+function f(s: i32): string {
+    match (s) {
+        1 if (s > 5) => {
+            return "x";
+        }
+        n if (n > 2) => {
+            return `two${n}`;
+        }
+        _ => {
+            return "r";
+        }
+    }
+}
+
+function main(): void {
+    print(f(1), f(3));
+}

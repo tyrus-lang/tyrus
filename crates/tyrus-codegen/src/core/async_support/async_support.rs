@@ -79,13 +79,14 @@ impl<'ctx> Codegen<'ctx> {
         if let ExprKind::BinOp {
             op: BinOp::NullCoalesce,
             left,
-            ..
+            right,
         } = expression.kind()
             && let Some(Type::Optional(inner)) = self
                 .referent_type_hint(left)
                 .map(|ty| self.resolve_type(&ty))
         {
-            return !inner.is_copy() && self.async_owned_value_supported(&inner);
+            let result = self.coalesced_type(*inner, right);
+            return !result.is_plain_data() && self.async_owned_value_supported(&result);
         }
         let ExprKind::MethodCall {
             object,
@@ -191,7 +192,7 @@ impl<'ctx> Codegen<'ctx> {
                     return false;
                 };
                 let field_type = self.resolve_type(&field_storage_type(field));
-                field_type.is_copy()
+                field_type.is_plain_data()
                     || matches!(transparent_codegen_type(&field_type), Type::Str)
                         && matches!(value.kind(), ExprKind::StrLit(_))
                     || async_string_array(&field_type) && static_string_array_frame_literal(value)
@@ -206,7 +207,9 @@ impl<'ctx> Codegen<'ctx> {
         self.async_object_fields(ty).is_some_and(|fields| {
             fields.iter().all(|field| {
                 !field.optional
-                    && self.resolve_type(&field_storage_type(field)).is_copy()
+                    && self
+                        .resolve_type(&field_storage_type(field))
+                        .is_plain_data()
                     && values.iter().any(|(name, _)| name == &field.name)
             })
         })
@@ -262,7 +265,7 @@ impl<'ctx> Codegen<'ctx> {
         let promise = self.expr_type_hint(dependency)?;
         let payload = promise_payload_type(transparent_codegen_type(&promise))?;
         let payload = self.resolve_type(payload);
-        if !payload.is_copy() {
+        if !payload.is_plain_data() {
             return None;
         }
         let mut expression = continuation.clone();
@@ -713,26 +716,31 @@ impl<'ctx> Codegen<'ctx> {
                     onfail,
                     ..
                 } => {
-                    let resolved = if let Some(value) = value {
-                        self.resolve_onfail_binding_type(ty, value, onfail.is_some())
-                    } else {
-                        self.resolve_binding_type(ty, None)
-                    };
+                    let resolved = self.knowing_conditions(statement.span, |codegen| {
+                        if let Some(value) = value {
+                            codegen.resolve_onfail_binding_type(ty, value, onfail.is_some())
+                        } else {
+                            codegen.resolve_binding_type(ty, None)
+                        }
+                    });
                     if let Ok(resolved) = resolved {
                         self.async_prescan_types.insert(name.clone(), resolved);
                     }
                 }
                 StmtKind::ArrayDestructure {
                     bindings, value, ..
+                }
+                | StmtKind::ObjectDestructure {
+                    bindings, value, ..
                 } => {
-                    if let Some(tuple_ty) =
-                        self.expr_type_hint(value).map(|ty| self.resolve_type(&ty))
-                        && let Type::Tuple(elements) = transparent_codegen_type(&tuple_ty)
+                    let object = matches!(statement.kind(), StmtKind::ObjectDestructure { .. });
+                    let source = self
+                        .knowing_conditions(statement.span, |codegen| codegen.expr_type_hint(value))
+                        .map(|ty| self.resolve_type(&ty));
+                    if let Some(source) = source
+                        && let Ok(typed) = self.destructure_binding_types(bindings, &source, object)
                     {
-                        for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
-                            self.async_prescan_types
-                                .insert(binding.name.clone(), element_ty.clone());
-                        }
+                        self.async_prescan_types.extend(typed);
                     }
                 }
                 StmtKind::Expr(expr) => {
@@ -750,8 +758,26 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 StmtKind::While { body, .. }
                 | StmtKind::DoWhile { body, .. }
-                | StmtKind::ForOf { body, .. }
                 | StmtKind::ForIn { body, .. } => self.prescan_async_local_types(body),
+                StmtKind::ForOf {
+                    name,
+                    iterable,
+                    body,
+                    ..
+                } => {
+                    let iterated = self
+                        .knowing_conditions(statement.span, |codegen| {
+                            codegen.expr_type_hint(iterable)
+                        })
+                        .map(|ty| self.resolve_type(&ty));
+                    if let Some(Type::Array(element)) =
+                        iterated.as_ref().map(transparent_codegen_type)
+                    {
+                        self.async_prescan_types
+                            .insert(name.clone(), element.as_ref().clone());
+                    }
+                    self.prescan_async_local_types(body);
+                }
                 StmtKind::For { init, body, .. } => {
                     self.prescan_async_local_types(std::slice::from_ref(init));
                     self.prescan_async_local_types(body);
@@ -785,62 +811,66 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         body: &[Stmt],
         payload_type: &Type,
-    ) -> Result<Vec<Stmt>, String> {
+    ) -> Vec<Stmt> {
         let mut body = body.to_vec();
-        self.lower_awaited_result_onfails(&mut body);
-        let mut lowered = Vec::with_capacity(body.len());
-        for statement in &body {
-            let StmtKind::VarDecl {
-                name,
-                ty,
-                value: Some(value),
-                onfail: Some(onfail),
-                ..
-            } = statement.kind()
-            else {
-                lowered.push(statement.clone());
-                continue;
-            };
-            let exception = match value.kind() {
-                ExprKind::Await(_) => self
-                    .awaited_result_type_hint(value)
-                    .is_none()
-                    .then(|| Type::Named("Error".to_string())),
-                ExprKind::FnCall { callee, .. } => self
-                    .fn_throws
-                    .get(callee)
-                    .filter(|effects| effects.len() == 1)
-                    .map(|effects| effects[0].clone()),
-                _ => None,
-            };
-            let Some(exception) = exception else {
-                lowered.push(statement.clone());
-                continue;
-            };
-            let binding_ty = self.resolve_binding_type(ty, Some(value))?;
-            lowered.push(Stmt::synthetic(StmtKind::VarDecl {
+        self.lower_awaited_values(&mut body, payload_type);
+        body
+    }
+
+    /// `const name = f() onfail handler` where the failure is thrown: the
+    /// binding is declared first and assigned inside a `try` whose `catch` is
+    /// the handler.
+    fn lower_thrown_onfail(&self, statement: &Stmt, payload_type: &Type) -> Option<Vec<Stmt>> {
+        let StmtKind::VarDecl {
+            name,
+            ty,
+            value: Some(value),
+            onfail: Some(onfail),
+            ..
+        } = statement.kind()
+        else {
+            return None;
+        };
+        let declared = |call: &Expr| match call.kind() {
+            ExprKind::FnCall { callee, .. } => self
+                .fn_throws
+                .get(callee)
+                .filter(|effects| effects.len() == 1)
+                .map(|effects| effects[0].clone()),
+            _ => None,
+        };
+        let exception = match value.kind() {
+            ExprKind::Await(_) if self.awaited_result_type_hint(value).is_some() => return None,
+            ExprKind::Await(awaited) => {
+                declared(awaited).unwrap_or_else(|| Type::Named("Error".to_string()))
+            }
+            _ => declared(value)?,
+        };
+        let binding_ty = self.resolve_binding_type(ty, Some(value)).ok()?;
+        let mut catch_body = match &onfail.handler {
+            OnFailHandler::Expr(handler) => {
+                vec![Stmt::synthetic(StmtKind::Expr(handler.clone()))]
+            }
+            OnFailHandler::Block(handler) => handler.clone(),
+        };
+        if !tyrus_core::exit_narrowing::leaves(&catch_body) {
+            catch_body.push(Stmt::synthetic(
+                if matches!(transparent_codegen_type(payload_type), Type::Void) {
+                    StmtKind::Return(None)
+                } else {
+                    StmtKind::Throw(Expr::synthetic(ExprKind::Ident(name.clone())))
+                },
+            ));
+        }
+        Some(vec![
+            Stmt::synthetic(StmtKind::VarDecl {
                 mutable: true,
                 name: name.clone(),
                 ty: binding_ty,
                 value: None,
                 onfail: None,
-            }));
-            let mut catch_body = match &onfail.handler {
-                OnFailHandler::Expr(handler) => {
-                    vec![Stmt::synthetic(StmtKind::Expr(handler.clone()))]
-                }
-                OnFailHandler::Block(handler) => handler.clone(),
-            };
-            catch_body.push(
-                if matches!(transparent_codegen_type(payload_type), Type::Void) {
-                    Stmt::synthetic(StmtKind::Return(None))
-                } else {
-                    Stmt::synthetic(StmtKind::Throw(Expr::synthetic(ExprKind::Ident(
-                        name.clone(),
-                    ))))
-                },
-            );
-            lowered.push(Stmt::synthetic(StmtKind::TryCatch {
+            }),
+            Stmt::synthetic(StmtKind::TryCatch {
                 try_body: vec![Stmt::synthetic(StmtKind::Assign {
                     name: name.clone(),
                     op: tyrus_core::ast::AssignOp::Assign,
@@ -851,32 +881,35 @@ impl<'ctx> Codegen<'ctx> {
                 catch_type_span: tyrus_core::span::Span::DUMMY,
                 catch_body,
                 finally_body: None,
-            }));
-        }
-        Ok(lowered)
+            }),
+        ])
     }
 
-    fn lower_awaited_result_onfails(&self, body: &mut Vec<Stmt>) {
+    fn lower_awaited_values(&mut self, body: &mut Vec<Stmt>, payload_type: &Type) {
         let mut index = 0;
         while index < body.len() {
-            if let Some(lowered) = self.lower_awaited_result_onfail(&body[index]) {
+            let lowered = self
+                .lower_awaited_result_onfail(&body[index])
+                .or_else(|| self.lower_thrown_onfail(&body[index], payload_type))
+                .or_else(|| self.split_reshaped_await(&body[index], payload_type));
+            if let Some(lowered) = lowered {
                 let count = lowered.len();
                 body.splice(index..=index, lowered);
                 index += count - 1;
             }
-            self.lower_nested_awaited_result_onfails(&mut body[index]);
+            self.lower_nested_awaited_values(&mut body[index], payload_type);
             index += 1;
         }
     }
 
-    fn lower_nested_awaited_result_onfails(&self, statement: &mut Stmt) {
+    fn lower_nested_awaited_values(&mut self, statement: &mut Stmt, payload_type: &Type) {
         match &mut statement.kind {
             StmtKind::VarDecl {
                 onfail: Some(onfail),
                 ..
             } => {
                 if let OnFailHandler::Block(handler) = &mut onfail.handler {
-                    self.lower_awaited_result_onfails(handler);
+                    self.lower_awaited_values(handler, payload_type);
                 }
             }
             StmtKind::Defer { body, .. }
@@ -884,33 +917,33 @@ impl<'ctx> Codegen<'ctx> {
             | StmtKind::DoWhile { body, .. }
             | StmtKind::For { body, .. }
             | StmtKind::ForOf { body, .. }
-            | StmtKind::ForIn { body, .. } => self.lower_awaited_result_onfails(body),
+            | StmtKind::ForIn { body, .. } => self.lower_awaited_values(body, payload_type),
             StmtKind::TryCatch {
                 try_body,
                 catch_body,
                 finally_body,
                 ..
             } => {
-                self.lower_awaited_result_onfails(try_body);
-                self.lower_awaited_result_onfails(catch_body);
+                self.lower_awaited_values(try_body, payload_type);
+                self.lower_awaited_values(catch_body, payload_type);
                 if let Some(finally_body) = finally_body {
-                    self.lower_awaited_result_onfails(finally_body);
+                    self.lower_awaited_values(finally_body, payload_type);
                 }
             }
             StmtKind::Switch { cases, default, .. } => {
                 for case in cases {
-                    self.lower_awaited_result_onfails(&mut case.body);
+                    self.lower_awaited_values(&mut case.body, payload_type);
                 }
                 if let Some(default) = default {
-                    self.lower_awaited_result_onfails(default);
+                    self.lower_awaited_values(default, payload_type);
                 }
             }
             StmtKind::Match { arms, default, .. } => {
                 for arm in arms {
-                    self.lower_awaited_result_onfails(&mut arm.body);
+                    self.lower_awaited_values(&mut arm.body, payload_type);
                 }
                 if let Some(default) = default {
-                    self.lower_awaited_result_onfails(default);
+                    self.lower_awaited_values(default, payload_type);
                 }
             }
             StmtKind::Expr(expression) => match &mut expression.kind {
@@ -919,16 +952,81 @@ impl<'ctx> Codegen<'ctx> {
                     else_block,
                     ..
                 } => {
-                    self.lower_awaited_result_onfails(then_block);
+                    self.lower_awaited_values(then_block, payload_type);
                     if let Some(else_block) = else_block {
-                        self.lower_awaited_result_onfails(else_block);
+                        self.lower_awaited_values(else_block, payload_type);
                     }
                 }
-                ExprKind::Loop { body } => self.lower_awaited_result_onfails(body),
+                ExprKind::Loop { body } => self.lower_awaited_values(body, payload_type),
                 _ => {}
             },
             _ => {}
         }
+    }
+
+    /// An `await` writes what it delivers straight into the frame, so one whose
+    /// payload is stored differently from the place receiving it goes through a
+    /// hidden local first, and an ordinary statement rebuilds it.
+    fn split_reshaped_await(&mut self, statement: &Stmt, payload_type: &Type) -> Option<Vec<Stmt>> {
+        let (value, expected) = match statement.kind() {
+            StmtKind::VarDecl {
+                ty,
+                value: Some(value),
+                onfail: None,
+                ..
+            } if !matches!(ty, Type::Infer) => (value, ty.clone()),
+            StmtKind::Assign {
+                name,
+                op: AssignOp::Assign,
+                value,
+            } => (value, self.async_prescan_types.get(name)?.clone()),
+            StmtKind::Return(Some(value)) => (value, payload_type.clone()),
+            _ => return None,
+        };
+        // An `async` function may also return the promise itself, which settles
+        // its own with the same value.
+        let returns_promise = matches!(statement.kind(), StmtKind::Return(_));
+        let dependency = match value.kind() {
+            ExprKind::Await(dependency) => dependency.as_ref(),
+            _ if returns_promise => value,
+            _ => return None,
+        };
+        let promise = self.resolve_type(&self.expr_type_hint(dependency)?);
+        let payload = promise_payload_type(transparent_codegen_type(&promise))?.clone();
+        if matches!(payload, Type::Void) || self.has_same_shape(&payload, &expected) {
+            return None;
+        }
+        let hidden = format!(
+            "{}shape{}",
+            tyrus_core::await_hoist::HOISTED_AWAIT_PREFIX,
+            value.span.start
+        );
+        self.async_prescan_types
+            .insert(hidden.clone(), payload.clone());
+        let mut receiver = statement.clone();
+        match &mut receiver.kind {
+            StmtKind::VarDecl {
+                value: Some(value), ..
+            }
+            | StmtKind::Assign { value, .. }
+            | StmtKind::Return(Some(value)) => {
+                *value = Expr::new(ExprKind::Ident(hidden.clone()), value.span);
+            }
+            _ => return None,
+        }
+        Some(vec![
+            Stmt::synthetic(StmtKind::VarDecl {
+                mutable: false,
+                name: hidden,
+                ty: payload,
+                value: Some(match value.kind() {
+                    ExprKind::Await(_) => value.clone(),
+                    _ => Expr::new(ExprKind::Await(Box::new(value.clone())), value.span),
+                }),
+                onfail: None,
+            }),
+            receiver,
+        ])
     }
 
     /// `const name = await source onfail handler` where the promise settles
@@ -1147,6 +1245,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(tested, body, after)
                     .unwrap();
                 self.builder.position_at_end(body);
+                self.apply_condition_narrowing(cond, true);
                 self.push_loop_control(condition, after);
                 for statement in before {
                     if self.current_block_terminated() {
@@ -1214,6 +1313,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(tested, body, after)
                     .unwrap();
                 self.builder.position_at_end(body);
+                self.apply_condition_narrowing(cond, true);
                 self.push_loop_control(update, after);
                 for statement in before {
                     if self.current_block_terminated() {
@@ -1371,6 +1471,7 @@ impl<'ctx> Codegen<'ctx> {
                         body: finally_body.clone(),
                         catches_throw: true,
                         loop_depth: self.loop_stack.len(),
+                        scope_depth: self.owned_native_vars.len(),
                     });
                 }
                 for statement in before {
@@ -1592,6 +1693,7 @@ impl<'ctx> Codegen<'ctx> {
                         body: finally_body.clone(),
                         catches_throw: true,
                         loop_depth: self.loop_stack.len(),
+                        scope_depth: self.owned_native_vars.len(),
                     });
                 }
                 if let Some(completion) = async_completion {
@@ -1916,7 +2018,7 @@ impl<'ctx> Codegen<'ctx> {
             return Err("internal: suspending switch subject frame type mismatch".to_string());
         }
         self.clear_async_frame_local_before_store(poll, storage, slot, &stored_type)?;
-        if stored_type.is_copy() || transfer_ownership {
+        if stored_type.is_plain_data() || transfer_ownership {
             self.builder.build_store(slot, subject).unwrap();
         } else {
             self.emit_async_clone_value_into(slot, subject, &stored_type)?;
@@ -1938,7 +2040,7 @@ impl<'ctx> Codegen<'ctx> {
         storage: &str,
         subject_type: &Type,
     ) -> Result<(), String> {
-        if subject_type.is_copy() {
+        if subject_type.is_plain_data() {
             return Ok(());
         }
         let (slot, _) = self.async_frame_slot(storage).ok_or_else(|| {
@@ -2164,7 +2266,7 @@ impl<'ctx> Codegen<'ctx> {
             let slot = *async_expression_slots
                 .get(&span)
                 .ok_or_else(|| "internal: async switch temporary has no frame slot".to_string())?;
-            if !ty.is_copy() && !self.current_block_terminated() {
+            if !ty.is_plain_data() && !self.current_block_terminated() {
                 self.emit_async_drop_value_in_place(poll, slot, &ty)?;
                 self.mark_async_frame_slot_uninitialized(slot);
                 self.builder
@@ -2222,8 +2324,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(crate) fn is_copy_for_async(&self, ty: &Type) -> bool {
-        ty.is_copy()
-            || matches!(transparent_codegen_type(ty), Type::Named(name) if self.enums.contains_key(name))
+        ty.is_plain_data()
+            || matches!(transparent_codegen_type(ty), Type::Named(name)
+                if self.enums.contains_key(name) && !self.enum_owns_payload(name))
     }
 
     pub(crate) fn async_owned_value_supported(&self, ty: &Type) -> bool {
@@ -2246,7 +2349,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name)
                 if matches!(
                     name.as_str(),
-                    "WebSocket" | "HttpClientResponse" | "HttpClientStreamResponse"
+                    "WebSocket"
+                        | "HttpClientResponse"
+                        | "HttpClientStreamResponse"
+                        | "HttpServer"
+                        | "ChildProcess"
                 ) =>
             {
                 true
@@ -2267,6 +2374,7 @@ impl<'ctx> Codegen<'ctx> {
             {
                 args.len() == 1
             }
+            Type::Apply { .. } if async_promise_handle(&ty) => true,
             Type::Apply { name, args }
                 if matches!(name.as_str(), "DuplexStream" | "TransformStream") =>
             {
@@ -2283,7 +2391,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Map(_, value) => {
                 self.is_copy_for_async(value) || self.owned_value_supported_within(value, open)
             }
-            Type::Set(_) => true,
+            Type::Set(_) | Type::Function { .. } => true,
             Type::Result { success, error } => {
                 (matches!(success.as_ref(), Type::Void)
                     || self.is_copy_for_async(success)
@@ -2299,6 +2407,17 @@ impl<'ctx> Codegen<'ctx> {
                 self.is_copy_for_async(element) || self.owned_value_supported_within(element, open)
             }),
             Type::Named(name) if open.contains(name) => true,
+            Type::Named(name) if self.enums.contains_key(name) => {
+                let depth = open.len();
+                open.push(name.clone());
+                let supported = self.enum_payload_types(name).iter().all(|payload| {
+                    let payload = self.resolve_type(payload);
+                    self.is_copy_for_async(&payload)
+                        || self.owned_value_supported_within(&payload, open)
+                });
+                open.truncate(depth);
+                supported
+            }
             Type::Named(_) | Type::Object(_) => {
                 let Some(fields) = self.async_object_fields(&ty) else {
                     return false;
@@ -2334,21 +2453,25 @@ impl<'ctx> Codegen<'ctx> {
         }
         match (transparent_codegen_type(ty), expression.kind()) {
             (_, ExprKind::FnCall { .. }) if self.owned_user_function_call(expression) => true,
-            (Type::Array(element), ExprKind::ArrayLit(values)) if !element.is_copy() => values
-                .iter()
-                .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
+            (Type::Array(element), ExprKind::ArrayLit(values)) if !element.is_plain_data() => {
+                values
+                    .iter()
+                    .all(|value| !matches!(value.kind(), ExprKind::Spread(_)))
+            }
             (Type::Array(_), ExprKind::ArrayRepeat { .. }) => true,
             (Type::Optional(_), _) => true,
             (Type::Named(_) | Type::Object(_), ExprKind::ObjectLit(_)) => true,
             (Type::Map(_, _), ExprKind::NewMap { .. })
             | (Type::Set(_), ExprKind::NewSet { .. }) => true,
+            // `const index: Map<string, i32> = {};`
+            (Type::Map(_, _), ExprKind::ObjectLit(fields)) => fields.is_empty(),
             _ => false,
         }
     }
 
     pub(super) fn async_payload_supported(&self, ty: &Type) -> bool {
         let ty = self.resolve_type(ty);
-        if matches!(transparent_codegen_type(&ty), Type::Void | Type::Str) || ty.is_copy() {
+        if matches!(transparent_codegen_type(&ty), Type::Void | Type::Str) || ty.is_plain_data() {
             return true;
         }
         match transparent_codegen_type(&ty) {
@@ -2358,6 +2481,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Union(_)
             | Type::Map(_, _)
             | Type::Set(_)
+            | Type::Tuple(_)
+            | Type::Function { .. }
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
             _ => false,

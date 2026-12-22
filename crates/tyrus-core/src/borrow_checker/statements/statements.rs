@@ -39,7 +39,7 @@ impl BorrowChecker {
     }
 
     pub(super) fn check_stmt(&mut self, stmt: &Stmt) {
-        self.check_stmt_inner(stmt);
+        self.at_site(stmt.span, |checker| checker.check_stmt_inner(stmt));
         self.refresh_persistent_borrows();
     }
 
@@ -119,6 +119,10 @@ impl BorrowChecker {
                     return;
                 };
                 self.check_expr_read(value);
+                let writes = match value.kind() {
+                    ExprKind::ArrowFn { .. } => std::mem::take(&mut self.last_closure_writes),
+                    _ => Vec::new(),
+                };
                 self.validate_reference_assignment(self.current_scope_level(), value);
                 let active_borrow = self.active_borrow_for_expr(value);
                 let inferred_type = if let ExprKind::ArrowFn {
@@ -155,11 +159,6 @@ impl BorrowChecker {
                             ret_type.clone()
                         }),
                     };
-                    if !matches!(ty, Type::Infer) && ty != &actual {
-                        self.error(format!(
-                            "error: arrow function has type `{actual}`, but variable `{name}` is declared as `{ty}`"
-                        ));
-                    }
                     Some(actual)
                 } else if matches!(ty, Type::Infer) {
                     match value {
@@ -251,15 +250,20 @@ impl BorrowChecker {
                     active_borrow,
                     false,
                 );
+                if let Some(variable) = self.lookup_mut(name) {
+                    variable.writes = writes;
+                }
             }
 
             StmtKind::Assign { name, op, value } => {
+                self.note_write(name);
                 match self.lookup(name) {
                     None => self.error(format!(
                         "error: cannot assign to undeclared variable `{name}`"
                     )),
                     Some(v) if !v.mutable => {
-                        self.error(format!("error: cannot assign to immutable variable `{name}` (declared with `const`)"));
+                        let copied = v.copied_into_closure;
+                        self.immutable_write_error(name, copied, "to immutable variable");
                     }
                     Some(v) if v.borrow != BorrowState::None => {
                         self.error(format!(
@@ -303,13 +307,15 @@ impl BorrowChecker {
             }
 
             StmtKind::IndexAssign { name, index, value } => {
+                self.note_write(name);
                 match self.lookup(name) {
                     None => self.error(format!(
                         "error: cannot assign to undeclared variable `{name}`"
                     )),
-                    Some(v) if !v.mutable => self.error(format!(
-                        "error: cannot assign through immutable `{name}` (declared with `const`)"
-                    )),
+                    Some(v) if !v.mutable => {
+                        let copied = v.copied_into_closure;
+                        self.immutable_write_error(name, copied, "through immutable");
+                    }
                     Some(v) if v.borrow != BorrowState::None => self.error(format!(
                         "error: cannot assign through `{name}` while it is borrowed"
                     )),
@@ -326,19 +332,25 @@ impl BorrowChecker {
                 op: _,
             } => {
                 if let Some(name) = crate::ast::place_root_ident(object) {
-                    let is_mutex_guard_value = field == "value"
-                        && self.lookup(name).is_some_and(|v| {
-                            crate::type_checker::is_mutex_guard_typed(&v.ty)
-                                || crate::type_checker::is_rwlock_write_guard_typed(&v.ty)
-                        });
-                    if !is_mutex_guard_value {
+                    self.note_write_to(name, Self::place_fields(object, field.as_deref()), None);
+                    let is_mutex_guard_value =
+                        crate::ast::place_first_field(object, field.as_deref()) == Some("value")
+                            && self.lookup(name).is_some_and(|v| {
+                                crate::type_checker::is_mutex_guard_typed(&v.ty)
+                                    || crate::type_checker::is_rwlock_write_guard_typed(&v.ty)
+                            });
+                    let is_readonly = self
+                        .lookup(name)
+                        .is_some_and(|v| matches!(v.ty, Type::Readonly(_)));
+                    if !is_mutex_guard_value && !is_readonly {
                         match self.lookup(name) {
                             None => self.error(format!(
                                 "error: cannot assign to undeclared variable `{name}`"
                             )),
-                            Some(v) if !v.mutable => self.error(format!(
-                                "error: cannot assign through immutable `{name}` (declared with `const`)"
-                            )),
+                            Some(v) if !v.mutable => {
+                                let copied = v.copied_into_closure;
+                                self.immutable_write_error(name, copied, "through immutable");
+                            }
                             Some(v) if v.borrow != BorrowState::None => self.error(format!(
                                 "error: cannot assign through `{name}` while it is borrowed"
                             )),
@@ -347,6 +359,10 @@ impl BorrowChecker {
                     }
                 }
                 self.check_expr_read(value);
+                let Some(field) = field else {
+                    self.check_expr_read(object);
+                    return;
+                };
                 let assigned = Expr::synthetic(ExprKind::FieldAccess {
                     object: Box::new(object.clone()),
                     field: field.clone(),
@@ -459,22 +475,17 @@ impl BorrowChecker {
                 bindings,
                 value,
             } => {
-                let is_reactive_binding = match &value.kind {
-                    ExprKind::FnCall { callee, .. } => {
-                        callee == "signal"
-                            || callee == "__tyrus_web_signal_new"
-                            || callee == "createStore"
-                            || callee == "__tyrus_web_create_store"
-                            || matches!(
-                                crate::module_loader::original_global_name(callee),
-                                "signal" | "__tyrus_web_signal_new" | "createStore"
-                            )
-                    }
-                    _ => false,
-                };
-                if is_reactive_binding && let Some(first) = bindings.first() {
-                    self.reactive_bindings.insert(first.name.clone());
-                }
+                let is_reactive = matches!(
+                    &value.kind,
+                    ExprKind::FnCall { callee, .. }
+                        if matches!(
+                            callee.as_str(),
+                            "signal"
+                                | "createStore"
+                                | crate::web::SIGNAL_NEW_TARGET
+                                | crate::web::CREATE_STORE_TARGET
+                        ) && self.lookup(callee).is_none()
+                );
                 self.check_expr_read(value);
                 for binding in bindings {
                     let ty = if matches!(binding.ty, Type::Infer) {
@@ -486,6 +497,13 @@ impl BorrowChecker {
                         binding.ty.clone()
                     };
                     self.declare(&binding.name, *mutable, ty);
+                }
+                if is_reactive
+                    && let Some(value) = bindings
+                        .first()
+                        .and_then(|first| self.lookup_mut(&first.name))
+                {
+                    value.reactive = true;
                 }
             }
             StmtKind::ObjectDestructure {
@@ -555,6 +573,7 @@ impl BorrowChecker {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.check_expr_read(expr);
                 let scopes_before_branches = self.scopes.clone();

@@ -1,0 +1,14 @@
+function f(): void {
+    let n: i32 = 1;
+
+    defer {
+        print(`d${n}`);
+    }
+
+    n = 5;
+    print("body");
+}
+
+function main(): void {
+    f();
+}

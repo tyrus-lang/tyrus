@@ -24,6 +24,7 @@ impl<'ctx> Codegen<'ctx> {
             "slice" | "concat" | "toReversed" | "with" | "values" => {
                 let output = self.entry_alloca(llvm_array_type, "array_output").unwrap();
                 let owned_string = matches!(transparent_codegen_type(element), Type::Str);
+                let mut appended = None;
                 let result = if method == "concat" {
                     let right_value = self.emit_expr_as(&args[0], array_type)?;
                     let right = self
@@ -63,7 +64,7 @@ impl<'ctx> Codegen<'ctx> {
                             "array_copy",
                         )
                     };
-                    self.emit_async_cleanup_source_expression(right_value, array_type, &args[0])?;
+                    appended = Some(right_value);
                     result
                 } else if method == "with" {
                     let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
@@ -172,34 +173,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
-                if !owned_string && !self.resolve_type(element).is_copy() {
-                    let clone_element = self.emit_array_element_clone(element)?;
-                    let own_elements = self.declare_libc_fn(
-                        "tyrus_array_own_elements",
-                        &[
-                            pointer.into(),
-                            self.context.i64_type().into(),
-                            pointer.into(),
-                        ],
-                        Some(i32_type.into()),
-                    );
-                    let status = self
-                        .builder
-                        .build_call(
-                            own_elements,
-                            &[
-                                output.into(),
-                                element_size.into(),
-                                clone_element.as_global_value().as_pointer_value().into(),
-                            ],
-                            "array_own_elements",
-                        )
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_int_value();
-                    self.emit_abort_if_negative(status, method, "array.method")?;
+                if !owned_string && !self.resolve_type(element).is_plain_data() {
+                    self.emit_array_own_elements(output, element, method)?;
+                }
+                // Only now: until the result owns its elements, they are the
+                // ones the appended array is about to release.
+                if let Some(appended) = appended {
+                    self.emit_async_cleanup_source_expression(appended, array_type, &args[0])?;
                 }
                 if method == "toReversed" {
                     let reverse = self.declare_libc_fn(
@@ -236,6 +216,9 @@ impl<'ctx> Codegen<'ctx> {
                     owned_string,
                 )?;
                 self.emit_abort_if_negative(left_result, method, "array.method")?;
+                if !owned_string && !self.resolve_type(element).is_plain_data() {
+                    self.emit_array_own_elements(left_output, element, method)?;
+                }
                 let right_output = self
                     .entry_alloca(llvm_array_type, "array_split_right")
                     .unwrap();
@@ -248,6 +231,9 @@ impl<'ctx> Codegen<'ctx> {
                     owned_string,
                 )?;
                 self.emit_abort_if_negative(right_result, method, "array.method")?;
+                if !owned_string && !self.resolve_type(element).is_plain_data() {
+                    self.emit_array_own_elements(right_output, element, method)?;
+                }
                 let left_value = self
                     .builder
                     .build_load(llvm_array_type, left_output, "array_split_left_value")

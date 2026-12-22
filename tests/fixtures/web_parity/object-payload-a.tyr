@@ -1,0 +1,20 @@
+enum S {
+    Batch({ n: i32; t: string }),
+    Dot,
+}
+
+function main(): void {
+    const s = S.Batch({
+        n: 1,
+        t: "x" + "y",
+    });
+
+    match (s) {
+        S.Batch { n, t } => {
+            print(n, t);
+        }
+        S.Dot => {
+            print("d");
+        }
+    }
+}

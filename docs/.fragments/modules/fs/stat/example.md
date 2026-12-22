@@ -1,13 +1,12 @@
 ```tyrus
-import { stat, type FileStats, type FsError } from "tyrus:fs";
+import { FileStats, FsError, stat } from "tyrus:fs";
 
-const result: Result<FileStats, FsError> = stat("./message.txt");
-match (result) {
+match (stat("./message.txt")) {
     Ok(info) => {
         print(info.size); // 18
         print(info.isFile); // true
         print(info.isDirectory); // false
-    },
-    Err(_) => {},
+    }
+    Err(error) => { printError(error.code); }
 }
 ```

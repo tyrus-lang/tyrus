@@ -1,0 +1,15 @@
+function make(p: string): string {
+    return p + "1";
+}
+
+function main(): void {
+    switch (make("r".repeat(3))) {
+        case "rrr1":
+            print("x".repeat(3));
+            break;
+        default:
+            print("y".repeat(3));
+    }
+
+    print("e".repeat(2));
+}

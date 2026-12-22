@@ -18,15 +18,19 @@ use std::path::{Path, PathBuf};
 
 #[path = "http_handler_context/http_handler_context.rs"]
 mod http_handler_context;
+#[path = "import_errors/import_errors.rs"]
+mod import_errors;
 #[path = "native_modules/native_modules.rs"]
 mod native_modules;
 pub(crate) use http_handler_context::awaits_http_context;
 use http_handler_context::{HandlerContext, HandlerTarget};
+use import_errors::ImportSite;
+pub use import_errors::{ImportProblem, missing_export, missing_native_export};
 pub(crate) use native_modules::*;
 pub use native_modules::{
-    native_export_analysis_info, native_export_behavior, native_export_enum, native_export_info,
-    native_export_names, native_export_target, native_interface_module, native_module_exporting,
-    native_target_return_type,
+    NativeImportAnalysisInfo, native_export_analysis_info, native_export_behavior,
+    native_export_enum, native_export_info, native_export_names, native_export_target,
+    native_interface_module, native_module_exporting, native_target_return_type,
 };
 
 pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> String {
@@ -158,40 +162,46 @@ pub enum ModuleRestriction {
     None,
     Sandbox,
     WasmTarget,
+    /// A browser runs the program. What it cannot do is a diagnostic of the
+    /// analysis, at the place that uses it, so no import is refused here.
+    WebTarget,
 }
 
 impl ModuleRestriction {
-    fn forbids(self, source: &str) -> bool {
-        self != Self::None
-            && (SANDBOX_FORBIDDEN_MODULES.contains(&source)
-                || NOT_YET_PORTABLE_MODULES.contains(&source))
+    /// The restriction `project.target` puts on a program.
+    #[must_use]
+    pub fn of_project(config: &crate::project::ProjectConfig) -> Self {
+        if config.project.target.as_deref() == Some("web") {
+            Self::WebTarget
+        } else {
+            Self::None
+        }
     }
+}
 
-    fn explain(self, source: &str) -> String {
-        if NOT_YET_PORTABLE_MODULES.contains(&source) {
-            let place = match self {
-                Self::None => return String::new(),
-                Self::Sandbox => "in a sandboxed build",
-                Self::WasmTarget => "when compiling to WebAssembly",
-            };
-            return format!(
-                "error: module `{source}` is not available {place} yet; it runs its work on a \
-                 background thread pool that this target does not provide\n\
-                 help: build this program for the native target, or remove the import"
-            );
-        }
-        match self {
-            Self::None => String::new(),
-            Self::Sandbox => format!(
-                "error: module `{source}` is not available in a sandboxed build; it needs \
-                 operating system access that the playground does not have"
-            ),
-            Self::WasmTarget => format!(
-                "error: module `{source}` is not available when compiling to WebAssembly; it \
-                 needs operating system access that the WebAssembly target does not have\n\
-                 help: build this program for the native target, or remove the import"
-            ),
-        }
+impl ModuleRestriction {
+    /// Why a program built this way cannot import the native module `source`.
+    fn refusal(self, source: &str) -> Option<ImportProblem> {
+        let place = match self {
+            Self::None | Self::WebTarget => return None,
+            Self::Sandbox => "in a sandboxed build",
+            Self::WasmTarget => "when compiling to WebAssembly",
+        };
+        let reason = if NOT_YET_PORTABLE_MODULES.contains(&source) {
+            "yet; it runs its work on a background thread pool that this target does not provide"
+        } else if !SANDBOX_FORBIDDEN_MODULES.contains(&source) {
+            return None;
+        } else if self == Self::Sandbox {
+            "; it needs operating system access that the playground does not have"
+        } else {
+            "; it needs operating system access that the WebAssembly target does not have"
+        };
+        let space = if reason.starts_with(';') { "" } else { " " };
+        Some(ImportProblem::new(
+            "E3318",
+            format!("module `{source}` is not available {place}{space}{reason}"),
+            vec!["build this program for the native target, or remove the import".to_string()],
+        ))
     }
 }
 
@@ -551,42 +561,12 @@ pub(crate) fn desugar_namespace_imports(program: &mut Program) {
 }
 
 impl ModuleLoader<'_> {
-    fn reject_if_sandboxed(&self, source: &str) -> Result<(), String> {
-        if self.sandbox.forbids(source) {
-            return Err(self.sandbox.explain(source));
-        }
-        Ok(())
-    }
-
-    fn reject_test_framework_outside_test_file(
-        importer: &Path,
-        source: &str,
-    ) -> Result<(), String> {
-        if source != crate::test::MODULE || crate::test::is_test_file(importer) {
-            return Ok(());
-        }
-        let name = importer
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("this file");
-        let stem = importer
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("example");
-        Err(format!(
-            "error[E0434]: `{source}` can only be imported by a test file, and `{name}` is not one\n\
-             help: rename it to `{stem}.test.tyr`, or move the import into a `*.test.tyr` file such as `__tests__/{stem}.test.tyr`"
-        ))
-    }
-
     fn resolve_export_source(
         &mut self,
         importer: &Path,
         source: &str,
     ) -> Result<ModuleExports, String> {
         if source.starts_with("tyrus:") {
-            self.reject_if_sandboxed(source)?;
-            Self::reject_test_framework_outside_test_file(importer, source)?;
             return native_builtins(source)
                 .cloned()
                 .map(ModuleExports::from_native)
@@ -652,6 +632,11 @@ impl ModuleLoader<'_> {
             self.next_module_id
         };
         self.next_module_id += 1;
+        let site = ImportSite {
+            path,
+            source: &source,
+        };
+        self.check_module_sources(site, &program)?;
         let symbol_of = |name: &str| {
             if is_entry {
                 entry_symbol(name)
@@ -689,8 +674,6 @@ impl ModuleLoader<'_> {
             let is_native = import.source.starts_with("tyrus:");
             let mut resolved_path = None;
             let imported_symbols = if is_native {
-                self.reject_if_sandboxed(&import.source)?;
-                Self::reject_test_framework_outside_test_file(path, &import.source)?;
                 let mut exports = native_builtins(&import.source).cloned().ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?;
@@ -731,11 +714,7 @@ impl ModuleLoader<'_> {
 
             for specifier in &import.specifiers {
                 if !occupied.insert(specifier.local.clone()) {
-                    return Err(format!(
-                        "error: duplicate imported name `{}` in `{}`",
-                        specifier.local,
-                        path.display()
-                    ));
+                    return Err(site.duplicate_import(specifier.span, &specifier.local));
                 }
                 if is_namespace_specifier(&import.source, specifier) {
                     if is_native {
@@ -751,18 +730,24 @@ impl ModuleLoader<'_> {
                     continue;
                 }
                 if !imported_symbols.contains(&specifier.imported) {
-                    return Err(format!(
-                        "error: module `{}` does not export `{}`",
-                        import.source, specifier.imported
+                    return Err(site.render(
+                        specifier.span,
+                        &specifier.imported,
+                        missing_export(&imported_symbols, &import.source, &specifier.imported),
                     ));
                 }
                 let scope = imported_symbols.scopes.get(&specifier.imported);
                 if !import_allowed_by_visibility(path, scope.map(PathBuf::as_path)) {
-                    return Err(protected_export_error(
+                    let scope = scope.expect("a refused import always carries a scope");
+                    return Err(site.render(
+                        specifier.span,
                         &specifier.imported,
-                        &import.source,
-                        path,
-                        scope.expect("a refused import always carries a scope"),
+                        import_errors::protected_export(
+                            &specifier.imported,
+                            &import.source,
+                            path,
+                            scope,
+                        ),
                     ));
                 }
                 if is_native {
@@ -835,6 +820,7 @@ impl ModuleLoader<'_> {
                 db_schema: self.db_schema.as_deref(),
                 db_schema_error: self.db_schema_error.as_deref(),
                 db_backend: self.db_backend.as_ref(),
+                web_target: self.sandbox == ModuleRestriction::WebTarget,
                 ..imports.context()
             },
         );
@@ -857,6 +843,11 @@ impl ModuleLoader<'_> {
 
         crate::ctfe::apply_evaluations(&mut program, &analysis.ctfe.evaluations);
         crate::arrow_signatures::annotate(&mut program, &analysis.arrow_signatures);
+        crate::arrow_signatures::complete_calls(&mut program, &analysis.omitted_arguments);
+        crate::match_results::annotate(&mut program, &analysis.arrow_signatures);
+        if let Some(types) = &analysis.web_types {
+            crate::web_target::lower(&mut program, types);
+        }
 
         let mut symbols = imports.targets.clone();
         let mut validator_bindings = imports.validators.keys().cloned().collect::<HashSet<_>>();
@@ -890,24 +881,24 @@ impl ModuleLoader<'_> {
         }
         .declared_exports(&mut self.registry, &symbol_of)
         .map_err(|error| match error {
-            ExportError::Undeclared(local) => format!(
-                "error: cannot export undeclared name `{local}` from `{}`",
-                path.display()
-            ),
-            ExportError::Duplicate(name) => duplicate_export_error(&name, path),
+            ExportError::Undeclared(local) => site.undeclared_export(&program, &local),
+            ExportError::Duplicate(name) => site.duplicate_export(&program, &name),
         })?;
         for export in &program.exports {
-            let (ExportDecl::Re { source, .. } | ExportDecl::All { source, .. }) = export else {
+            let (ExportDecl::Re { source, span, .. } | ExportDecl::All { source, span }) = export
+            else {
                 continue;
             };
             let forwarded = self.resolve_export_source(path, source)?;
             exports
                 .forward(export, &forwarded)
                 .map_err(|error| match error {
-                    ForwardError::Missing(imported) => {
-                        format!("error: module `{source}` does not export `{imported}`")
-                    }
-                    ForwardError::Duplicate(name) => duplicate_export_error(&name, path),
+                    ForwardError::Missing(imported) => site.render(
+                        *span,
+                        &imported,
+                        missing_export(&forwarded, source, &imported),
+                    ),
+                    ForwardError::Duplicate(name) => site.duplicate_export(&program, &name),
                 })?;
         }
 
@@ -981,10 +972,6 @@ impl ModuleLoader<'_> {
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
     }
-}
-
-fn duplicate_export_error(name: &str, path: &Path) -> String {
-    format!("error: duplicate export `{name}` in `{}`", path.display())
 }
 
 /// Renames the types written in `ty`, keeping those `rename` does not know.
@@ -1217,16 +1204,6 @@ fn display_relative(path: &Path, scope: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn protected_export_error(name: &str, source: &str, importer: &Path, scope: &Path) -> String {
-    let folder = display_relative(scope, scope);
-    let importing = display_relative(importer, scope);
-    format!(
-        "error[E3308]: `{name}` is a protected export of `{source}` and cannot be imported from `{importing}`\n\
-         note: `export protect` limits `{name}` to `{folder}` and its subfolders\n\
-         help: drop `protect` from the declaration of `{name}`, or move `{importing}` into `{folder}`"
-    )
-}
-
 fn is_http_route_plugin(ty: &Type) -> bool {
     let Type::Function { params, ret } = ty else {
         return false;
@@ -1307,7 +1284,7 @@ pub(crate) fn item_type(item: &Item) -> Option<Type> {
             ret_type,
             ..
         } => {
-            let params = params.iter().map(|param| param.ty.clone()).collect();
+            let params = params.iter().map(Param::received_type).collect();
             let ret = Box::new(ret_type.clone());
             Some(if type_params.is_empty() {
                 Type::Function { params, ret }
@@ -1584,6 +1561,16 @@ impl Renamer {
         }
     }
 
+    /// The same for a name written with its namespace where a type or an enum
+    /// is expected, as in `shapes.Point`.
+    fn collapse_namespace_name(&self, name: &mut String) {
+        if let Some((namespace, member)) = name.split_once('.')
+            && self.namespaces.contains(namespace)
+        {
+            *name = namespace_member_binding(namespace, member);
+        }
+    }
+
     fn collapse_namespace_access(&mut self, expr: &mut Expr) {
         match &mut expr.kind {
             ExprKind::FieldAccess { object, field } => {
@@ -1823,11 +1810,24 @@ impl Renamer {
     fn rename_stmt(&mut self, statement: &mut Stmt) {
         match &mut statement.kind {
             StmtKind::VarDecl {
-                name, ty, value, ..
+                name,
+                ty,
+                value,
+                onfail,
+                ..
             } => {
                 self.rename_type(ty);
                 if let Some(value) = value {
                     self.rename_expr(value);
+                }
+                if let Some(onfail) = onfail {
+                    self.push_scope();
+                    self.declare_local(name);
+                    match &mut onfail.handler {
+                        OnFailHandler::Expr(handler) => self.rename_expr(handler),
+                        OnFailHandler::Block(handler) => self.rename_stmts(handler),
+                    }
+                    self.pop_scope();
                 }
                 self.declare_local(name);
             }
@@ -1918,28 +1918,34 @@ impl Renamer {
                 self.rename_expr(expr);
                 for case in cases {
                     self.rename_expr(&mut case.value);
-                    for stmt in &mut case.body {
-                        self.rename_stmt(stmt);
-                    }
+                    self.rename_scope(&[], &mut case.body);
                 }
                 if let Some(default_body) = default {
-                    self.rename_stmts(default_body);
+                    self.rename_scope(&[], default_body);
                 }
             }
             StmtKind::Match {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.rename_expr(expr);
+                crate::payload_literals::rewrite(arms);
                 for arm in arms {
+                    self.rename_pattern(&mut arm.pattern);
+                    self.push_scope();
+                    for name in arm.pattern.binding_names() {
+                        self.declare_local(name);
+                    }
                     if let Some(guard) = &mut arm.guard {
                         self.rename_expr(guard);
                     }
                     self.rename_stmts(&mut arm.body);
+                    self.pop_scope();
                 }
                 if let Some(default_body) = default {
-                    self.rename_stmts(default_body);
+                    self.rename_scope(&[], default_body);
                 }
             }
             StmtKind::Throw(expr) => {
@@ -1947,16 +1953,17 @@ impl Renamer {
             }
             StmtKind::TryCatch {
                 try_body,
+                catch_binding,
                 catch_type,
                 catch_body,
                 finally_body,
                 ..
             } => {
                 self.rename_type(catch_type);
-                self.rename_stmts(try_body);
-                self.rename_stmts(catch_body);
+                self.rename_scope(&[], try_body);
+                self.rename_scope(&[catch_binding], catch_body);
                 if let Some(stmts) = finally_body {
-                    self.rename_stmts(stmts);
+                    self.rename_scope(&[], stmts);
                 }
             }
             StmtKind::Defer { body, .. } => {
@@ -1964,6 +1971,54 @@ impl Renamer {
                 self.rename_stmts(body);
                 self.pop_scope();
             }
+        }
+    }
+
+    /// Renames a block whose variables, `names` included, end with it.
+    fn rename_scope(&mut self, names: &[&str], body: &mut [Stmt]) {
+        self.push_scope();
+        for name in names {
+            self.declare_local(name);
+        }
+        self.rename_stmts(body);
+        self.pop_scope();
+    }
+
+    fn rename_pattern(&mut self, pattern: &mut MatchPattern) {
+        match pattern {
+            MatchPattern::EnumVariant {
+                enum_name, binding, ..
+            } => {
+                self.collapse_namespace_name(enum_name);
+                *enum_name = self.rename_reference(enum_name);
+                if let Some(binding) = binding {
+                    self.rename_pattern(binding);
+                }
+            }
+            MatchPattern::Lit(value) => self.rename_expr(value),
+            MatchPattern::Range { start, end, .. } => {
+                for bound in [start, end].into_iter().flatten() {
+                    self.rename_expr(bound);
+                }
+            }
+            MatchPattern::Object(fields) => {
+                for literal in fields.iter_mut().filter_map(|field| field.literal.as_mut()) {
+                    self.rename_expr(literal);
+                }
+            }
+            MatchPattern::Array { elements, .. } => {
+                for element in elements {
+                    self.rename_pattern(&mut element.pattern);
+                }
+            }
+            MatchPattern::Tuple(patterns) | MatchPattern::Or(patterns) => {
+                for pattern in patterns {
+                    self.rename_pattern(pattern);
+                }
+            }
+            MatchPattern::Wildcard
+            | MatchPattern::Binding(_)
+            | MatchPattern::ResultVariant { .. } => {}
         }
     }
 
@@ -2258,6 +2313,7 @@ impl Renamer {
                 if name == "Semaphore" {
                     return;
                 }
+                self.collapse_namespace_name(name);
                 let renamed = self.rename_global(name);
                 if !crate::algorithm::is_algorithm_type_name(name)
                     || renamed.starts_with("__tyrus_module_")
@@ -2333,6 +2389,7 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
+                self.collapse_namespace_name(name);
                 if !matches!(
                     name.as_str(),
                     "Mutex" | "MutexGuard" | "RwLock" | "RwReadGuard" | "RwWriteGuard"

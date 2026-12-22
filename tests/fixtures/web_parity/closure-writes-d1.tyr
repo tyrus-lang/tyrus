@@ -1,0 +1,8 @@
+function main(): void {
+    let sink: string[][] = [];
+    const s = ["m".repeat(9)];
+    [1, 2].forEach((x) => {
+        sink.push(s);
+    });
+    print(sink);
+}

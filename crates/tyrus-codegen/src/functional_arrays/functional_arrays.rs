@@ -129,10 +129,8 @@ impl<'ctx> Codegen<'ctx> {
         };
         let element_type = element.as_ref().clone();
         let llvm_array_type = self.llvm_type(&array_type);
-        let slot = if let ExprKind::Ident(name) = object.kind() {
-            self.load_var(name)
-                .map(|(slot, _)| slot)
-                .ok_or_else(|| format!("internal: array `{name}` was not found"))?
+        let slot = if matches!(object.kind(), ExprKind::Ident(_)) {
+            self.emit_present_place_ptr(object)?.0
         } else {
             let value = self.emit_expr(object)?;
             let slot = self
@@ -178,7 +176,11 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 })
                 .ok_or_else(|| format!("error: `{name}` is not a callback function")),
-            _ => Err("error: array callback must be a function value".to_string()),
+            _ => self
+                .expr_type_hint(callback)
+                .and_then(|ty| crate::expressions::callable_signature(&self.resolve_type(&ty)))
+                .map(|(params, _)| params.len())
+                .ok_or_else(|| "error: array callback must be a function value".to_string()),
         }
     }
 
@@ -225,7 +227,10 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 })
             }
-            _ => None,
+            _ => crate::expressions::callable_signature(
+                &self.resolve_type(&self.expr_type_hint(callback)?),
+            )
+            .map(|(_, returned)| returned),
         }
     }
 
@@ -386,7 +391,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             return Ok(());
         }
-        let value = if !self.resolve_type(element_type).is_copy() {
+        let value = if !self.resolve_type(element_type).is_plain_data() {
             let source = self.entry_alloca(
                 self.llvm_type(element_type),
                 "functional_array_owned_source",
@@ -591,7 +596,6 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.build_store(accumulator, next).unwrap();
             this.push_array_value(output, &accumulator_type, next)
         })?;
-        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "scan_result")
             .map_err(|error| error.to_string())
@@ -785,7 +789,6 @@ impl<'ctx> Codegen<'ctx> {
             this.emit_closure_call(callback, &callback_params, &Type::Void, &arguments)?;
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, false)?;
         Ok(self.context.i32_type().const_zero().into())
     }
 
@@ -903,7 +906,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(condition).unwrap();
         self.builder.position_at_end(done);
-        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(result_type, result, "find_result")
             .map_err(|error| error.to_string())

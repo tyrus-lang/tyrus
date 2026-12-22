@@ -1,0 +1,10 @@
+async function main(): Promise<void> {
+    const g = async (a: string, b: string = "z"): Promise<string> => {
+        return a + b;
+    };
+    print(await g("a"), await g("a", "c"));
+    const h = (n: i32 = 3): i32 => {
+        return n;
+    };
+    print(h(), h(1));
+}

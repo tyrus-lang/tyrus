@@ -1,5 +1,5 @@
 ```tyrus
-import { SocketAddress, parseSocketAddress } from "tyrus:net";
+import { IpAddress, SocketAddress, parseSocketAddress } from "tyrus:net";
 
 const endpoint: SocketAddress? = parseSocketAddress("[2001:db8::10]:443");
 if (endpoint) {

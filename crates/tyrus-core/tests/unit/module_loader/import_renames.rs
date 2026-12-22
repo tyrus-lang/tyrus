@@ -179,7 +179,7 @@ fn rejects_invalid_arguments_across_modules_with_source_location() {
 
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
     assert!(error.contains("error[E0308]"));
-    assert!(error.contains("main.tyr:2:1"));
+    assert!(error.contains("main.tyr:2:5"));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -304,4 +304,35 @@ fn collect_nested_arrow_return_types(body: &[Stmt], out: &mut Vec<Type>) {
         .map(|field| field.name)
         .collect();
     assert_eq!(names, vec!["encode", "decode"]);
+}
+
+#[test]
+fn a_signal_setter_takes_a_value_or_a_function_of_the_current_one() {
+    let root = std::env::temp_dir().join(format!("tyrus-signal-setter-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let load = |body: &str| {
+        let main = root.join("main.tyr");
+        fs::write(
+            &main,
+            format!(
+                "import {{ signal }} from \"tyrus:web\";\nconst [count, setCount] = signal<i32>(0);\nconst [names, setNames] = signal<string[]>([]);\nexport const add = {body};\nexport const read = (): i32 => count + (names.length as i32);\n"
+            ),
+        )
+        .unwrap();
+        load_program(&main, None).map(|_| ())
+    };
+    for body in [
+        "(): void => { setCount((current) => current + 1); }",
+        "(): void => { setCount(4); setNames((current) => [...current, \"a\"]); }",
+    ] {
+        assert_eq!(load(body), Ok(()), "{body}");
+    }
+    let error = load("(): void => { setCount((current) => \"a\"); }").unwrap_err();
+    assert!(error.contains("E0308"), "{error}");
+    // The parameter hides the setter, and is no setter itself.
+    let error = load("(setCount: (value: i32) => void): void => { setCount((current) => 1); }")
+        .unwrap_err();
+    assert!(error.contains("main.tyr:4"), "{error}");
+    fs::remove_dir_all(root).unwrap();
 }

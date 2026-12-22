@@ -1,0 +1,42 @@
+// The timeout of a name lookup or probe is passed in a box that ends with the call.
+
+import { NetError, ping, resolve, reverseLookup, traceroute } from "tyrus:net";
+
+async function main(): Promise<void> {
+    const timeout: u64 = 500;
+    const resolved = await resolve("127.0.0.1", timeout);
+
+    match (resolved) {
+        Ok(_) => {}
+        Err(error) => {
+            print(error.code);
+        }
+    }
+
+    const reversed = await reverseLookup("not-an-ip", 500);
+
+    match (reversed) {
+        Ok(_) => {}
+        Err(error) => {
+            print(error.code);
+        }
+    }
+
+    const pinged = await ping("127.0.0.1", 500);
+
+    match (pinged) {
+        Ok(_) => {}
+        Err(error) => {
+            print(error.code);
+        }
+    }
+
+    const traced = await traceroute("127.0.0.1", 500);
+
+    match (traced) {
+        Ok(_) => {}
+        Err(error) => {
+            print(error.code);
+        }
+    }
+}

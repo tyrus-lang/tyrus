@@ -1,0 +1,9 @@
+function main(): void {
+    const a: string? = "";
+
+    if (a) {
+        print("has");
+    }
+
+    print(a ?? "none");
+}

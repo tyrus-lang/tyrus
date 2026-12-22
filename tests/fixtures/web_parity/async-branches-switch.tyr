@@ -1,0 +1,25 @@
+const g = async (): Promise<string> => {
+    return "g" + "h";
+};
+
+const pick = async (hit: i32): Promise<string> => {
+    switch (hit) {
+        case 0:
+            const v = await g();
+            print(v);
+            break;
+        case 1:
+            await g();
+            return "one";
+        default:
+            print(await g());
+    }
+
+    return "end";
+};
+
+async function main(): Promise<void> {
+    print(await pick(0));
+    print(await pick(1));
+    print(await pick(2));
+}

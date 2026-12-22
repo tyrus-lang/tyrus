@@ -1,0 +1,33 @@
+enum Level { Low, High }
+enum Name { First = "first", Second = "second" }
+
+interface Item { level: Level, name: Name, note?: string, ratio: f64, either: i32 | string, mark: "a" | "b", pattern: Regex }
+
+interface Tree { value: i32, children: Tree[] }
+
+interface Wide { ratio: f64 }
+
+interface Tall { label: string, size: i32 }
+
+function show(value: Wide | Tall | string | f64 | boolean | i32[]): void {
+    print(value);
+    print([value]);
+}
+
+function main(): void {
+    const item: Item = { level: Level.High, name: Name.Second, ratio: 1.50, either: "k", mark: "b", pattern: /a"b/i };
+    print(item);
+    console.log("with", [item], Level.Low, Name.First);
+    print([1.0, 2.5], [true], ["a\\b", "q\"z", "line\n"], [1, 2]);
+    const tree: Tree = { value: 1, children: [{ value: 2, children: [] }, { value: 3, children: [{ value: 4, children: [] }] }] };
+    print(tree, [tree]);
+    show({ ratio: 2.0 });
+    show({ label: "q", size: 1 });
+    show("t");
+    show(3.0);
+    show(true);
+    show([1, 2]);
+    const price = 2.50;
+    const pattern = /x"y/i;
+    print(`${price} ${pattern}`, pattern, /it's `x`/);
+}

@@ -37,13 +37,6 @@ impl<'ctx> Codegen<'ctx> {
                 .filter(|(_, parameter)| async_promise_handle(&parameter.ty))
                 .map(|(index, parameter)| (index + 2, parameter.storage_name.as_str())),
         );
-        promise_fields.extend(
-            frame_locals
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, ty, _))| async_promise_handle(ty))
-                .map(|(index, (field, _, _))| (index + frame_params.len() + 2, field.as_str())),
-        );
         let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
         for (index, field_name) in promise_fields {
             let slot = self
@@ -77,7 +70,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(next);
         }
         for (index, (_, ty)) in expression_temporaries.iter().enumerate() {
-            if ty.is_copy() {
+            if ty.is_plain_data() {
                 continue;
             }
             let slot = self

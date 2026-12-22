@@ -1,0 +1,14 @@
+function f(n: i32?): string {
+    match (n) {
+        none => {
+            return "n";
+        }
+        _ => {
+            return "v";
+        }
+    }
+}
+
+function main(): void {
+    print(f(0));
+}

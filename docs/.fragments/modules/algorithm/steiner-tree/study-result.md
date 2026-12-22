@@ -6,7 +6,7 @@ interface SteinerTreeInfo {
     evaluatedSubsetCount: usize;
     vertexCount: usize;
     maxTerminalCount: usize;
-    withinTerminalLimit: bool;
+    withinTerminalLimit: boolean;
 }
 ```
 

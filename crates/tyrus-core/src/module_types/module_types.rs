@@ -150,7 +150,8 @@ pub struct ForeignType {
     /// What a constraint checks and an async frame stores. A program cannot
     /// read these fields until it imports the type.
     pub fields: Option<Vec<Field>>,
-    pub is_unit_enum: bool,
+    /// The types its variants carry, when it is an enum.
+    pub enum_payloads: Option<Vec<Type>>,
 }
 
 impl ForeignType {
@@ -175,7 +176,7 @@ struct TypeDeclaration {
     module: PathBuf,
     exported: Option<String>,
     fields: Option<Vec<Field>>,
-    is_unit_enum: bool,
+    enum_payloads: Option<Vec<Type>>,
     definition: Option<TypeDefinition>,
 }
 
@@ -451,6 +452,10 @@ impl PublishedModule<'_> {
                     None => TypeDefinitionBody::Alias(ty.clone()),
                 });
             }
+            let mut enum_info = item_enum_info(item);
+            if let Some(info) = &mut enum_info {
+                each_enum_type(info, &publish);
+            }
             if declares_type(item) {
                 let mut type_params = type_params.to_vec();
                 each_param_type(&mut type_params, &|ty| names.publish(ty));
@@ -461,7 +466,7 @@ impl PublishedModule<'_> {
                         module: self.path.to_path_buf(),
                         exported: None,
                         fields: interface_fields.clone(),
-                        is_unit_enum: item_enum_info(item).is_some_and(|info| !info.is_algebraic),
+                        enum_payloads: enum_info.as_ref().map(ResolvedEnum::payload_types),
                         definition: definition.map(|body| TypeDefinition { type_params, body }),
                     },
                 );
@@ -480,10 +485,6 @@ impl PublishedModule<'_> {
             let mut behavior_info = behavior_interface_info(item, &self.program.items);
             if let Some(behavior) = &mut behavior_info {
                 each_behavior_type(behavior, &publish);
-            }
-            let mut enum_info = item_enum_info(item);
-            if let Some(info) = &mut enum_info {
-                each_enum_type(info, &publish);
             }
             let mut db_model = item_db_model(item);
             if let Some(model) = &mut db_model {
@@ -835,6 +836,9 @@ impl ImportedSymbols {
             if let Some(fields) = &mut foreign.fields {
                 each_field_type(fields, &receive);
             }
+            if let Some(payloads) = &mut foreign.enum_payloads {
+                payloads.iter_mut().for_each(receive);
+            }
         }
         for behavior in self.behaviors.values_mut() {
             each_behavior_type(behavior, &receive);
@@ -935,8 +939,11 @@ impl ImportedSymbols {
                         .unwrap_or_else(|| declaration.module.display().to_string()),
                         exported: declaration.exported.clone(),
                         fields: declaration.fields.clone(),
-                        is_unit_enum: declaration.is_unit_enum,
+                        enum_payloads: declaration.enum_payloads.clone(),
                     });
+                for payload in declaration.enum_payloads.iter().flatten() {
+                    enqueue(payload, false, &mut pending);
+                }
                 if let Some(definition) = &declaration.definition {
                     enqueue_definition(definition, &mut pending);
                     self.definitions

@@ -166,11 +166,30 @@ pub(crate) fn signature_parameter_names(detail: &str) -> Vec<String> {
     let Some(open) = detail.find('(') else {
         return Vec::new();
     };
-    let Some(close) = detail[open..].find(')').map(|offset| open + offset) else {
-        return Vec::new();
-    };
-    detail[open + 1..close]
-        .split(',')
+    // A comma or a bracket inside the type of a parameter belongs to that type.
+    let mut depth = 0usize;
+    let mut previous = ' ';
+    let mut parameters = vec![String::new()];
+    for character in detail[open + 1..].chars() {
+        match character {
+            ')' if depth == 0 => break,
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '>' if previous != '=' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parameters.push(String::new());
+                previous = character;
+                continue;
+            }
+            _ => {}
+        }
+        previous = character;
+        if let Some(parameter) = parameters.last_mut() {
+            parameter.push(character);
+        }
+    }
+    parameters
+        .iter()
         .filter_map(|parameter| {
             let name = parameter
                 .split(':')

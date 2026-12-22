@@ -1,0 +1,29 @@
+const g = (n: i32): i32 => {
+    return n;
+};
+
+function one(): void {
+    const f = (): void => {
+        const d = g(4);
+
+        if (d !== 0) {
+            print(8 / d);
+        }
+    };
+    f();
+    const d = g(4);
+
+    if (d !== 0) {
+        print(8 / d);
+    }
+}
+
+function two(): void {
+    const d = g(2);
+    print(8 / d);
+}
+
+function main(): void {
+    one();
+    two();
+}

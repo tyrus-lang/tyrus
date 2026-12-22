@@ -1,0 +1,25 @@
+interface E {
+    message: string;
+}
+
+function f(n: i32): i32 throws E {
+    if (n > 1) {
+        const e: E = { message: "thrown" };
+        throw e;
+    }
+
+    return n;
+}
+
+function g(n: i32): i32 {
+    const v: i32 = f(n) onfail  {
+        print("failed");
+        return -1;
+    };
+    return v;
+}
+
+function main(): void {
+    print(g(1));
+    print(g(2));
+}

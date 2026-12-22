@@ -1,0 +1,8 @@
+function main(): void {
+    let text = "x".repeat(9);
+    const t = text;
+    ["a"].forEach((s) => {
+        text += s;
+    });
+    print(t, text);
+}

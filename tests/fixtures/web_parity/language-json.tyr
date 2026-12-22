@@ -1,0 +1,22 @@
+interface P {
+    name: string;
+    n: i32;
+    f: f64;
+    tags: string[];
+    o?: string;
+}
+
+function main(): void {
+    const p: P = {
+        name: "a\"b",
+        n: 1,
+        f: 2.0,
+        tags: ["x", "y"],
+    };
+
+    print(p.toJson());
+    print(`${p.f}`);
+    const m: Map<string, i32> = Map();
+    m.set("k", 1);
+    print(m.size);
+}

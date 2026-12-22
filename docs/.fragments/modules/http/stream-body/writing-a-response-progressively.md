@@ -1,5 +1,5 @@
 ```tyrus
-import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+import { createRouter, HttpReply, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
 import { WritableStream } from "tyrus:stream";
 
 const app: HttpRouter = createRouter();

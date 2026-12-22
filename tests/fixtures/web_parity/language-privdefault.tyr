@@ -1,0 +1,17 @@
+function f(a: i32, b: i32 = 4): i32 {
+    return a * b;
+}
+
+function s(...n: i32[]): i32 {
+    let t: i32 = 0;
+
+    for (const x of n) {
+        t += x;
+    }
+
+    return t;
+}
+
+function main(): void {
+    print(f(2), f(2, 3), s(1, 2, 3));
+}

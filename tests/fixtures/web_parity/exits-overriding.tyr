@@ -1,0 +1,18 @@
+async function f(n: i32): Promise<string> {
+    try {
+        return `a${n}`;
+    } catch (e: Error) {
+        print("no");
+    } finally {
+        if (n > 0) {
+            return `b${n}`;
+        }
+    }
+
+    return "q";
+}
+
+async function main(): Promise<void> {
+    print(await f(1));
+    print(await f(0));
+}

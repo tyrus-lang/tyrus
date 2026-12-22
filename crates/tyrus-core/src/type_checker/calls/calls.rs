@@ -149,21 +149,31 @@ impl TypeChecker {
             for (parameter, explicit) in type_params.iter().zip(type_args) {
                 substitutions.insert(parameter.name.clone(), explicit.clone());
             }
-            let actuals = args
-                .iter()
-                .enumerate()
-                .map(|(index, arg)| {
-                    let expected_param = params.get(index).map(|p| substitute(p, &substitutions));
-                    if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
-                        let expected = expected_param
-                            .as_ref()
-                            .filter(|ty| !contains_unresolved_generic(ty));
-                        self.check_expr_with_expected(arg, expected)
-                    } else {
-                        self.check_expr(arg)
-                    }
-                })
-                .collect::<Vec<_>>();
+            // The other arguments settle what an arrow function receives, so
+            // `apply(4, (n) => n * 2)` knows `n` whatever the order they come in.
+            let mut actuals = vec![ValueType::Unknown; args.len()];
+            for (index, arg) in args.iter().enumerate() {
+                if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
+                    continue;
+                }
+                actuals[index] = self.check_expr(arg);
+                if let Some(expected) = params.get(index) {
+                    infer_generic_types(expected, &actuals[index], &mut substitutions);
+                }
+            }
+            for (index, arg) in args.iter().enumerate() {
+                if !matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
+                    continue;
+                }
+                let expected = params
+                    .get(index)
+                    .map(|parameter| substitute(parameter, &substitutions))
+                    .and_then(contextual_callback_type);
+                actuals[index] = self.check_expr_with_expected(arg, expected.as_ref());
+                if let Some(expected) = params.get(index) {
+                    infer_generic_types(expected, &actuals[index], &mut substitutions);
+                }
+            }
             let is_simd_call = matches!(
                 self.import_targets.get(callee).map(String::as_str),
                 Some(
@@ -173,9 +183,6 @@ impl TypeChecker {
                         | crate::simd::DIV_TARGET
                 )
             );
-            for (expected, actual) in params.iter().zip(&actuals) {
-                infer_generic_types(expected, actual, &mut substitutions);
-            }
             let is_db_query = self
                 .import_targets
                 .get(callee)
@@ -192,8 +199,13 @@ impl TypeChecker {
                     .entry("T".to_string())
                     .or_insert(Type::Unknown);
             }
+            // An argument of the wrong shape is reported on its own, and says
+            // why nothing could be inferred from it.
+            let misfit = params.iter().zip(&actuals).any(|(expected, actual)| {
+                !self.is_assignable(&substitute(expected, &substitutions), actual)
+            });
             for parameter in &type_params {
-                if !substitutions.contains_key(&parameter.name) {
+                if !misfit && !substitutions.contains_key(&parameter.name) {
                     self.error(
                         "E0282",
                         format!(
@@ -244,8 +256,20 @@ impl TypeChecker {
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
                 let expected = substitute(expected, &substitutions);
-                if !self.is_assignable(&expected, actual) {
-                    self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
+                if !self.is_assignable(&expected, actual)
+                    && !self.reported_as_unknown_type(&expected)
+                {
+                    let help = started_task_help(&expected, actual);
+                    self.error_at_with_help(
+                        "E0308",
+                        format!(
+                            "type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`",
+                            index + 1,
+                            actual.display()
+                        ),
+                        args.get(index).map_or(Span::DUMMY, |argument| argument.span),
+                        help.into_iter().collect(),
+                    );
                 }
             }
             if let (Some(target), Some(argument), Some(actual)) = (
@@ -368,12 +392,12 @@ impl TypeChecker {
             self.validate_decorated_call_arguments(callee, args);
             if is_channel_shaped(&type_params, &params, &ret) {
                 if let Some(payload) = substitutions.get(&type_params[0].name)
-                    && !is_supported_channel_payload(payload)
+                    && !self.is_shareable_payload(payload)
                 {
                     self.error(
                             "E3036",
                             format!(
-                                "`channel<{payload}>` is not supported yet: channel payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                                "a channel cannot hold `{payload}`: tasks on other threads reach the value, so it must be one that can be owned and copied on its own"
                             ),
                             Some(callee),
                         );
@@ -388,24 +412,24 @@ impl TypeChecker {
             }
             if is_mutex_shaped(&type_params, &params, &ret)
                 && let Some(payload) = substitutions.get(&type_params[0].name)
-                && !is_supported_mutex_payload(payload)
+                && !self.is_shareable_payload(payload)
             {
                 self.error(
                             "E3037",
                             format!(
-                                "`Mutex<{payload}>` is not supported yet: mutex payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                                "a `Mutex` cannot hold `{payload}`: tasks on other threads reach the value, so it must be one that can be owned and copied on its own"
                             ),
                             Some(callee),
                         );
             }
             if is_rwlock_shaped(&type_params, &params, &ret)
                 && let Some(payload) = substitutions.get(&type_params[0].name)
-                && !is_supported_rwlock_payload(payload)
+                && !self.is_shareable_payload(payload)
             {
                 self.error(
                             "E3038",
                             format!(
-                                "`RwLock<{payload}>` is not supported yet: RwLock payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                                "a `RwLock` cannot hold `{payload}`: tasks on other threads reach the value, so it must be one that can be owned and copied on its own"
                             ),
                             Some(callee),
                         );
@@ -442,7 +466,8 @@ impl TypeChecker {
                     self.arrow_signatures.insert(span, Type::Tuple(inferred));
                 }
             }
-            let return_type = substitute(&ret, &substitutions);
+            let return_type =
+                super::type_names::without_void_elements(substitute(&ret, &substitutions));
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
 
@@ -470,7 +495,7 @@ impl TypeChecker {
         }
 
         let ValueType::Known(Type::Function {
-            params: sig_params,
+            params: mut sig_params,
             ret,
         }) = callee_ty
         else {
@@ -490,7 +515,23 @@ impl TypeChecker {
                     )],
                 );
             } else if !matches!(callee_ty, ValueType::Unknown | ValueType::Error) {
-                self.error("E0618", format!("`{callee}` is not callable"), Some(callee));
+                let help = match &callee_ty {
+                    ValueType::Known(ty) if args.is_empty() => vec![format!(
+                        "`{callee}` holds a value of type `{ty}`, not a function; use it without the parentheses, as `{callee}`"
+                    )],
+                    ValueType::Known(ty) => {
+                        vec![format!(
+                            "`{callee}` has type `{ty}`, which is not a function"
+                        )]
+                    }
+                    _ => Vec::new(),
+                };
+                self.error_with_help(
+                    "E0618",
+                    format!("`{callee}` is not callable"),
+                    Some(callee),
+                    help,
+                );
             }
             return if matches!(callee_ty, ValueType::Unknown) {
                 ValueType::Unknown
@@ -511,17 +552,26 @@ impl TypeChecker {
             );
         }
 
+        if let ([value], [updater]) = (sig_params.as_mut_slice(), args)
+            && !matches!(value, Type::Function { .. })
+            && matches!(updater.kind(), ExprKind::ArrowFn { .. })
+            && self.is_signal_setter(callee)
+        {
+            *value = Type::Function {
+                params: vec![value.clone()],
+                ret: Box::new(value.clone()),
+            };
+        }
+
         self.check_archive_pack_literals(args, &sig_params, &ret);
         self.check_compress_literals(args, &sig_params, &ret);
 
         let has_rest = self
-            .fn_param_metadata
-            .get(callee)
+            .callee_parameters(callee)
             .and_then(|p| p.last())
             .is_some_and(|p| p.rest);
         let mandatory_count = self
-            .fn_param_metadata
-            .get(callee)
+            .callee_parameters(callee)
             .map(|meta| {
                 meta.iter()
                     .filter(|p| !p.optional && p.default_value.is_none() && !p.rest)
@@ -578,7 +628,10 @@ impl TypeChecker {
             if let Some(expected) = expected {
                 self.require_mut_ref_place(expected, arg);
                 let label = format!("argument {} of `{callee}`", index + 1);
-                if !reported_specifically && !self.is_assignable(expected, &actual) {
+                if !reported_specifically
+                    && !self.is_assignable(expected, &actual)
+                    && !self.reported_as_unknown_type(expected)
+                {
                     if let Some((name, module)) = self.unimported_native_interface(expected) {
                         self.error_at_with_help(
                             "E0412",
@@ -594,13 +647,13 @@ impl TypeChecker {
                     {
                         self.error_at_with_help("E0412", message, arg.span, vec![help]);
                     } else {
-                        self.error(
+                        self.error_on_expr(
                             "E0308",
                             format!(
-                                "type mismatch for `{label}`: expected `{expected}`, found `{}`",
+                                "type mismatch for {label}: expected `{expected}`, found `{}`",
                                 actual.display()
                             ),
-                            expression_subject(arg).or(Some(callee)),
+                            arg,
                         );
                     }
                 }
@@ -612,6 +665,7 @@ impl TypeChecker {
             }
         }
         self.validate_decorated_call_arguments(callee, args);
+        self.record_omitted_arguments(callee, args.len(), span);
         if has_rest {
             let rest_array_type = sig_params.last().cloned();
             let rest_element = rest_array_type.as_ref().and_then(|ty| match ty {
@@ -628,7 +682,7 @@ impl TypeChecker {
                         self.error(
                                 "E0308",
                                 format!(
-                                    "type mismatch for spread `{label}`: expected `{expected}`, found `{}`",
+                                    "type mismatch for spread {label}: expected `{expected}`, found `{}`",
                                     actual.display()
                                 ),
                                 expression_subject(inner).or(Some(callee)),
@@ -644,11 +698,13 @@ impl TypeChecker {
                             &label,
                         );
                     }
-                    if !self.is_assignable(rest_element, &actual) {
+                    if !self.is_assignable(rest_element, &actual)
+                        && !self.reported_as_unknown_type(rest_element)
+                    {
                         self.error(
                             "E0308",
                             format!(
-                                "type mismatch for `{label}`: expected `{rest_element}`, found `{}`",
+                                "type mismatch for {label}: expected `{rest_element}`, found `{}`",
                                 actual.display()
                             ),
                             expression_subject(arg).or(Some(callee)),
@@ -708,7 +764,7 @@ impl TypeChecker {
     }
 
     pub(super) fn check_call_effects(&mut self, callee: &str, args: &[Expr], span: Span) {
-        let mut effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
+        let mut effects = self.callee_effects(callee).to_vec();
         if effects.is_empty()
             && let Some(ValueType::Known(Type::Throws {
                 effects: declared, ..
@@ -728,7 +784,7 @@ impl TypeChecker {
     }
 
     pub(super) fn effect_reaches_the_caller_as_a_jump(&self, callee: &str) -> bool {
-        if self.async_fns.contains(callee) {
+        if self.async_fns.contains(callee) && self.local_binding_scope(callee).is_none() {
             return false;
         }
         let returns_promise = self
@@ -745,7 +801,7 @@ impl TypeChecker {
         callee: &str,
         args: &[Expr],
     ) -> bool {
-        let Some(params) = self.fn_param_metadata.get(callee) else {
+        let Some(params) = self.callee_parameters(callee) else {
             return false;
         };
         let mut has_decorators = false;
@@ -963,9 +1019,8 @@ impl TypeChecker {
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
             && !self.has_symbol("process")
         {
-            let ordinal = self.expressions.len() as u32;
             self.expressions.push(InferredExpression {
-                ordinal,
+                span: object.span,
                 ty: "process".to_string(),
             });
             if !matches!(
@@ -1017,9 +1072,8 @@ impl TypeChecker {
             return ValueType::Known(Type::Never);
         }
         if matches!(object.kind(), ExprKind::Ident(name) if name == "console") {
-            let ordinal = self.expressions.len() as u32;
             self.expressions.push(InferredExpression {
-                ordinal,
+                span: object.span,
                 ty: "console".to_string(),
             });
             if !matches!(method, "log" | "error" | "warn") {
@@ -1030,14 +1084,7 @@ impl TypeChecker {
                 );
             }
             for arg in args {
-                let ty = self.check_expr(arg);
-                if !is_console_value(&ty) {
-                    self.error(
-                        "E0277",
-                        format!("console output does not support type `{}`", ty.display()),
-                        expression_subject(arg),
-                    );
-                }
+                self.check_console_argument("console output", arg);
             }
             return ValueType::Known(Type::Void);
         }
@@ -1204,6 +1251,9 @@ impl TypeChecker {
                 return ValueType::Error;
             }
             if let Some(extension) = matching_extensions.last().cloned() {
+                if let Some(call) = self.span_stack.last() {
+                    self.extension_calls.insert(*call, extension.owner.clone());
+                }
                 let expected_args = extension.params.len().saturating_sub(1);
                 if args.len() != expected_args {
                     self.error(
@@ -1553,7 +1603,9 @@ impl TypeChecker {
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
                 let expected = substitute(expected, &substitutions);
-                if !self.is_assignable(&expected, actual) {
+                if !self.is_assignable(&expected, actual)
+                    && !self.reported_as_unknown_type(&expected)
+                {
                     self.span_stack.push(args[index].span);
                     self.error(
                         "E0308",
@@ -1647,10 +1699,11 @@ impl TypeChecker {
         for arg in args {
             self.check_expr(arg);
         }
-        let help = match &object_ty {
-            ValueType::Known(Type::Named(name)) => self.unimported_interface_help(name),
-            _ => Vec::new(),
-        };
+        // Why the receiver has no type was reported where it failed.
+        if matches!(object_ty, ValueType::Error) {
+            return ValueType::Error;
+        }
+        let help = self.missing_member_help(&object_ty, &format!("{method}(...)"));
         self.error_with_help(
             "E0599",
             format!(
@@ -1661,6 +1714,58 @@ impl TypeChecker {
             help,
         );
         ValueType::Error
+    }
+
+    /// Points an unknown method at its name, and keeps silent about callbacks
+    /// whose parameters only that method could have typed.
+    pub(in crate::type_checker) fn settle_unknown_method(
+        &mut self,
+        before: usize,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+    ) {
+        let Some(unknown) = (before..self.diagnostics.len()).find(|index| {
+            let diagnostic = &self.diagnostics[*index];
+            diagnostic.code == "E0599" && diagnostic.subject.as_deref() == Some(method)
+        }) else {
+            return;
+        };
+        self.diagnostics[unknown].span = Some(method_span);
+        let untyped = args
+            .iter()
+            .filter(|arg| {
+                matches!(arg.kind(), ExprKind::ArrowFn { params, .. }
+                    if params.iter().any(|param| matches!(param.ty, Type::Infer)))
+            })
+            .map(|arg| arg.span)
+            .collect::<Vec<_>>();
+        let mut index = 0;
+        self.diagnostics.retain(|diagnostic| {
+            index += 1;
+            index <= before
+                || index == unknown + 1
+                || !diagnostic.span.is_some_and(|span| {
+                    untyped
+                        .iter()
+                        .any(|callback| callback.start <= span.start && span.end <= callback.end)
+                })
+        });
+    }
+
+    /// How to reach a member that the receiver has only once its value was
+    /// taken out of an optional or a `Result`.
+    pub(super) fn missing_member_help(&self, receiver: &ValueType, member: &str) -> Vec<String> {
+        match receiver {
+            ValueType::Known(Type::Named(name)) => self.unimported_interface_help(name),
+            ValueType::Known(Type::Optional(_)) => vec![format!(
+                "the value may be absent: read it with `?.{member}`, or test a `const` that holds it"
+            )],
+            ValueType::Known(Type::Result { .. }) => vec![format!(
+                "a `Result` holds a value or an error: take the value with `match`, `?` or `onfail` before reading `{member}`"
+            )],
+            _ => Vec::new(),
+        }
     }
 
     pub(super) fn check_test_modifier_call(
@@ -1817,8 +1922,63 @@ impl TypeChecker {
         })
     }
 
+    /// The innermost scope that declares `name`, unless it is the module's.
+    pub(super) fn local_binding_scope(&self, name: &str) -> Option<usize> {
+        self.scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+            .filter(|scope| *scope > 0)
+    }
+
+    /// The parameters of the function `callee` names here: those of a local
+    /// arrow function, or those of a function of the module when nothing local
+    /// hides it. A parameter that merely has a function type has none.
+    pub(super) fn callee_parameters(&self, callee: &str) -> Option<&Vec<Param>> {
+        match self.local_binding_scope(callee) {
+            Some(scope) => self.local_functions[scope].get(callee),
+            None => self.fn_param_metadata.get(callee),
+        }
+    }
+
+    /// What a module function named `callee` throws, when that is what the
+    /// name means here.
+    pub(super) fn callee_effects(&self, callee: &str) -> &[Type] {
+        if self.local_binding_scope(callee).is_some() {
+            return &[];
+        }
+        self.fn_throws.get(callee).map_or(&[], Vec::as_slice)
+    }
+
+    /// Remembers the default values a call of a local function leaves out, for
+    /// the loader to write them into the call.
+    fn record_omitted_arguments(&mut self, callee: &str, provided: usize, span: Span) {
+        if self.local_binding_scope(callee).is_none() {
+            return;
+        }
+        let Some(params) = self.callee_parameters(callee) else {
+            return;
+        };
+        let Some(last_default) = params
+            .iter()
+            .rposition(|parameter| parameter.default_value.is_some())
+        else {
+            return;
+        };
+        // An optional parameter before the last default has no expression for
+        // its absence, so the call keeps the ones after it to itself.
+        let omitted = params
+            .iter()
+            .take(last_default + 1)
+            .skip(provided)
+            .map_while(|parameter| parameter.default_value.as_deref().cloned())
+            .collect::<Vec<_>>();
+        if !omitted.is_empty() {
+            self.omitted_arguments.insert(span, omitted);
+        }
+    }
+
     pub(super) fn validate_decorated_call_arguments(&mut self, callee: &str, args: &[Expr]) {
-        let Some(params) = self.fn_param_metadata.get(callee).cloned() else {
+        let Some(params) = self.callee_parameters(callee).cloned() else {
             return;
         };
         for (param, arg) in params.iter().zip(args) {
@@ -1906,4 +2066,43 @@ impl TypeChecker {
         }
         crate::module_loader::native_interface_module(name).map(|module| (name.clone(), module))
     }
+}
+
+/// What an arrow function passed to a generic function is checked against.
+/// Its parameters must be settled; a return type that still names a type
+/// parameter is left to the body of the arrow, which settles it.
+fn contextual_callback_type(expected: Type) -> Option<Type> {
+    if !contains_unresolved_generic(&expected) {
+        return Some(expected);
+    }
+    let Type::Function { params, ret } = expected else {
+        return None;
+    };
+    if params.iter().any(contains_unresolved_generic) {
+        return None;
+    }
+    let ret = if contains_unresolved_generic(&ret) {
+        Box::new(Type::Infer)
+    } else {
+        ret
+    };
+    Some(Type::Function { params, ret })
+}
+
+/// Why a promise is not accepted where a task that already runs is expected.
+fn started_task_help(expected: &Type, actual: &ValueType) -> Option<String> {
+    fn element(ty: &Type) -> &Type {
+        match transparent_type(ty) {
+            Type::Array(element) => transparent_type(element),
+            other => other,
+        }
+    }
+    let named =
+        |ty: &Type, wanted: &str| matches!(element(ty), Type::Apply { name, .. } if name == wanted);
+    (named(expected, "JoinHandle")
+        && matches!(actual, ValueType::Known(found) if named(found, "Promise")))
+    .then(|| {
+        "start each call as a task with `spawn(async (): Promise<void> => await call())`, or wait for the promises with `Promise.all`"
+            .to_string()
+    })
 }

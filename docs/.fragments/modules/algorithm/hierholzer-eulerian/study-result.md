@@ -3,7 +3,7 @@ interface HierholzerEulerianInfo {
     path: usize[]?;
     usedEdgeCount: usize;
     examinedEdgeCount: usize;
-    isCircuit: bool;
+    isCircuit: boolean;
     stackPushCount: usize;
     stackPopCount: usize;
     joinedCycleCount: usize;

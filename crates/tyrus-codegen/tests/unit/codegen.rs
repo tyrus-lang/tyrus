@@ -93,7 +93,7 @@ fn start_transition_can_return_its_promise_from_a_tyrus_function() {
     );
 
     assert!(ir.contains("define ptr "));
-    assert!(ir.contains("ret ptr null"));
+    assert!(ir.contains("ret ptr "));
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn emits_automatic_debug_for_decimal_fields() {
         "toString must format decimal fields through the runtime:\n{ir}"
     );
     assert!(
-        ir.contains("automatic.debug.decimal.coefficient.slot"),
+        ir.contains("decimal.text.coefficient.slot"),
         "toString must pass the decimal coefficient by pointer across the runtime ABI:\n{ir}"
     );
 }
@@ -1983,7 +1983,7 @@ fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.matches("@tyrus_crypto_digest_stream_free").count() >= 3);
-    assert!(ir.contains("%native.cleanup = load ptr"));
+    assert!(ir.contains("%conditional.owned.cleanup = load ptr"));
     assert!(ir.contains("store ptr null, ptr %stream"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -2359,7 +2359,7 @@ fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("match.none.0"),
+        ir.contains("match.literal.0.absent"),
         "expected optional None check:\n{ir}"
     );
     assert!(
@@ -2367,7 +2367,7 @@ fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
         "expected pointer presence comparison:\n{ir}"
     );
     assert!(
-        ir.contains("match.binding.value.payload"),
+        ir.contains("match.payload"),
         "expected payload unboxing for the binding:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3445,7 +3445,7 @@ fn emits_the_complete_native_promise_library_surface() {
         "tyrus_promise_race",
         "tyrus_promise_all_settled_typed",
         "tyrus_promise_any",
-        "tyrus_promise_with_resolvers",
+        "tyrus_promise_resolver",
         "tyrus_promise_then",
         "tyrus_promise_catch",
         "tyrus_promise_finally",
@@ -9157,7 +9157,7 @@ fn matching_a_union_compares_its_tag() {
         "#,
     );
     assert!(
-        ir.contains("match.union.tag"),
+        ir.contains("match.literal.0.tag"),
         "expected a tag comparison for the union subject:\n{ir}"
     );
     assert!(

@@ -1,0 +1,19 @@
+enum E {
+    A(string),
+    B,
+}
+
+function make(p: string): E {
+    return E.A(p + "1");
+}
+
+function main(): void {
+    match (make("r".repeat(20))) {
+        E.A(t) => {
+            print("x".repeat(3), t);
+        }
+        E.B => {
+            print("b".repeat(3));
+        }
+    }
+}

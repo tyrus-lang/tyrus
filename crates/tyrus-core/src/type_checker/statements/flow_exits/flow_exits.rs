@@ -68,26 +68,26 @@ impl TypeChecker {
                                     );
                                 return;
                             }
-                            let actual = self.check_expr(&args[0]);
-                            let actual_ty = value_type_to_type(&actual);
-                            let exact = actual_ty.as_ref().is_some_and(|ty| {
-                                ty == target
-                                    || matches!(
-                                        (&actual, target),
-                                        (
-                                            ValueType::IntegerLiteral
-                                                | ValueType::NegativeIntegerLiteral,
-                                            Type::I32
-                                        ) | (ValueType::FloatLiteral, Type::F64)
-                                    )
-                            });
-                            if !exact && !matches!(actual, ValueType::Error) {
+                            let payload = &args[0];
+                            let target = target.clone();
+                            let actual = self.check_expr_as(payload, &target);
+                            self.span_stack.push(payload.span);
+                            if self.missing_object_field(&target, &actual).is_some()
+                                || self.excess_object_field(&target, &actual).is_some()
+                            {
+                                self.require_assignable(&target, &actual, callee, "E0308");
+                            } else if !self.is_assignable(&target, &actual) {
                                 self.error(
-                                        "E0308",
-                                        format!("`{callee}` payload must have exactly type `{target}`, found `{}`", actual.display()),
-                                        expression_subject(&args[0]),
-                                    );
+                                    "E0308",
+                                    format!(
+                                        "the payload of `{callee}` must be `{target}`, found `{}`",
+                                        actual.display()
+                                    ),
+                                    None,
+                                );
                             }
+                            self.span_stack.pop();
+                            self.require_integer_literal_fits(&target, payload);
                             return;
                         }
                         let actual = self.check_expr(expr);

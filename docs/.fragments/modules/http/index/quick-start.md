@@ -1,5 +1,6 @@
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpReply, HttpRequest, HttpRouter, HttpServer, HttpStatus } from "tyrus:http";
+import { Mutex } from "tyrus:task";
 
 interface TodoItem {
     id: i64;
@@ -18,26 +19,30 @@ interface CreateTodoInput {
 }
 
 const app: HttpRouter = createRouter();
-let nextId: i64 = 1;
-const todos: TodoItem[] = [];
+const todos = Mutex<TodoItem[]>([]);
 
 app.get("/todos", {
     response: { 200: TodoListResponse },
-    handler: (request, reply) => {
+    handler: async (request, reply): Promise<void> => {
+        const list = await todos.lock();
         reply.status(HttpStatus.Ok).send({
-            items: todos,
-            total: todos.length as i32,
+            items: list.value.copy(),
+            total: list.value.length as i32,
         });
     },
 });
 
 app.post("/todos", {
+    body: CreateTodoInput,
     response: { 201: TodoItem },
-    handler: (request, reply) => {
-        const input: CreateTodoInput = request.body;
-        const todo: TodoItem = { id: nextId, title: input.title, done: false };
-        nextId += 1;
-        todos.push(todo);
+    handler: async (request, reply): Promise<void> => {
+        const list = await todos.lock();
+        const todo: TodoItem = {
+            id: list.value.length as i64 + 1,
+            title: request.body.title,
+            done: false,
+        };
+        list.value.push(todo.copy());
         reply.status(HttpStatus.Created).send(todo);
     },
 });

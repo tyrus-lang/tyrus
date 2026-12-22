@@ -17,6 +17,22 @@ Los arms usan directamente `pattern => body`. Para una única expresión devuelt
 <!-- @include: ../../.fragments/language/pattern-matching/compact-arm-returns.md -->
 :::
 
+## Match como valor
+
+Un `match` puede ser el inicializador de un `const` o de un `let`. En ese caso los brazos se separan con `,`, y `patrón => valor` entrega el valor a la declaración en lugar de devolverlo. Los paréntesis alrededor del valor examinado son opcionales en esta forma.
+
+<!-- @include: ../../.fragments/language/pattern-matching/match-value.md -->
+
+Cada brazo entrega un valor o sale: un brazo escrito como bloque termina con `return`, `throw` o `continue`. Algún brazo siempre tiene que coincidir, así que un valor con más casos que los que nombran los brazos necesita un `_` final. Sin anotación, el primer brazo que entrega un valor define el tipo, y los demás se verifican contra él.
+
+Un brazo que no hace ninguna de las dos cosas se rechaza, porque la declaración quedaría sin valor allí:
+
+::: danger error
+<!-- @include: ../../.fragments/language/pattern-matching/match-value-error.md -->
+:::
+
+`match` solo entrega un valor a una declaración. Para usarlo como argumento o como parte de una expresión, declare el valor antes.
+
 ## Match en Unions
 
 <!-- @include: ../../.fragments/language/pattern-matching/match-over-unions.md -->
@@ -38,6 +54,8 @@ Los patrones de array desestructuran valores `Array<T>` y `readonly Array<T>`. `
 ## Match de Literal
 
 Compara directamente contra valores constantes como strings, números o booleanos.
+
+Un literal tiene que ser un valor que el subject pueda tener: un subject de punto flotante se compara con `2.0`, y no con `2`, y un número que no cabe en el tipo del subject se rechaza. Los números pueden ser negativos. Cuando el subject es una unión o un opcional, el literal coincide solo con el miembro de su propio tipo, y un literal nunca cuenta como cobertura del tipo entero.
 
 <!-- @include: ../../.fragments/language/pattern-matching/literal-match.md -->
 
@@ -65,11 +83,15 @@ Usa `_` para coincidir con cualquier valor que no fue coincidido por arms anteri
 
 Agrega condiciones `if` en arms para coincidencia más específica.
 
+El guard de un arm solo se ejecuta cuando el patrón de ese arm coincide, así que puede leer los bindings.
+
 <!-- @include: ../../.fragments/language/pattern-matching/guard-pattern.md -->
 
 ## Destructuring de Objeto
 
 Desestructura objetos y coincide con valores específicos de campos.
+
+Un patrón nombra los campos que necesita y puede dejar fuera los demás. Un campo opcional conserva el tipo `T?` en el binding. Un patrón sin literales coincide con todo valor de una interfaz, así que puede ser el último arm. Sobre una unión, el patrón tiene que describir exactamente un miembro: compara el campo que diferencia a los miembros, como en `{ kind: "circle", radius }`.
 
 <!-- @include: ../../.fragments/language/pattern-matching/object-destructure.md -->
 

@@ -1,0 +1,14 @@
+function dbl(n: i32): i32 {
+    return n * 2;
+}
+
+function inc(n: i32): i32 {
+    return n + 1;
+}
+
+function main(): void {
+    const r = 3
+        |> dbl
+        |> inc;
+    print(r);
+}

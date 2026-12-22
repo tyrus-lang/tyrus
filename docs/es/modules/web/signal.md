@@ -38,6 +38,12 @@ Cuando una señal se lee dentro de interpolaciones JSX (`{count}`) o atributos d
 
 A diferencia de los motores con reconciliación de Virtual DOM completo que re-renderizan subárboles enteros, los signals disparan actualizaciones exclusivamente en el nodo de texto o atributo que leyó la señal.
 
+## Señales en Props y Funciones
+
+Una prop leída dentro del JSX o de un atributo sigue a la señal que recibió, y lo mismo vale para la llamada a una función que lee una señal. Un valor guardado en una `const` mientras el componente se ejecuta se lee una vez y queda como estaba:
+
+<!-- @include: ../../../.fragments/modules/web/signal/props.md -->
+
 ## Actualización Funcional del Setter
 
 El setter también acepta una función transformadora que recibe el valor anterior y devuelve el siguiente valor:

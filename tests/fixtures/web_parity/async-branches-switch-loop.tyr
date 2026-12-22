@@ -1,0 +1,19 @@
+const g = async (): Promise<string> => {
+    return "g" + "h";
+};
+
+async function main(): Promise<void> {
+    for (let hit = 0; hit < 3; hit += 1) {
+        switch (hit) {
+            case 0:
+                const v = await g();
+                print(v);
+                break;
+            case 1:
+                await g();
+                break;
+            default:
+                print(await g());
+        }
+    }
+}

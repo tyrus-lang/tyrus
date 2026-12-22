@@ -17,7 +17,7 @@ const main = (): void => {
 ```text
 error[E0308]: type mismatch for `search`: expected `Regex`, found `string`
 at /src/main.tyr:3:25
-    const atSign: i32 = email.search("@"); // [!code error]
+    const atSign: i32 = email.search("@");
                         ^^^^^^^^^^^^^^^^^
 help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```

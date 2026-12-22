@@ -1,3 +1,8 @@
+/// Stack of a thread that compiles or analyzes a program. The tree is walked
+/// recursively, and a generated chain of a few thousand operands needs far
+/// more than the default of a thread. Only the part in use takes memory.
+pub const COMPILER_STACK_SIZE: usize = 256 * 1024 * 1024;
+
 #[path = "algorithm/algorithm.rs"]
 pub mod algorithm;
 #[path = "analysis/analysis.rs"]
@@ -54,8 +59,12 @@ pub mod encoding;
 pub mod env;
 #[path = "escape_analysis/escape_analysis.rs"]
 pub mod escape_analysis;
+#[path = "exit_narrowing/exit_narrowing.rs"]
+pub mod exit_narrowing;
 #[path = "figlet/figlet.rs"]
 pub mod figlet;
+#[path = "free_names/free_names.rs"]
+pub mod free_names;
 #[path = "http_body/http_body.rs"]
 pub mod http_body;
 #[path = "http_config/http_config.rs"]
@@ -64,6 +73,8 @@ pub mod http_config;
 pub mod keywords;
 #[path = "lexer/lexer.rs"]
 pub mod lexer;
+#[path = "match_results/match_results.rs"]
+pub mod match_results;
 #[path = "memory/memory.rs"]
 pub mod memory;
 #[path = "mentions/mentions.rs"]
@@ -84,12 +95,16 @@ pub mod openapi;
 pub mod os;
 #[path = "parser/parser.rs"]
 pub mod parser;
+#[path = "payload_literals/payload_literals.rs"]
+mod payload_literals;
 #[path = "project/project.rs"]
 pub mod project;
 #[path = "simd.rs"]
 pub mod simd;
 #[path = "span/span.rs"]
 pub mod span;
+#[path = "storage_layout/storage_layout.rs"]
+pub mod storage_layout;
 #[path = "style_text/style_text.rs"]
 pub mod style_text;
 #[path = "task/task.rs"]
@@ -110,6 +125,8 @@ pub mod typeof_name;
 pub mod validators;
 #[path = "web/web.rs"]
 pub mod web;
+#[path = "web_target/web_target.rs"]
+pub mod web_target;
 
 #[cfg(kani)]
 #[path = "kani_proofs/kani_proofs.rs"]

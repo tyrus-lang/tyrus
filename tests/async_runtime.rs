@@ -4240,15 +4240,11 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_rejects_an_unsupported_payload_type() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:task";
-
-interface Point {
-    x: i32;
-    y: i32;
-}
+        r#"import { HttpRouter } from "tyrus:http";
+import { channel } from "tyrus:task";
 
 export async function main(): Promise<void> {
-    const [tx, rx] = channel<Point>();
+    const [tx, rx] = channel<HttpRouter>();
     rx.close();
 }
 "#,
@@ -4640,15 +4636,11 @@ async function main(): Promise<void> {
 #[test]
 fn mutex_rejects_an_unsupported_payload_type() {
     let project = AsyncProject::new(
-        r#"import { Mutex } from "tyrus:task";
-
-interface Point {
-    x: i32;
-    y: i32;
-}
+        r#"import { HttpRouter, createRouter } from "tyrus:http";
+import { Mutex } from "tyrus:task";
 
 export async function main(): Promise<void> {
-    const guarded = Mutex<Point>({ x: 1, y: 2 });
+    const guarded = Mutex<HttpRouter>(createRouter());
     console.log("unreachable");
 }
 "#,
@@ -4820,15 +4812,11 @@ async function main(): Promise<void> {
 #[test]
 fn rwlock_rejects_an_unsupported_payload_type() {
     let project = AsyncProject::new(
-        r#"import { RwLock } from "tyrus:task";
-
-interface Point {
-    x: i32;
-    y: i32;
-}
+        r#"import { HttpRouter, createRouter } from "tyrus:http";
+import { RwLock } from "tyrus:task";
 
 export async function main(): Promise<void> {
-    const guarded = RwLock<Point>({ x: 1, y: 2 });
+    const guarded = RwLock<HttpRouter>(createRouter());
     console.log("unreachable");
 }
 "#,
@@ -7552,4 +7540,202 @@ const main = async (): Promise<void> => {
 "#,
     );
     assert_eq!(output, "8\ndone\n");
+}
+
+/// A promise kept in a field can be reached by two names, and the checker only
+/// follows bindings. The second `await` stops the program and says why.
+#[test]
+fn awaiting_the_same_promise_through_a_field_twice_explains_itself() {
+    let project = AsyncProject::new(
+        r#"interface Held {
+    promise: Promise<string>;
+}
+const text = async (value: string): Promise<string> => value.toUpperCase();
+const main = async (): Promise<void> => {
+    const held: Held = { promise: text("ab") };
+    print(await held.promise);
+    print(await held.promise);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the program should have stopped");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "AB\n");
+    assert!(
+        error.contains("was already awaited through another binding, field or element"),
+        "{error}"
+    );
+}
+
+/// What a statement computes before an `await` runs before it, in the order it
+/// was written.
+#[test]
+fn effects_around_an_await_run_in_the_order_they_are_written() {
+    let output = build_and_run_async(
+        r#"const log = (name: string): i32 => {
+    print(name);
+    return 1;
+};
+const later = async (name: string): Promise<i32> => {
+    print(name);
+    return 2;
+};
+const add = (a: i32, b: i32, c: i32): i32 => a + b + c;
+const main = async (): Promise<void> => {
+    print(add(log("first"), await later("second"), log("third")));
+};
+"#,
+    );
+    assert_eq!(output, "first\nsecond\nthird\n4\n");
+}
+
+#[test]
+fn a_lock_guard_opens_the_lock_where_its_block_ends() {
+    let output = build_and_run_async(
+        r#"import { Mutex } from "tyrus:task";
+
+const fail = (): void throws string => {
+    throw "stop";
+};
+
+async function main(): Promise<void> {
+    const total = Mutex<i32>(0);
+
+    if (true) {
+        const guard = await total.lock();
+        guard.value += 1;
+    }
+    print(total.tryLock() ? "open" : "held");
+
+    for (let i = 0; i < 5; i += 1) {
+        const guard = await total.lock();
+        guard.value += 1;
+        if (i === 1) {
+            continue;
+        }
+        if (i === 3) {
+            break;
+        }
+        guard.value += 10;
+    }
+
+    try {
+        const guard = await total.lock();
+        guard.value += 100;
+        fail();
+        guard.value += 1000;
+    } catch (reason: string) {
+        const guard = await total.lock();
+        print(reason, guard.value);
+    } finally {
+        const guard = await total.lock();
+        guard.value += 1;
+    }
+
+    const guard = await total.lock();
+    print(guard.value);
+}
+"#,
+    );
+    assert_eq!(output, "open\nstop 125\n126\n");
+}
+
+#[test]
+fn a_mutex_holds_lists_of_structs_text_and_maps() {
+    let output = build_and_run_async(
+        r#"import { Mutex, spawn } from "tyrus:task";
+
+interface Item {
+    id: i64;
+    name: string;
+}
+
+const items = Mutex<Item[]>([]);
+
+const add = async (id: i64): Promise<void> => {
+    const guard = await items.lock();
+    guard.value.push({ id, name: `n${id}` });
+};
+
+async function main(): Promise<void> {
+    const first = spawn(async () => {
+        await add(1);
+    });
+    await first.join();
+    await add(2);
+
+    const label = Mutex<string>("a");
+    if (true) {
+        const guard = await label.lock();
+        guard.value += "b".repeat(2);
+    }
+
+    const start: Map<string, string> = {};
+    const index = Mutex<Map<string, string>>(start);
+    if (true) {
+        const guard = await index.lock();
+        guard.value.set("k", "v".repeat(3));
+    }
+
+    if (true) {
+        const list = await items.lock();
+        list.value[1].name += "!";
+        const copy = list.value;
+        print(copy.length, copy[1].name);
+    }
+    if (true) {
+        const text = await label.lock();
+        print(text.value);
+    }
+    const map = await index.lock();
+    print(map.value.get("k") ?? "-");
+}
+"#,
+    );
+    assert_eq!(output, "2 n2!\nabb\nvvv\n");
+}
+
+#[test]
+fn a_guard_nobody_keeps_opens_the_lock_with_its_statement() {
+    let output = build_and_run_async(
+        r#"import { Mutex, RwLock, Semaphore } from "tyrus:task";
+
+const next = (counter: Mutex<i32>): i32 => {
+    const guard = counter.tryLock();
+    if (guard) {
+        guard.value += 1;
+        return guard.value;
+    }
+    return -1;
+};
+
+async function main(): Promise<void> {
+    const counter = Mutex<i32>(4);
+    counter.tryLock();
+    if (counter.tryLock()) {
+        print("open");
+    }
+    print(next(counter), next(counter));
+
+    const permits = Semaphore(1);
+    print(permits.tryAcquire() ? "free" : "taken");
+    print(permits.tryAcquire() ? "free" : "taken");
+
+    const shared = RwLock<i32>(1);
+    shared.tryWrite();
+    print(shared.tryRead() ? "free" : "taken");
+    await counter.lock();
+    const guard = await counter.lock();
+    print(guard.value);
+}
+"#,
+    );
+    assert_eq!(output, "open\n5 6\nfree\nfree\nfree\n6\n");
 }

@@ -155,6 +155,8 @@ Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o 
 Unwrap forçado com `value!` é rejeitado pelo compilador (`E0716`) porque pode transformar ausência em falha de runtime. Faça narrowing do valor com `if (value)` ou forneça um fallback com `??`.
 :::
 
+As alternativas podem ser encadeadas: `a ?? b` continua opcional enquanto `b` puder estar ausente, então `a ?? b ?? "none"` dá o primeiro valor que existir.
+
 Tipos opcionais se compõem com coleções e retornos de função:
 
 <!-- @include: ../../.fragments/language/types/optional-composition.md -->

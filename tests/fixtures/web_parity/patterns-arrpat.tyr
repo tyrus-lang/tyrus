@@ -1,0 +1,20 @@
+function f(p: i32[]): string {
+    match (p) {
+        [] => {
+            return "empty";
+        }
+        [1, ...rest] => {
+            return `one ${rest.length}`;
+        }
+        [a, b] => {
+            return `two ${a + b}`;
+        }
+        _ => {
+            return "other";
+        }
+    }
+}
+
+function main(): void {
+    print(f([]), f([1, 2, 3]), f([4, 5]), f([7]));
+}

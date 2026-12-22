@@ -1,0 +1,12 @@
+function f(a: i32, b: i32 = 3): i32 {
+    return a + b;
+}
+
+function g(...xs: i32[]): i32 {
+    return xs.length as i32;
+}
+
+function main(): void {
+    print(f(1), f(1, 1));
+    print(g(1, 2, 3));
+}

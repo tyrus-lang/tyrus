@@ -1,6 +1,34 @@
 use super::*;
 
 impl TypeChecker {
+    /// Whether `value` fits what a condition settled about the binding it is
+    /// assigned to. When it does not, nothing is reported: the declared type
+    /// may still hold it.
+    fn value_keeps_narrowing(&mut self, value: &Expr, settled: &Type) -> bool {
+        let reported = self.diagnostics.len();
+        let actual = self.check_expr_as(value, settled);
+        if self.is_assignable(settled, &actual) {
+            self.require_integer_literal_fits(settled, value);
+        }
+        let fits = self.is_assignable(settled, &actual)
+            && !self.diagnostics[reported..]
+                .iter()
+                .any(|diagnostic| diagnostic.severity == CheckSeverity::Error);
+        if !fits {
+            self.diagnostics.truncate(reported);
+        }
+        fits
+    }
+
+    fn set_assigned_array_len(&mut self, name: &str, target: &Type, value: &Expr) {
+        let length = if self.is_length_volatile() {
+            None
+        } else {
+            self.initial_array_len(target, value)
+        };
+        self.set_array_len(name, length);
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn check_binding_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
@@ -15,7 +43,22 @@ impl TypeChecker {
                 self.reject_bare_literal_annotation(ty, Some(name));
                 let anchor = self.current_span().unwrap_or(statement.span);
                 self.check_type_name(ty, anchor);
+                self.check_value_type(ty, anchor);
                 let Some(value) = value else {
+                    if matches!(ty, Type::Infer) {
+                        self.declare(
+                            name,
+                            Symbol {
+                                ty: ValueType::Unknown,
+                                mutable: true,
+                                kind: SymbolKind::Variable,
+                                used: false,
+                                array_len: None,
+                                narrowed: None,
+                            },
+                        );
+                        return;
+                    }
                     let resolved_ty = match ty {
                         Type::Named(alias) => {
                             self.type_aliases.get(alias).cloned().unwrap_or(ty.clone())
@@ -45,6 +88,7 @@ impl TypeChecker {
                             kind: SymbolKind::Variable,
                             used: false,
                             array_len: None,
+                            narrowed: None,
                         },
                     );
                     self.record_constant_integer(name, *mutable, None);
@@ -67,13 +111,24 @@ impl TypeChecker {
                     None => self.check_expr(value),
                 };
                 if onfail_exception.is_some() {
+                    // A promise that carries a `Result` reports its failure in
+                    // the value, not by rejecting.
+                    if !matches!(actual, ValueType::Known(Type::Result { .. })) {
+                        self.thrown_failures.insert(value.span);
+                    }
                     self.try_finally_suspends.pop();
                     self.try_catch_suspends.pop();
                     self.try_body_suspends.pop();
                     self.try_catch_type.pop();
                 }
                 let actual = if let Some(onfail) = onfail {
+                    // Declared for its failure, which the handler reads.
                     self.check_onfail(name, onfail, actual, onfail_exception)
+                } else if !matches!(ty, Type::Void)
+                    && !crate::await_hoist::is_hoisted_await_name(name)
+                    && self.refuse_no_value(value, &actual)
+                {
+                    ValueType::Error
                 } else {
                     actual
                 };
@@ -84,7 +139,10 @@ impl TypeChecker {
                     span: statement.span,
                     ty: resolved_ty.clone(),
                 });
-                self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
+                // A type that could not be inferred was reported already.
+                if !matches!((ty, &resolved_ty), (Type::Infer, Type::Unknown)) {
+                    self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
+                }
                 self.require_mut_ref_place(&resolved_ty, value);
                 self.require_integer_literal_fits(&resolved_ty, value);
                 if matches!(ty, Type::Infer)
@@ -101,17 +159,36 @@ impl TypeChecker {
                     self.mark_mutex_guard_local(name);
                 }
                 let array_len = self.initial_array_len(&resolved_ty, value);
+                // The error in the value is the one to report, not what its
+                // uses would need.
+                let failed = matches!(
+                    (ty, &resolved_ty, &actual),
+                    (Type::Infer, Type::Unknown, ValueType::Error)
+                );
                 self.declare(
                     name,
                     Symbol {
-                        ty: ValueType::known(&resolved_ty),
-                        mutable: *mutable,
+                        ty: if failed {
+                            ValueType::Error
+                        } else {
+                            ValueType::known(&resolved_ty)
+                        },
+                        // An awaited value nobody named is a temporary, free
+                        // to be changed like the result of any other call.
+                        mutable: *mutable || crate::await_hoist::is_hoisted_await_name(name),
                         kind,
                         used: false,
                         array_len,
+                        narrowed: None,
                     },
                 );
                 self.record_constant_integer(name, *mutable, Some(value));
+                if !*mutable
+                    && let ExprKind::ArrowFn { params, .. } = value.kind()
+                    && let Some(scope) = self.local_functions.last_mut()
+                {
+                    scope.insert(name.clone(), params.clone());
+                }
             }
             StmtKind::ArrayDestructure {
                 mutable,
@@ -163,8 +240,17 @@ impl TypeChecker {
                                 kind: SymbolKind::Variable,
                                 used: false,
                                 array_len: None,
+                                narrowed: None,
                             },
                         );
+                    }
+                    if let ExprKind::FnCall { callee, .. } = value.kind()
+                        && self.import_targets.get(callee).unwrap_or(callee)
+                            == crate::web::SIGNAL_NEW_TARGET
+                        && let (Some(setter), Some(scope)) =
+                            (bindings.get(1), self.signal_setters.last_mut())
+                    {
+                        scope.insert(setter.name.clone());
                     }
                     return;
                 }
@@ -205,6 +291,7 @@ impl TypeChecker {
                                     kind: SymbolKind::Variable,
                                     used: false,
                                     array_len: None,
+                                    narrowed: None,
                                 },
                             );
                         }
@@ -220,6 +307,7 @@ impl TypeChecker {
                                         kind: SymbolKind::Variable,
                                         used: false,
                                         array_len: None,
+                                        narrowed: None,
                                     },
                                 );
                             }
@@ -290,6 +378,7 @@ impl TypeChecker {
                                     kind: SymbolKind::Variable,
                                     used: false,
                                     array_len: None,
+                                    narrowed: None,
                                 },
                             );
                         }
@@ -345,6 +434,7 @@ impl TypeChecker {
                                     kind: SymbolKind::Variable,
                                     used: false,
                                     array_len: None,
+                                    narrowed: None,
                                 },
                             );
                         }
@@ -384,6 +474,7 @@ impl TypeChecker {
                                         kind: SymbolKind::Variable,
                                         used: false,
                                         array_len: None,
+                                        narrowed: None,
                                     },
                                 );
                                 continue;
@@ -417,6 +508,7 @@ impl TypeChecker {
                                     kind: SymbolKind::Variable,
                                     used: false,
                                     array_len: None,
+                                    narrowed: None,
                                 },
                             );
                             if let Some(field) = field {
@@ -437,6 +529,7 @@ impl TypeChecker {
                                     kind: SymbolKind::Variable,
                                     used: false,
                                     array_len: None,
+                                    narrowed: None,
                                 },
                             );
                         }
@@ -473,27 +566,74 @@ impl TypeChecker {
                         help,
                     );
                 }
-                let actual = self.check_expr(value);
+                if matches!(
+                    target.ty,
+                    ValueType::Unknown | ValueType::Known(Type::Infer)
+                ) && self.settle_match_declaration(name, value)
+                {
+                    return;
+                }
                 let ValueType::Known(target_ty) = &target.ty else {
+                    self.check_expr(value);
                     return;
                 };
+                let declared = matches!(op, crate::ast::AssignOp::Assign)
+                    .then(|| self.assignable_type(&target))
+                    .flatten();
+                let settled = declared.is_some().then(|| target_ty.clone());
+                let target_ty = declared.as_ref().unwrap_or(target_ty);
+                self.assignment_targets
+                    .insert(statement.span, target_ty.clone());
                 let target_ty = match target_ty {
                     Type::MutRef(referent) => referent.as_ref(),
                     other => other,
                 };
-                if matches!(op, crate::ast::AssignOp::Assign) {
-                    self.require_assignable(target_ty, &actual, name, "E0308");
+                if let Some(settled) = &settled
+                    && self.value_keeps_narrowing(value, settled)
+                {
+                    self.assignment_targets
+                        .insert(statement.span, settled.clone());
+                    self.set_assigned_array_len(name, settled, value);
+                    return;
+                }
+                let actual = if matches!(op, crate::ast::AssignOp::Assign) {
+                    self.check_expr_as(value, target_ty)
+                } else {
+                    self.check_expr(value)
+                };
+                let shown = crate::match_results::declared_name(name).unwrap_or(name);
+                let widens = target
+                    .narrowed
+                    .as_ref()
+                    .is_some_and(|narrowed| self.is_assignable(&narrowed.declared, &actual));
+                if matches!(op, crate::ast::AssignOp::Assign)
+                    && widens
+                    && !self.is_assignable(target_ty, &actual)
+                {
+                    let expected = target_ty.to_string();
+                    self.error_with_help(
+                        "E0308",
+                        format!(
+                            "type mismatch for `{shown}`: expected `{expected}`, found `{}`",
+                            actual.display()
+                        ),
+                        Some(shown),
+                        vec![format!(
+                            "a condition outside this loop or function settled `{shown}` as `{expected}`, and this assignment may run before the condition is asked again; test `{shown}` inside instead"
+                        )],
+                    );
+                } else if matches!(op, crate::ast::AssignOp::Assign) {
+                    self.require_assignable(target_ty, &actual, shown, "E0308");
                     let target_ty = target_ty.clone();
                     self.require_integer_literal_fits(&target_ty, value);
+                    if settled.is_some() {
+                        self.forget_narrowing(name);
+                    }
                 } else {
                     self.check_compound_assignment(name, target_ty, &actual, op);
                 }
-                let new_len = if self.is_length_volatile() {
-                    None
-                } else {
-                    self.initial_array_len(target_ty, value)
-                };
-                self.set_array_len(name, new_len);
+                let target_ty = target_ty.clone();
+                self.set_assigned_array_len(name, &target_ty, value);
             }
             StmtKind::IndexAssign { name, index, value } => {
                 let target = self.lookup(name).cloned();
@@ -553,10 +693,13 @@ impl TypeChecker {
                         expression_subject(index),
                     );
                 }
-                let actual = self.check_expr(value);
                 let target_ty = match target.ty {
                     ValueType::Known(Type::MutRef(referent)) => ValueType::Known(*referent),
                     other => other,
+                };
+                let actual = match &target_ty {
+                    ValueType::Known(Type::Array(element)) => self.check_expr_as(value, element),
+                    _ => self.check_expr(value),
                 };
                 match target_ty {
                     ValueType::Known(Type::Array(element)) => {
@@ -591,7 +734,8 @@ impl TypeChecker {
                 value,
             } => {
                 if let Some(root) = crate::ast::place_root_ident(object) {
-                    let is_mutex_guard_value = field == "value"
+                    let is_mutex_guard_value = crate::ast::place_first_field(object, field.as_deref())
+                        == Some("value")
                         && self.lookup(root).is_some_and(|sym| {
                             matches!(&sym.ty, ValueType::Known(ty) if is_mutex_guard_typed(ty) || is_rwlock_write_guard_typed(ty))
                         });
@@ -605,6 +749,10 @@ impl TypeChecker {
                                 );
                                 self.check_expr(value);
                                 return;
+                            }
+                            // Making the binding mutable would not let the
+                            // value be written: the readonly error says why.
+                            Some(sym) if matches!(&sym.ty, ValueType::Known(Type::Readonly(_))) => {
                             }
                             Some(sym) if !sym.mutable => {
                                 let help = self.immutable_assignment_help(root);
@@ -623,13 +771,17 @@ impl TypeChecker {
                     }
                 }
 
+                let Some(field) = field else {
+                    self.check_element_assignment(statement.span, object, op, value);
+                    return;
+                };
                 let object_ty = self.check_expr(object);
 
                 if let ValueType::Known(Type::Readonly(_)) = &object_ty {
-                    self.error(
+                    self.error_at(
                         "E2541",
                         format!("cannot assign to `{field}` through a readonly value"),
-                        Some(field),
+                        assigned_field_span(object, field),
                     );
                     self.check_expr(value);
                     return;
@@ -652,17 +804,37 @@ impl TypeChecker {
                 }
 
                 if self.field_is_readonly(&object_ty, field) {
-                    self.error(
+                    self.error_at(
                         "E2542",
                         format!("cannot assign to readonly property `{field}`"),
-                        Some(field),
+                        assigned_field_span(object, field),
                     );
                     self.check_expr(value);
                     return;
                 }
 
+                let before = self.diagnostics.len();
                 let field_ty = self.check_field_on_value(object_ty.clone(), field);
+                self.say_at_the_field(before, assigned_field_span(object, field));
+                if self.diagnostics.len() == before
+                    && let Some(types) = self.differing_field_types(&object_ty, field)
+                {
+                    self.error_at_with_help(
+                        "E0308",
+                        format!(
+                            "cannot assign to `{field}`, which is not the same in every variant of the union: {types}"
+                        ),
+                        assigned_field_span(object, field),
+                        vec![format!(
+                            "settle the variant first, with a condition on the field that tells them apart, and assign to `{field}` inside it"
+                        )],
+                    );
+                    self.check_expr(value);
+                    return;
+                }
                 if let ValueType::Known(field_ty) = field_ty {
+                    self.assignment_targets
+                        .insert(statement.span, field_ty.clone());
                     let actual = self.check_expr(value);
                     if matches!(op, crate::ast::AssignOp::Assign) {
                         self.require_assignable(&field_ty, &actual, field, "E0308");
@@ -677,5 +849,146 @@ impl TypeChecker {
             }
             _ => {}
         }
+    }
+
+    /// The types `field` has in the variants of a union, when they are not one.
+    fn differing_field_types(&self, object_ty: &ValueType, field: &str) -> Option<String> {
+        let ValueType::Known(mut ty) = object_ty.clone() else {
+            return None;
+        };
+        if let Type::Ref(inner) | Type::MutRef(inner) = ty {
+            ty = *inner;
+        }
+        if let Type::Named(name) = &ty {
+            ty = self.type_aliases.get(name)?.clone();
+        }
+        let Type::Union(variants) = ty else {
+            return None;
+        };
+        let mut types: Vec<String> = Vec::new();
+        for variant in self.union_variants_with_interface_fields(&variants) {
+            let Type::Object(fields) = variant else {
+                return None;
+            };
+            let ty = fields
+                .iter()
+                .find(|candidate| candidate.name == field)
+                .map(field_value_type)?;
+            let shown = format!("`{ty}`");
+            if !types.contains(&shown) {
+                types.push(shown);
+            }
+        }
+        (types.len() > 1).then(|| types.join(", "))
+    }
+
+    /// `a.b[i] = value` and `xs[i] += value`: the place is an element of
+    /// whatever the expression before the brackets holds.
+    fn check_element_assignment(
+        &mut self,
+        span: Span,
+        place: &Expr,
+        op: &crate::ast::AssignOp,
+        value: &Expr,
+    ) {
+        let ExprKind::IndexAccess {
+            object: owner,
+            index,
+        } = place.kind()
+        else {
+            return;
+        };
+        let owner_text = expression_path(owner).unwrap_or_else(|| "this value".to_string());
+        let owner_ty = self.check_expr(owner);
+        let owner_ty = match owner_ty {
+            ValueType::Known(Type::MutRef(referent)) => ValueType::Known(*referent),
+            other => other,
+        };
+        if let ValueType::Known(Type::Map(key, held)) = &owner_ty {
+            let (key, held) = (key.as_ref().clone(), held.as_ref().clone());
+            let index_ty = self.check_expr_as(index, &key);
+            self.require_assignable(&key, &index_ty, &owner_text, "E0308");
+            if matches!(op, crate::ast::AssignOp::Assign) {
+                let actual = self.check_expr_as(value, &held);
+                self.assignment_targets.insert(span, held.clone());
+                self.require_assignable(&held, &actual, &owner_text, "E0308");
+            } else {
+                self.check_expr(value);
+                self.error_at_with_help(
+                    "E0368",
+                    format!(
+                        "a compound assignment reads the entry first, and `{owner_text}` may have none for this key"
+                    ),
+                    place.span,
+                    vec![format!(
+                        "say what an absent entry counts as, as in `{owner_text}[key] = ({owner_text}[key] ?? 0) + 1`"
+                    )],
+                );
+            }
+            return;
+        }
+        let index_ty = self.check_expr(index);
+        if !matches!(index_ty, ValueType::IntegerLiteral | ValueType::Error)
+            && !matches!(index_ty, ValueType::Known(ref ty) if is_integer_type(transparent_type(ty)))
+        {
+            self.error_at(
+                "E0277",
+                format!(
+                    "array index must be an integer, found `{}`",
+                    index_ty.display()
+                ),
+                index.span,
+            );
+        }
+        let element = match owner_ty {
+            ValueType::Known(Type::Array(element)) => *element,
+            ValueType::Known(Type::Tuple(elements)) => {
+                let ValueType::Known(element) = tuple_index_type(&elements, index, self) else {
+                    self.check_expr(value);
+                    return;
+                };
+                element
+            }
+            ValueType::Known(Type::Readonly(_)) => {
+                self.error_at(
+                    "E2540",
+                    format!("cannot assign through readonly `{owner_text}`"),
+                    place.span,
+                );
+                self.check_expr(value);
+                return;
+            }
+            ValueType::Error => {
+                self.check_expr(value);
+                return;
+            }
+            other => {
+                self.error_at(
+                    "E0608",
+                    format!("cannot assign to an element of type `{}`", other.display()),
+                    place.span,
+                );
+                self.check_expr(value);
+                return;
+            }
+        };
+        self.assignment_targets.insert(span, element.clone());
+        if matches!(op, crate::ast::AssignOp::Assign) {
+            let actual = self.check_expr_as(value, &element);
+            self.require_assignable(&element, &actual, &owner_text, "E0308");
+            self.require_integer_literal_fits(&element, value);
+        } else {
+            let actual = self.check_expr(value);
+            self.check_compound_assignment(&owner_text, &element, &actual, op);
+        }
+    }
+}
+
+/// Where the field of `object.field = value` is written.
+fn assigned_field_span(object: &Expr, field: &str) -> Span {
+    let start = object.span.end + 1;
+    Span {
+        start,
+        end: start + field.len(),
     }
 }

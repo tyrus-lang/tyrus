@@ -1,0 +1,21 @@
+interface R {
+    n?: i32;
+}
+
+function main(): void {
+    let r: R = { n: 3 };
+
+    if (r.n) {
+        print(r.n ?? 0);
+    }
+
+    if (!r.n) {
+        return;
+    }
+
+    print(r.n ?? 7);
+    r.n = 5;
+    print(r.n ?? 0);
+    r = { };
+    print(r.n ?? 9);
+}

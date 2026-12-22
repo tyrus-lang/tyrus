@@ -58,6 +58,7 @@ pub(super) fn parse_db_model_decorator(
     }
     Ok(DbModelMetadata {
         table: table.clone(),
+        decorators: Vec::new(),
         span: decorator.span,
         timestamps,
         snake_case,
@@ -79,6 +80,7 @@ pub(super) fn parse_db_model_field_decorators(
     ),
     String,
 > {
+    let written = decorators.clone();
     let mut remaining = Vec::new();
     let mut column = field.to_string();
     let mut has_column = false;
@@ -303,6 +305,7 @@ pub(super) fn parse_db_model_field_decorators(
                     "manyToMany" => DbModelRelationKind::ManyToMany,
                     _ => unreachable!(),
                 },
+                decorators: written.clone(),
                 span,
             },
         );
@@ -324,6 +327,7 @@ pub(super) fn parse_db_model_field_decorators(
             unique,
             default_value,
             foreign_key,
+            decorators: written,
             span,
         },
         relation,

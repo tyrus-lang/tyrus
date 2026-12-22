@@ -1,0 +1,7 @@
+function f(n: i32, k: i32): string {
+    match (n) {
+        5 if (10 / k === 1) => { return "five"; }
+        _ => { return "other"; }
+    }
+}
+function main(): void { print(f(5, 10), f(4, 0)); }

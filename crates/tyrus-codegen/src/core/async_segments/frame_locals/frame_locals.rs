@@ -36,15 +36,17 @@ impl Codegen<'_> {
                 ..
             } = stmt.kind()
             {
-                let resolved = if let Some(value) = value {
-                    self.resolve_onfail_binding_type(ty, value, onfail.is_some())?
-                } else {
-                    self.resolve_binding_type(ty, None)?
-                };
+                let resolved = self.knowing_conditions(stmt.span, |codegen| {
+                    if let Some(value) = value {
+                        codegen.resolve_onfail_binding_type(ty, value, onfail.is_some())
+                    } else {
+                        codegen.resolve_binding_type(ty, None)
+                    }
+                })?;
                 if matches!(resolved, Type::Void) {
                     continue;
                 }
-                if after_last_suspension && resolved.is_copy() {
+                if after_last_suspension && resolved.is_plain_data() {
                     continue;
                 }
                 let static_string = !*mutable
@@ -58,7 +60,8 @@ impl Codegen<'_> {
                         if matches!(name.as_str(), "Promise" | "DbPromise" | "JoinHandle") && args.len() == 1
                 );
                 let channel_endpoint =
-                    tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&resolved));
+                    tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&resolved))
+                        || tyrus_core::native_handles::is_single_owner_collection(&resolved);
                 let borrowed_local = matches!(resolved, Type::Ref(_) | Type::MutRef(_));
                 let local_storage = if borrowed_local {
                     AsyncLocalStorage::None
@@ -68,6 +71,13 @@ impl Codegen<'_> {
                             && self.async_owned_value_supported(&resolved)
                     })
                 {
+                    AsyncLocalStorage::OwnedValue
+                } else if value.is_none()
+                    && matches!(transparent_codegen_type(&resolved), Type::Array(_))
+                    && self.async_owned_value_supported(&resolved)
+                {
+                    // Declared now and assigned later, perhaps on some paths
+                    // only: the frame knows whether it was.
                     AsyncLocalStorage::OwnedValue
                 } else if matches!(transparent_codegen_type(&resolved), Type::Str) {
                     if *mutable {
@@ -109,6 +119,7 @@ impl Codegen<'_> {
                         // Any other producer, such as `map.values()`: the
                         // declaration stores an array of its own.
                         None if !*mutable && value.is_some() => AsyncLocalStorage::OwnedValue,
+                        None if value.is_some() => AsyncLocalStorage::TrackedStringArray,
                         _ => AsyncLocalStorage::None,
                     }
                 } else if !*mutable
@@ -159,7 +170,7 @@ impl Codegen<'_> {
                     && value
                         .as_ref()
                         .is_some_and(|value| self.async_copy_object_expression(&resolved, value));
-                if !resolved.is_copy()
+                if !resolved.is_plain_data()
                     && !borrowed_local
                     && !promise_handle
                     && !channel_endpoint
@@ -169,16 +180,6 @@ impl Codegen<'_> {
                 {
                     return Err(format!(
                         "error: async frame storage for non-Copy local `{name}` of type `{resolved}` is not implemented yet"
-                    ));
-                }
-                if matches!(local_storage, AsyncLocalStorage::TrackedString)
-                    && value.as_ref().is_some_and(|value| {
-                        !matches!(value.kind(), ExprKind::StrLit(_))
-                            && !self.async_owned_string_expression(value)
-                    })
-                {
-                    return Err(format!(
-                        "error: mutable async string local `{name}` requires an initializer with known ownership"
                     ));
                 }
                 if let Some((_, existing, _)) = frame_locals
@@ -204,7 +205,7 @@ impl Codegen<'_> {
                 for (name, resolved, storage) in
                     self.async_destructure_frame_locals(stmt, bindings, value, frame_locals)?
                 {
-                    if after_last_suspension && resolved.is_copy() {
+                    if after_last_suspension && resolved.is_plain_data() {
                         continue;
                     }
                     if !frame_locals
@@ -224,12 +225,14 @@ impl Codegen<'_> {
                     ..
                 } = init.kind()
             {
-                let resolved = if let Some(value) = value {
-                    self.resolve_onfail_binding_type(ty, value, onfail.is_some())?
-                } else {
-                    self.resolve_binding_type(ty, None)?
-                };
-                if !resolved.is_copy() {
+                let resolved = self.knowing_conditions(stmt.span, |codegen| {
+                    if let Some(value) = value {
+                        codegen.resolve_onfail_binding_type(ty, value, onfail.is_some())
+                    } else {
+                        codegen.resolve_binding_type(ty, None)
+                    }
+                })?;
+                if !resolved.is_plain_data() {
                     return Err(format!(
                         "error: async for initializer `{name}` of type `{resolved}` requires owned frame storage"
                     ));
@@ -257,7 +260,7 @@ impl Codegen<'_> {
                 if first_await_in_block(loop_body).is_none()
                     && !self
                         .for_of_element_type(iterable, frame_locals)
-                        .is_some_and(|element| element.is_copy())
+                        .is_some_and(|element| element.is_plain_data())
                 {
                     continue;
                 }
@@ -309,7 +312,7 @@ impl Codegen<'_> {
                 Type::Apply { name, args }
                     if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
             );
-            let storage = if resolved.is_copy() || (borrowed_source && !channel_endpoint) {
+            let storage = if resolved.is_plain_data() || (borrowed_source && !channel_endpoint) {
                 AsyncLocalStorage::None
             } else if channel_endpoint || self.async_owned_value_supported(&resolved) {
                 AsyncLocalStorage::OwnedValue

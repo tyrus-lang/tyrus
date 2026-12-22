@@ -183,40 +183,48 @@ const CLIENT: &str = r#"
 import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const hello: HttpClientResponse = await fetch("http://127.0.0.1:PORT/hello");
-        console.log(hello.status(), hello.ok());
-        console.log(hello.text());
-        // Asked in one case, sent in another: a header name is not case
-        // sensitive, and the client must agree.
-        const kind: string? = hello.header("Content-Type");
-        if (kind) {
-            console.log(kind);
-        }
-        const absent: string? = hello.header("x-not-sent");
-        console.log(absent ? "present" : "absent");
-        hello.close();
-
-        const blob: HttpClientResponse = await fetch("http://127.0.0.1:PORT/blob");
-        const raw: u8[] = blob.bytes();
-        console.log(raw.length as i32, raw[0] as i32, raw[1] as i32);
-        blob.close();
-
-        const posted: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
-            headers: [{ name: "content-type", value: "text/plain" }],
-            body: "sent by the client",
-            timeout: "10s",
-        });
-        console.log(posted.status(), posted.text());
-        posted.close();
-
-        // A status the server chose, not a failure the transport had.
-        const missing: HttpClientResponse = await fetch("http://127.0.0.1:PORT/nope");
-        console.log(missing.status(), missing.ok());
-        missing.close();
-    } catch (error: HttpError) {
-        console.log("unexpected", error.code, error.message);
+    const hello: HttpClientResponse = await fetch("http://127.0.0.1:PORT/hello") onfail {
+        console.log("unexpected", hello.code, hello.message);
+        return;
+    };
+    console.log(hello.status(), hello.ok());
+    console.log(hello.text());
+    // Asked in one case, sent in another: a header name is not case
+    // sensitive, and the client must agree.
+    const kind: string? = hello.header("Content-Type");
+    if (kind) {
+        console.log(kind);
     }
+    const absent: string? = hello.header("x-not-sent");
+    console.log(absent ? "present" : "absent");
+    hello.close();
+
+    const blob: HttpClientResponse = await fetch("http://127.0.0.1:PORT/blob") onfail {
+        console.log("unexpected", blob.code, blob.message);
+        return;
+    };
+    const raw: u8[] = blob.bytes();
+    console.log(raw.length as i32, raw[0] as i32, raw[1] as i32);
+    blob.close();
+
+    const posted: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
+        headers: [{ name: "content-type", value: "text/plain" }],
+        body: "sent by the client",
+        timeout: "10s",
+    }) onfail {
+        console.log("unexpected", posted.code, posted.message);
+        return;
+    };
+    console.log(posted.status(), posted.text());
+    posted.close();
+
+    // A status the server chose, not a failure the transport had.
+    const missing: HttpClientResponse = await fetch("http://127.0.0.1:PORT/nope") onfail {
+        console.log("unexpected", missing.code, missing.message);
+        return;
+    };
+    console.log(missing.status(), missing.ok());
+    missing.close();
 }
 "#;
 
@@ -296,22 +304,21 @@ import {{ fetch, HttpClientStreamResponse, HttpError }} from "tyrus:http";
 import {{ ReadableStream, WritableStream }} from "tyrus:stream";
 
 async function main(): Promise<void> {{
-    try {{
-        const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{port}/hello");
-        console.log(response.status(), response.ok());
-        const body: ReadableStream<u8[]> = await response.stream();
-        // The body owns the transfer after `stream()` resolves, so releasing
-        // the response head must not abort its still-readable body.
-        response.close();
-        const first: u8[]? = await body.read();
-        if (first) {{
-            console.log(first.length as i32);
-        }}
-        const end: u8[]? = await body.read();
-        console.log(end ? "more" : "end");
-    }} catch (error: HttpError) {{
-        console.log("unexpected", error.code);
+    const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{port}/hello") onfail {{
+        console.log("unexpected", response.code);
+        return;
+    }};
+    console.log(response.status(), response.ok());
+    const body: ReadableStream<u8[]> = await response.stream();
+    // The body owns the transfer after `stream()` resolves, so releasing
+    // the response head must not abort its still-readable body.
+    response.close();
+    const first: u8[]? = await body.read();
+    if (first) {{
+        console.log(first.length as i32);
     }}
+    const end: u8[]? = await body.read();
+    console.log(end ? "more" : "end");
 }}
 "#
         ),
@@ -384,7 +391,7 @@ async function main(): Promise<void> {{
 }}
 
 async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpError>> {{
-    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }});
+    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }})?;
     const body: u8[] = response.bytes();
     console.log(body.length as i32, body[0] as i32, body[1] as i32, body[2] as i32);
     response.close();
@@ -591,7 +598,7 @@ async function main(): Promise<void> {{
 }}
 
 async function upload(source: ReadableStream<u8[]>): Promise<Result<void, HttpError>> {{
-    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }});
+    const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }})?;
     console.log(response.status(), response.header("location") ?? "missing");
     response.close();
     return Ok();
@@ -669,13 +676,12 @@ fn a_request_that_reaches_nobody_rejects_with_a_code() {
 import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const response: HttpClientResponse = await fetch("http://127.0.0.1:1/nothing");
-        console.log("answered", response.status());
-        response.close();
-    } catch (error: HttpError) {
-        console.log(error.code);
-    }
+    const response: HttpClientResponse = await fetch("http://127.0.0.1:1/nothing") onfail {
+        console.log(response.code);
+        return;
+    };
+    console.log("answered", response.status());
+    response.close();
 }
 "#,
     );
@@ -741,28 +747,34 @@ fn a_redirect_to_another_origin_drops_the_credentials() {
         &r#"
 import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
 
-async function probe(url: string): Promise<void> throws HttpError {
+async function probe(url: string): Promise<Result<void, HttpError>> {
     const answer: HttpClientResponse = await fetch(url, {
         headers: [
             { name: "authorization", value: "Bearer secret" },
             { name: "cookie", value: "session=secret" },
         ],
-    });
+    })?;
     console.log(answer.text());
     answer.close();
+    return Ok();
 }
 
 async function main(): Promise<void> {
-    try {
-        await probe("http://127.0.0.1:PORT_A/same");
-        await probe("http://127.0.0.1:PORT_A/cross");
-        // `redirects: 0` follows none, so the redirect itself is the answer.
-        const direct: HttpClientResponse = await fetch("http://127.0.0.1:PORT_A/cross", { redirects: 0 });
-        console.log(direct.status());
-        direct.close();
-    } catch (error: HttpError) {
-        console.log("unexpected", error.code);
+    match (await probe("http://127.0.0.1:PORT_A/same")) {
+        Ok() => {}
+        Err(error) => { console.log("unexpected", error.code); }
     }
+    match (await probe("http://127.0.0.1:PORT_A/cross")) {
+        Ok() => {}
+        Err(error) => { console.log("unexpected", error.code); }
+    }
+    // `redirects: 0` follows none, so the redirect itself is the answer.
+    const direct: HttpClientResponse = await fetch("http://127.0.0.1:PORT_A/cross", { redirects: 0 }) onfail {
+        console.log("unexpected", direct.code);
+        return;
+    };
+    console.log(direct.status());
+    direct.close();
 }
 "#
         .replace("PORT_A", &first.to_string()),
@@ -875,26 +887,31 @@ fn the_verbs_send_what_they_name() {
 import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const got: HttpClientResponse = await fetch.get("http://127.0.0.1:PORT/hello");
-        console.log(got.status(), got.text());
-        got.close();
+    const got: HttpClientResponse = await fetch.get("http://127.0.0.1:PORT/hello") onfail {
+        console.log("unexpected", got.code);
+        return;
+    };
+    console.log(got.status(), got.text());
+    got.close();
 
-        const posted: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
-            headers: [{ name: "content-type", value: "text/plain" }],
-            body: "by the verb",
-        });
-        console.log(posted.status(), posted.text());
-        posted.close();
+    const posted: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
+        headers: [{ name: "content-type", value: "text/plain" }],
+        body: "by the verb",
+    }) onfail {
+        console.log("unexpected", posted.code);
+        return;
+    };
+    console.log(posted.status(), posted.text());
+    posted.close();
 
-        // A verb with no options at all still sends its method, which `HEAD`
-        // proves by answering with the headers and no body.
-        const head: HttpClientResponse = await fetch.head("http://127.0.0.1:PORT/hello");
-        console.log(head.status(), head.text().length as i32);
-        head.close();
-    } catch (error: HttpError) {
-        console.log("unexpected", error.code);
-    }
+    // A verb with no options at all still sends its method, which `HEAD`
+    // proves by answering with the headers and no body.
+    const head: HttpClientResponse = await fetch.head("http://127.0.0.1:PORT/hello") onfail {
+        console.log("unexpected", head.code);
+        return;
+    };
+    console.log(head.status(), head.text().length as i32);
+    head.close();
 }
 "#
         .replace("PORT", &port.to_string()),
@@ -945,14 +962,16 @@ fn a_method_option_is_refused_and_says_what_to_write() {
 import { fetch, FetchOptions, HttpClientResponse, HttpError } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const verb: HttpClientResponse = await fetch.post("http://example.com", { method: "GET" });
-        verb.close();
-        const plain: HttpClientResponse = await fetch("http://example.com", { method: "POST" });
-        plain.close();
-    } catch (error: HttpError) {
-        console.log(error.code);
-    }
+    const verb: HttpClientResponse = await fetch.post("http://example.com", { method: "GET" }) onfail {
+        console.log(verb.code);
+        return;
+    };
+    verb.close();
+    const plain: HttpClientResponse = await fetch("http://example.com", { method: "POST" }) onfail {
+        console.log(plain.code);
+        return;
+    };
+    plain.close();
 }
 "#,
     )
@@ -1139,23 +1158,24 @@ fn requests_to_one_host_reuse_the_connection() {
         &r#"
 import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
 
-async function once(): Promise<i32> throws HttpError {
-    const answer: HttpClientResponse = await fetch.get("http://127.0.0.1:COUNT_PORT/x");
+async function once(): Promise<Result<i32, HttpError>> {
+    const answer: HttpClientResponse = await fetch.get("http://127.0.0.1:COUNT_PORT/x")?;
     const status: i32 = answer.status();
     answer.close();
-    return status;
+    return Ok(status);
 }
 
 async function main(): Promise<void> {
     let round: i32 = 0;
     while (round < 10) {
-        try {
-            const got: i32 = await once();
-            if (got !== 200) {
-                console.log("unexpected", got);
+        const answer = await once();
+        match (answer) {
+            Ok(got) => {
+                if (got !== 200) {
+                    console.log("unexpected", got);
+                }
             }
-        } catch (error: HttpError) {
-            console.log(error.code);
+            Err(error) => { console.log(error.code); }
         }
         round = round + 1;
     }
@@ -1261,51 +1281,68 @@ const CLIENT_EDGES: &str = r#"
 import { fetch, FetchOptions, HttpClientResponse, HttpError } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const a: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/chunked", { timeout: "10s" });
-        console.log("chunked", a.status(), a.text());
-        a.close();
-    } catch (error: HttpError) { console.log("chunked", error.code); }
-    try {
-        const b: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1mb" });
-        console.log("large", b.status(), b.text().length as i32);
-        b.close();
-    } catch (error: HttpError) { console.log("large", error.code, error.message); }
-    try {
-        const c: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1kb" });
-        console.log("too-large", c.status());
-        c.close();
-    } catch (error: HttpError) { console.log("too-large", error.code); }
-    try {
-        const d: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/lies", { maxBodySize: "1kb" });
-        console.log("lying", d.status());
-        d.close();
-    } catch (error: HttpError) { console.log("lying", error.code); }
-    try {
-        const e: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/slow", { timeout: "1s" });
-        console.log("timeout", e.status());
-        e.close();
-    } catch (error: HttpError) { console.log("timeout", error.code); }
-    try {
-        const f: HttpClientResponse = await fetch("http://a-name-that-does-not-exist.invalid/x", { timeout: "5s" });
-        console.log("dns", f.status());
-        f.close();
-    } catch (error: HttpError) { console.log("dns", error.code); }
-    try {
-        const g: HttpClientResponse = await fetch("http://127.0.0.1:1/x", { timeout: "5s" });
-        console.log("refused", g.status());
-        g.close();
-    } catch (error: HttpError) { console.log("refused", error.code); }
-    try {
-        const h: HttpClientResponse = await fetch("https://127.0.0.1:PLAIN_PORT/x", { timeout: "5s" });
-        console.log("tls", h.status());
-        h.close();
-    } catch (error: HttpError) { console.log("tls", error.code); }
-    try {
-        const i: HttpClientResponse = await fetch("not-a-url", { timeout: "5s" });
-        console.log("url", i.status());
-        i.close();
-    } catch (error: HttpError) { console.log("url", error.code); }
+    match (await fetch("http://127.0.0.1:EDGE_PORT/chunked", { timeout: "10s" })) {
+        Ok(a) => {
+            console.log("chunked", a.status(), a.text());
+            a.close();
+        }
+        Err(error) => { console.log("chunked", error.code); }
+    }
+    match (await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1mb" })) {
+        Ok(b) => {
+            console.log("large", b.status(), b.text().length as i32);
+            b.close();
+        }
+        Err(error) => { console.log("large", error.code, error.message); }
+    }
+    match (await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1kb" })) {
+        Ok(c) => {
+            console.log("too-large", c.status());
+            c.close();
+        }
+        Err(error) => { console.log("too-large", error.code); }
+    }
+    match (await fetch("http://127.0.0.1:EDGE_PORT/lies", { maxBodySize: "1kb" })) {
+        Ok(d) => {
+            console.log("lying", d.status());
+            d.close();
+        }
+        Err(error) => { console.log("lying", error.code); }
+    }
+    match (await fetch("http://127.0.0.1:EDGE_PORT/slow", { timeout: "1s" })) {
+        Ok(e) => {
+            console.log("timeout", e.status());
+            e.close();
+        }
+        Err(error) => { console.log("timeout", error.code); }
+    }
+    match (await fetch("http://a-name-that-does-not-exist.invalid/x", { timeout: "5s" })) {
+        Ok(f) => {
+            console.log("dns", f.status());
+            f.close();
+        }
+        Err(error) => { console.log("dns", error.code); }
+    }
+    match (await fetch("http://127.0.0.1:1/x", { timeout: "5s" })) {
+        Ok(g) => {
+            console.log("refused", g.status());
+            g.close();
+        }
+        Err(error) => { console.log("refused", error.code); }
+    }
+    match (await fetch("https://127.0.0.1:PLAIN_PORT/x", { timeout: "5s" })) {
+        Ok(h) => {
+            console.log("tls", h.status());
+            h.close();
+        }
+        Err(error) => { console.log("tls", error.code); }
+    }
+    const i: HttpClientResponse = await fetch("not-a-url", { timeout: "5s" }) onfail {
+        console.log("url", i.code);
+        return;
+    };
+    console.log("url", i.status());
+    i.close();
 }
 "#;
 
@@ -1394,35 +1431,37 @@ interface Echo {
 }
 
 async function main(): Promise<void> {
-    try {
-        const answer: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
-            headers: [{ name: "content-type", value: "text/plain" }],
-            body: "read as json",
-        });
-        const decoded = answer.json<Echo>();
-        if (decoded) {
-            const echo: Echo = decoded;
-            console.log(echo.got, echo.size);
-        } else {
-            const failure: JsonError = decoded;
-            console.log("failed", failure.code);
-        }
-        answer.close();
-
-        // A body that is not the document the type describes. The refusal is
-        // the decoder's own, with the code a `fromJson` would have given.
-        const text: HttpClientResponse = await fetch.get("http://127.0.0.1:PORT/hello");
-        const wrong = text.json<Echo>();
-        if (wrong) {
-            console.log("accepted the wrong body");
-        } else {
-            const failure: JsonError = wrong;
-            console.log(failure.code);
-        }
-        text.close();
-    } catch (error: HttpError) {
-        console.log("unexpected", error.code);
+    const answer: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
+        headers: [{ name: "content-type", value: "text/plain" }],
+        body: "read as json",
+    }) onfail {
+        console.log("unexpected", answer.code);
+        return;
+    };
+    const decoded = answer.json<Echo>();
+    if (decoded) {
+        const echo: Echo = decoded;
+        console.log(echo.got, echo.size);
+    } else {
+        const failure: JsonError = decoded;
+        console.log("failed", failure.code);
     }
+    answer.close();
+
+    // A body that is not the document the type describes. The refusal is
+    // the decoder's own, with the code a `fromJson` would have given.
+    const text: HttpClientResponse = await fetch.get("http://127.0.0.1:PORT/hello") onfail {
+        console.log("unexpected", text.code);
+        return;
+    };
+    const wrong = text.json<Echo>();
+    if (wrong) {
+        console.log("accepted the wrong body");
+    } else {
+        const failure: JsonError = wrong;
+        console.log(failure.code);
+    }
+    text.close();
 }
 "#
         .replace("PORT", &port.to_string()),
@@ -1464,16 +1503,15 @@ fn json_without_a_readable_type_says_so() {
 import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const answer: HttpClientResponse = await fetch.get("http://example.com");
-        const decoded = answer.json();
-        if (decoded) {
-            console.log("read");
-        }
-        answer.close();
-    } catch (error: HttpError) {
-        console.log(error.code);
+    const answer: HttpClientResponse = await fetch.get("http://example.com") onfail {
+        console.log(answer.code);
+        return;
+    };
+    const decoded = answer.json();
+    if (decoded) {
+        console.log("read");
     }
+    answer.close();
 }
 "#,
     )
@@ -1518,14 +1556,13 @@ const main = async (): Promise<void> => {
     app.rateLimit({ max: 2, timeWindow: "1 minute" });
     console.log("router");
 
-    try {
-        const response = await fetch.get("http://127.0.0.1:9/x");
-        // Reached only if something answers on a port nothing listens on;
-        // what matters is that `response` typed at all.
-        console.log(response.status());
-    } catch (error: HttpError) {
-        console.log(error.code);
-    }
+    const response = await fetch.get("http://127.0.0.1:9/x") onfail {
+        console.log(response.code);
+        return;
+    };
+    // Reached only if something answers on a port nothing listens on;
+    // what matters is that `response` typed at all.
+    console.log(response.status());
 };
 "#,
     )
@@ -1570,13 +1607,12 @@ fn a_coalesced_header_read_gives_back_the_text_it_cloned() {
 import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
 
 async function main(): Promise<void> {
-    try {
-        const response: HttpClientResponse = await fetch("http://127.0.0.1:1/x");
-        console.log(response.header("location") ?? "missing");
-        response.close();
-    } catch (error: HttpError) {
-        console.log("unexpected", error.code);
-    }
+    const response: HttpClientResponse = await fetch("http://127.0.0.1:1/x") onfail {
+        console.log("unexpected", response.code);
+        return;
+    };
+    console.log(response.header("location") ?? "missing");
+    response.close();
 }
 "#,
     );

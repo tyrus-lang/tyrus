@@ -1,0 +1,11 @@
+function a(x: f64): string { switch (x) { case 1.5: return "a"; case 2.0: return "two"; default: return "d"; } }
+function b(x: char): string { switch (x) { case 'q': return "q"; default: return "d"; } }
+function c(x: string?): string { switch (x) { case "k": return "k"; default: return "d"; } }
+function d(x: string | i32): string { switch (x) { case "k": return "k"; case 3: return "3"; default: return "d"; } }
+function e(x: boolean): string { switch (x) { case true: return "t"; default: return "d"; } }
+function g(x: i64): string { switch (x) { case -4: return "n"; default: return "d"; } }
+function mk(): string? { return "k".repeat(1); }
+function main(): void {
+    print(a(1.5), a(2.0), a(3.0), b('q'), b('r'), c("k"), c("j"), d("k"), d(3), d("z"), d(4), e(true), e(false), g(-4), g(4));
+    switch (mk()) { case "k": print("owned"); break; default: print("no"); }
+}

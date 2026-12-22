@@ -1,0 +1,45 @@
+// The fields an object pattern binds from the payload of a variant belong to the
+// payload, which releases them once.
+
+interface Order {
+    paid: boolean;
+    total: i64;
+    tags: string[];
+    note?: string;
+}
+
+enum Change {
+    Moved({ count: i32; target: string }),
+    Placed(Order),
+    Pair(i32, string),
+    Nothing,
+}
+
+function describe(change: Change): string {
+    const text = match change {
+        Change.Moved { count: 1, target } => `one to ${target}`,
+        Change.Moved { count, target } => `${count} to ${target}`,
+        Change.Placed { total, tags, note } => `${total} ${tags.join("-")} ${note ?? "no note"}`,
+        Change.Pair(count, target) => `${count} ${target}`,
+        Change.Nothing => "nothing",
+    };
+
+    return text;
+}
+
+function main(): void {
+    print(describe(Change.Moved({
+        count: 1,
+        target: "a" + "b",
+    })));
+    print(describe(Change.Moved({ count: 2, target: "c" })));
+
+    const order: Order = {
+        paid: true,
+        total: 70000000000,
+        tags: ["q", "r"],
+    };
+
+    print(describe(Change.Placed(order)));
+    print(describe(Change.Pair(3, "z")), describe(Change.Nothing));
+}

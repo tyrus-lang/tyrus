@@ -1,7 +1,5 @@
 #[path = "semantic_failures/builtin_length_failures.rs"]
 mod builtin_length_failures;
-#[path = "semantic_failures/closure_capture_failures.rs"]
-mod closure_capture_failures;
 #[path = "semantic_failures/db_model_failures.rs"]
 mod db_model_failures;
 #[path = "semantic_failures/entry_point_failures.rs"]
@@ -1567,7 +1565,7 @@ fn rejects_a_value_call_with_the_wrong_arity() {
 }
 
 #[test]
-fn rejects_a_closure_capturing_from_two_functions_out() {
+fn a_closure_captures_from_any_function_around_it() {
     let codes = error_codes(
         "const triple = (a: i32): (i32) => (i32) => i32 => {\n\
              return (b: i32): (i32) => i32 => {\n\
@@ -1575,17 +1573,7 @@ fn rejects_a_closure_capturing_from_two_functions_out() {
              };\n\
          };",
     );
-    assert!(codes.contains(&"E0435"), "got: {codes:?}");
-}
-
-#[test]
-fn a_capture_from_the_enclosing_function_stays_accepted() {
-    let codes = error_codes(
-        "const makeAdder = (base: i32): (i32) => i32 => {\n\
-             return (value: i32): i32 => base + value;\n\
-         };",
-    );
-    assert!(!codes.contains(&"E0435"), "false positive: {codes:?}");
+    assert!(codes.is_empty(), "got: {codes:?}");
 }
 
 #[test]
@@ -2076,7 +2064,6 @@ fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
         r#"[["a", 1], [2, 3]]"#,
         r#"[["a", 1, 2]]"#,
         "[]",
-        "[[[1], 2]]",
     ] {
         let source = format!("const main = (): void => {{ const m = Map({entries}); }};");
         assert!(
@@ -2084,6 +2071,9 @@ fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
             "`Map({entries})` must report E0282"
         );
     }
+    let codes =
+        error_codes("const main = (): void => { const m = Map([[[1], 2]]); print(m.size); };");
+    assert_eq!(codes, ["E3240"], "an array cannot be a key");
 }
 
 #[test]
@@ -2945,7 +2935,7 @@ fn an_unimported_native_options_interface_names_the_missing_import_at_the_argume
 }
 
 #[test]
-fn an_async_local_from_a_native_call_is_rejected_with_a_working_rewrite() {
+fn an_async_local_keeps_what_a_native_call_returns() {
     let source = "import { CpuInfo, cpus } from \"tyrus:os\";\nconst later = async (): Promise<void> => {};\nasync function run(): Promise<void> {\n    const cores: CpuInfo[] = cpus();\n    await later();\n    print(cores.length);\n}\n";
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();
@@ -2970,16 +2960,9 @@ fn an_async_local_from_a_native_call_is_rejected_with_a_working_rewrite() {
             ..tyrus_core::analysis::AnalyzeContext::default()
         },
     );
-    let error = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E3088")
-        .unwrap_or_else(|| panic!("expected E3088: {:#?}", analysis.diagnostics));
-    assert_eq!(&source[error.range.clone()], "cores");
-    assert_eq!(
-        error.help.first().map(String::as_str),
-        Some(
-            "return the `cpus(...)` result from a module-level function, such as `const load = (): CpuInfo[] => ...;`, and initialize `cores` with `load()`"
-        )
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
     );
 }

@@ -1,0 +1,91 @@
+// A statement that awaits releases what it allocated: the arguments of the
+// awaited call, what was computed before the `await`, the awaited value and the
+// promises nobody awaits. An error thrown and caught in the same function gives
+// its message back too.
+
+interface Part {
+    name: string;
+    tags: string[];
+}
+
+interface Held {
+    promise: Promise<string>;
+    round: i32;
+}
+
+const tick = async (): Promise<void> => {};
+const text = async (value: string): Promise<string> => value.toUpperCase();
+const size = async (value: string): Promise<usize> => value.length;
+const parts = async (round: i32): Promise<string[]> => [`a-${round}`, "b".repeat(3)];
+const part = async (round: i32): Promise<Part> => ({ name: `p-${round}`, tags: [`t-${round}`] });
+const pair = async (round: i32): Promise<[string, i32]> => [`q-${round}`, round];
+const label = (value: string): string => value + "!";
+const hold = (round: i32): Held => ({ promise: text(`h-${round}`), round });
+const suffix = (value: string): ((item: string) => string) => {
+    const held: string = value.repeat(2);
+    return (item: string): string => item + held;
+};
+const maybe = (round: i32): string? => {
+    if (round % 2 === 0) {
+        return `m-${round}`;
+    }
+    return;
+};
+const start = (round: i32): void => {
+    const ignored = text(`i-${round}`);
+};
+
+const caught = (round: i32): usize => {
+    try {
+        throw { code: "ROUND", message: "x".repeat(10) + `${round}` };
+    } catch (error) {
+        const message = error.message;
+        return message.length;
+    }
+};
+
+const main = async (): Promise<void> => {
+    let total: usize = 0;
+    for (let round: i32 = 10; round < 60; round += 1) {
+        total += label(`l-${round}`).length + await size(`s-${round}`);
+        total += [`c-${round}`].map(suffix("z")).join("").length + await size(label("k"));
+
+        const line = `${label("a")} ${await text(label("b"))} ${label("c")}`;
+        total += line.length;
+
+        const [first, second] = await parts(round);
+        total += first.length + second.length;
+        const { name, tags } = await part(round);
+        await tick();
+        total += name.length + tags[0].length;
+        const [tagged, count] = await pair(round);
+        total += tagged.length + (count > 0 ? 1 : 0);
+
+        let pending: Promise<string>[] = [];
+        pending.push(text(`x-${round}`));
+        pending.push(text("yy"));
+        const all = await Promise.all(pending);
+        total += all.join("").length;
+
+        const { promise, resolve } = Promise.withResolvers<string>();
+        resolve(`r-${round}`);
+        total += (await promise).length;
+        const held = hold(round);
+        total += (await held.promise).length;
+
+        let current = name;
+        await tick();
+        current = tags[0];
+        await tick();
+        current += "!";
+        total += current.length;
+
+        start(round);
+        total += caught(round);
+    }
+    const chosen = maybe(1) ?? await text(label("n"));
+    const kept = maybe(2) ?? await text(label("n"));
+    total += chosen.length + kept.length;
+    print(total); // 3805
+    console.log("assert:", 3805);
+};

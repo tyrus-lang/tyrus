@@ -1,0 +1,9 @@
+function main(): void {
+    let m: Map<string, string[]> = { };
+    ["k", "j", "k"].forEach((k) => {
+        let list = m.get(k) ?? [];
+        list.push(k.repeat(6));
+        m.set(k, list);
+    });
+    print(m.get("k") ?? []);
+}

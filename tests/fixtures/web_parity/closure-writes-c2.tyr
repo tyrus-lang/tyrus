@@ -1,0 +1,10 @@
+function main(): void {
+    const id = (f: () => string): (() => string) => {
+        return f;
+    };
+    const p = "u".repeat(20);
+    const g = id(() => {
+        return p;
+    });
+    print(g());
+}

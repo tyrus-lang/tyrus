@@ -1,0 +1,111 @@
+// The runtime releases the options of a `fetch` as it reads them, so a header or
+// a body read from a variable is copied and one made in the call is given up.
+
+import {
+    FetchOptions,
+    HttpClientResponse,
+    HttpError,
+    HttpHeader,
+    HttpReply,
+    HttpRequest,
+    HttpRouter,
+    HttpServer,
+    HttpStatus,
+    TextBody,
+    createRouter,
+    fetch,
+} from "tyrus:http";
+
+function unwrap<T>(result: Result<T, HttpError>): T throws HttpError {
+    match (result) {
+        Ok(value) => {
+            return value;
+        }
+        Err(error) => {
+            throw error;
+        }
+    }
+}
+
+async function show(result: Result<HttpClientResponse, HttpError>): Promise<void> {
+    match (result) {
+        Ok(response) => {
+            print(response.status(), response.text());
+            response.close();
+        }
+        Err(error) => {
+            print(error.code);
+        }
+    }
+}
+
+const run = async (): Promise<void> => {
+    const app: HttpRouter = createRouter();
+    app.get(
+        "/echo",
+        {
+            response: { 200: TextBody },
+            handler: (request, reply): void => {
+                reply.status(HttpStatus.Ok).send("got");
+            },
+        },
+    );
+    app.post(
+        "/echo",
+        {
+            response: { 200: TextBody },
+            handler: (request, reply): void => {
+                reply.status(HttpStatus.Ok).send("posted");
+            },
+        },
+    );
+
+    try {
+        const server: HttpServer = unwrap(app.listen(0));
+        const base: string = `http://127.0.0.1:${server.port()}`;
+        const name: string = "ada".toUpperCase();
+        await show(
+            await fetch(
+                `${base}/echo`,
+                { headers: [{ name: "x-name", value: "literal" }] },
+            ),
+        );
+        await show(
+            await fetch(
+                `${base}/echo`,
+                { headers: [
+                    { name: "x-name", value: name },
+                    {
+                        name: "x-other",
+                        value: `v${1}`,
+                    },
+                ] },
+            ),
+        );
+        const headers: HttpHeader[] = [{
+            name: "x-name",
+            value: name.toLowerCase(),
+        }];
+        await show(await fetch.get(`${base}/echo`, { headers }));
+        await show(await fetch.get(`${base}/echo`, { headers }));
+        const body: string = `body ${name}`;
+        await show(await fetch.post(`${base}/echo`, { body }));
+        await show(
+            await fetch.post(
+                `${base}/echo`,
+                {
+                    body: body.toUpperCase(),
+                    headers,
+                },
+            ),
+        );
+        print(name, body, headers[0].value, headers.length);
+        await server.close();
+    } catch (error: HttpError) {
+        print(error.code);
+    }
+};
+
+async function main(): Promise<void> {
+    await run();
+}

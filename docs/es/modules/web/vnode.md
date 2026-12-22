@@ -7,7 +7,7 @@ description: Estructura de nodos del Virtual DOM y renderizado de componentes en
 
 `VNode` (Virtual DOM Node) representa un elemento virtual, nodo de texto o instancia de componente en `tyrus:web`. Cada vez que escribes etiquetas JSX o HTML en código Tyrus, el compilador genera un valor `VNode`.
 
-Los componentes de función devuelven un `VNode`, que luego se pasa a [`mount`](./index.md) para renderizarse en el DOM real del navegador.
+Los componentes de función devuelven un `VNode`, que luego se pasa a [`mount`](./mount.md) para renderizarse en el DOM real del navegador.
 
 ## Estructura Interna
 

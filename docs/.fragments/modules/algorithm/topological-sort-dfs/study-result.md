@@ -3,7 +3,7 @@ interface TopologicalSortDfsInfo {
     order: usize[];
     processedVertexCount: usize;
     examinedEdgeCount: usize;
-    cycleDetected: bool;
+    cycleDetected: boolean;
     finalStates: usize[];
     maxDepth: usize;
     backEdge: [usize, usize]?;

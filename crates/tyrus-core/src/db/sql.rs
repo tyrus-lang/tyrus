@@ -305,6 +305,36 @@ pub fn parse_select_sql(source: &str) -> Result<SqlSelect, SqlParseError> {
     parser.parse_select()
 }
 
+/// What a checked `SELECT` reads: its columns and tables, without the
+/// conditions, which may be ones the compiler wrote itself.
+pub fn parse_select_shape(source: &str) -> Result<SqlSelect, SqlParseError> {
+    let mut tokens = tokenize_sql(source)?;
+    let mut depth = 0_usize;
+    let end = tokens.iter().position(|token| {
+        match token.kind {
+            SqlTokenKind::LeftParen => depth += 1,
+            SqlTokenKind::RightParen => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0
+            && token.kind == SqlTokenKind::Word
+            && ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT"]
+                .iter()
+                .any(|keyword| token.text.eq_ignore_ascii_case(keyword))
+    });
+    if let Some(end) = end {
+        tokens.truncate(end);
+    }
+    let mut parser = SqlParser {
+        tokens,
+        cursor: 0,
+        parameter_count: 0,
+        parameter_spans: Vec::new(),
+        source_len: source.len(),
+    };
+    parser.parse_select()
+}
+
 struct SqlParser {
     tokens: Vec<SqlToken>,
     cursor: usize,
@@ -1005,7 +1035,7 @@ fn select_result_columns(
                 .get(&field.name)
                 .map_or(field.name.as_str(), String::as_str);
             let (table_index, column) =
-                resolve_select_column(&tables, column_name, query.table_span.clone())?;
+                resolve_select_column(tables, column_name, query.table_span.clone())?;
             let mut selected_column = column.clone();
             selected_column.nullable |= table_nullability[table_index];
             selected.push((table_index, selected_column));
@@ -1064,7 +1094,7 @@ fn select_result_columns(
                 ));
             } else {
                 let (table_index, column) =
-                    resolve_select_column(&tables, &projection.name, projection.span.clone())?;
+                    resolve_select_column(tables, &projection.name, projection.span.clone())?;
                 let mut selected_column = column.clone();
                 selected_column.nullable |= table_nullability[table_index];
                 selected.push((table_index, selected_column));
@@ -1178,8 +1208,7 @@ fn validate_select_filters_and_order(
     grouped_columns: &[(usize, &str)],
 ) -> Result<(), SqlParseError> {
     for predicate in &query.predicates {
-        let (_, column) =
-            resolve_select_column(&tables, &predicate.column, predicate.span.clone())?;
+        let (_, column) = resolve_select_column(tables, &predicate.column, predicate.span.clone())?;
         let actual = predicate
             .placeholder
             .map(|index| parameter_types[index].clone())
@@ -1238,7 +1267,7 @@ fn validate_select_filters_and_order(
                 }
             } else {
                 let (table_index, column) =
-                    resolve_select_column(&tables, &projection.name, predicate.span.clone())?;
+                    resolve_select_column(tables, &projection.name, predicate.span.clone())?;
                 if !grouped_columns.contains(&(table_index, column.name.as_str())) {
                     return Err(sql_error(
                         &format!(
@@ -1260,7 +1289,7 @@ fn validate_select_filters_and_order(
             }
         } else {
             let (table_index, column) =
-                resolve_select_column(&tables, &predicate.column, predicate.span.clone())?;
+                resolve_select_column(tables, &predicate.column, predicate.span.clone())?;
             if !grouped_columns.contains(&(table_index, column.name.as_str())) {
                 return Err(sql_error(
                     &format!(
@@ -1335,7 +1364,7 @@ fn validate_select_filters_and_order(
                 continue;
             }
             if !query.groups.is_empty() {
-                let column = resolve_select_column(&tables, &projection.name, order.span.clone())?;
+                let column = resolve_select_column(tables, &projection.name, order.span.clone())?;
                 if !grouped_columns.contains(&(column.0, column.1.name.as_str())) {
                     return Err(sql_error(
                         &format!("ORDER BY column `{}` must appear in GROUP BY", order.column),
@@ -1345,7 +1374,7 @@ fn validate_select_filters_and_order(
             }
             continue;
         }
-        let column = resolve_select_column(&tables, &order.column, order.span.clone())?;
+        let column = resolve_select_column(tables, &order.column, order.span.clone())?;
         if !query.groups.is_empty()
             && !grouped_columns.contains(&(column.0, column.1.name.as_str()))
         {

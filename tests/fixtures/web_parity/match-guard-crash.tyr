@@ -1,0 +1,9 @@
+type R = { tag: "s"; data: string } | { tag: "e"; code: i32; message: string };
+function f(r: R): string {
+    match (r) {
+        ({ tag: "e", message }) if (message.length > 3) => { return message; }
+        ({ tag: "s", data }) if (data.length > 0) => { return data.toUpperCase(); }
+        _ => { return "?"; }
+    }
+}
+function main(): void { print(f({ tag: "s", data: "d" }), f({ tag: "e", code: 404, message: "long" }), f({ tag: "e", code: 4, message: "l" })); }

@@ -757,7 +757,7 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_expr_as(expression, &Type::Str)?
                 .into_struct_value());
         };
-        let query = tyrus_core::db::parse_select_sql(sql).map_err(|error| {
+        let query = tyrus_core::db::parse_select_shape(sql).map_err(|error| {
             format!(
                 "internal: validated database SELECT became invalid: {}",
                 error.message
@@ -1906,6 +1906,7 @@ mod tests {
             span: Span::DUMMY,
         };
         let model = DbModelMetadata {
+            decorators: Vec::new(),
             table: "users".to_string(),
             span: Span::DUMMY,
             timestamps: true,
@@ -1919,6 +1920,7 @@ mod tests {
                 unique: false,
                 default_value: None,
                 foreign_key: None,
+                decorators: Vec::new(),
                 span: Span::DUMMY,
             }],
             relations: Vec::new(),

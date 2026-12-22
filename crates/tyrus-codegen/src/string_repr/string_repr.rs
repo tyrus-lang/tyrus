@@ -590,6 +590,26 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
+    /// The same text, without the ownership: releasing it does nothing.
+    pub(super) fn borrowed_string(
+        &self,
+        value: StructValue<'ctx>,
+    ) -> Result<StructValue<'ctx>, String> {
+        let packed = self
+            .builder
+            .build_and(
+                self.string_packed_lengths(value)?,
+                self.context.i64_type().const_int(!OWNED, false),
+                "str_borrowed",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(self
+            .builder
+            .build_insert_value(value, packed, 1, "str_borrowed_value")
+            .map_err(|error| error.to_string())?
+            .into_struct_value())
+    }
+
     pub(super) fn null_string(&self) -> StructValue<'ctx> {
         self.string_type().const_named_struct(&[
             self.context

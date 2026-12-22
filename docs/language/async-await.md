@@ -95,7 +95,7 @@ Create resolved or rejected promises directly.
 
 ## Promise.all
 
-Wait for all promises to resolve. Rejects immediately if any promise rejects.
+Wait for all promises to resolve. Rejects immediately if any promise rejects. Promises of `void` give no value to keep, so `await Promise.all(...)` of them is written as a statement.
 
 <SignatureBlock label="Signature">Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
 
@@ -103,7 +103,7 @@ Wait for all promises to resolve. Rejects immediately if any promise rejects.
 
 ## Promise.allSettled
 
-Wait for all promises to settle (resolve or reject). Never rejects.
+Wait for all promises to settle (resolve or reject). Never rejects. A call inside the list needs no `catch`, because its failure becomes one of the results. The result of a promise of `void` has no `value` field.
 
 <SignatureBlock label="Signature">Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
 
@@ -163,6 +163,14 @@ A `Promise<T>` is consumed by `await`. The runtime holds one reference to it, an
 
 Bind the awaited value and read the binding instead. The same rule applies to `JoinHandle<T>` and `.join()`.
 
+A `Promise<T>` kept in a field, an array, or a second binding can be reached by more than one name, and the compiler only follows bindings. Awaiting it again through another name stops the program with a message that says the `Promise` was already awaited.
+
+## Order of Evaluation
+
+A statement that awaits evaluates its parts in the order they are written. What comes before the `await` runs before the function suspends, and what comes after it runs when the function resumes.
+
+<!-- @include: ../.fragments/language/async-await/await-order.md -->
+
 ## Error Examples
 
 ::: danger Async function must return Promise
@@ -174,8 +182,8 @@ An async function that returns a non-Promise type is a compile error:
 
 :::
 
-::: warning Discarded Promise
-A Promise that is not awaited, returned, or stored produces a warning:
+::: danger Discarded Promise
+A Promise that is not awaited, returned, or stored is refused:
 
 <!-- @include: ../.fragments/language/async-await/err-discarded-promise.md -->
 

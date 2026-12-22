@@ -35,11 +35,11 @@ Asociar un campo non-Copy a un binding, como en `const path = current.pathname;`
 
 ### Los closures poseen lo que capturan
 
-Un closure que puede sobrevivir a la instrucción que lo crea toma posesión de todo binding non-Copy que menciona, así que el binding se mueve cuando se crea el closure. Usarlo después es `E0382`, con la mención dentro del closure marcada como la captura. Use el binding antes de crear el closure, o dé al closure su propia copia:
+Un closure que puede sobrevivir a la función que lo crea toma posesión de todo binding non-Copy que menciona, así que el binding se mueve cuando se crea el closure. Usarlo después es `E0382`, con la mención dentro del closure marcada como la captura. Use el binding antes de crear el closure, o dé al closure su propia copia:
 
 <!-- @include: ../../.fragments/language/ownership/closure-captures.md -->
 
-Un closure solo captura de la función que lo rodea directamente. Un binding dos funciones más afuera, como un valor de un componente leído dentro de un callback anidado en otro callback, es `E0435`; léalo en un binding de la función intermedia, con `.copy()` para un valor que no es Copy, y capture ese binding, o pase el valor hacia abajo como parámetro.
+Un closure al que toda mención solo llama permanece dentro de su función y, por eso, toma prestado: lee y escribe los propios bindings, que siguen siendo utilizables después de crearlo. Lo mismo vale para el callback de un método de array, como `forEach`. Un closure captura de toda función que lo rodea, a cualquier profundidad.
 
 ## Borrowing
 
@@ -97,9 +97,9 @@ Tan pronto como una referencia prestada ya no se accede, el valor original se pu
 
 <!-- @include: ../../.fragments/language/ownership/nll-move-after-borrow.md -->
 
-### Reasignación de Referencias
+### Asignación a Través de una Referencia
 
-Reasignar una referencia mutable a un nuevo destino libera de inmediato el préstamo sobre el destino anterior:
+Una referencia mutable sigue apuntando al valor del que se creó. Asignarle escribe en ese valor, así que un binding para otro destino es una nueva referencia:
 
 <!-- @include: ../../.fragments/language/ownership/nll-reassignment.md -->
 
@@ -114,6 +114,26 @@ NLL solo acorta tiempos de vida donde es seguro; nunca extiende el tiempo de vid
 ::: danger error
 <!-- @include: ../../.fragments/language/ownership/nll-escape-prevention-diagnostic.md -->
 :::
+
+### Cambiar una colección prestada
+
+Una referencia a un elemento y un callback que visita los elementos necesitan que la colección siga como está. Cambiarla mientras alguno de los dos está en uso se rechaza con `E0506`:
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/borrowed-collection.md -->
+:::
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/visited-collection.md -->
+:::
+
+Un bucle `for...of` puede cambiar su propio array: visita los elementos que el array tenía cuando empezó el bucle.
+
+<!-- @include: ../../.fragments/language/ownership/visited-collection-fixed.md -->
+
+Una referencia pasada a una función queda prestada solo hasta que la llamada retorna, salvo que la función devuelva una referencia a ella:
+
+<!-- @include: ../../.fragments/language/ownership/loan-ends-with-call.md -->
 
 ## Valores Nullable
 

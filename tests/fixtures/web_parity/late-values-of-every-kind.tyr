@@ -1,0 +1,23 @@
+interface User { id: i32; name: string; tags: string[]; nick?: string; }
+enum Shape { Circle(i32), Named(string), Nothing }
+type Either = string | User;
+function visit(n: i32): void {
+    let user: User; let shape: Shape; let either: Either; let result: Result<User, string>; let pair: [string, i32]; let call: (text: string) => string; let text: string; let lists: string[][];
+    const base: string = "b" + n.toString();
+    if (n > 1) {
+        user = { id: n, name: base + "!", tags: [base], nick: base + "?" };
+        shape = Shape.Named(base + "s");
+        either = base + "e";
+        pair = [base + "p", n];
+        call = (text: string): string => text + "c";
+        text = base + "t";
+        lists = [[base]];
+        let map: Map<string, string> = {};
+        map.set("a", base);
+        print(user, pair, text, call("x"), lists, map.size);
+        match (shape) { Shape.Named(name) => { print(name); } _ => { print("none"); } }
+        if (typeof either === "string") { print(either); }
+    }
+    print("end");
+}
+function main(): void { visit(1); visit(2); for (let i = 0; i < 3; i++) { visit(i); } }

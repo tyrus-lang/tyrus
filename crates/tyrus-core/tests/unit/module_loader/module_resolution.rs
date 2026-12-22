@@ -571,3 +571,116 @@ fn exposes_tasks_semaphore_as_a_native_function() {
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
+
+#[test]
+fn an_import_error_points_at_what_the_statement_got_wrong() {
+    let root = std::env::temp_dir().join(format!("tyrus-import-errors-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src")).unwrap();
+    let root = root.canonicalize().unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"p","version":"0.1.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.tyr"),
+        "export const total = (): i32 => 1;\nexport const amount = 2;\n",
+    )
+    .unwrap();
+    let entry = root.join("src/main.tyr");
+    let refused = |source: &str| {
+        let program = format!("{source}\nconst main = (): void => {{ print(1); }};\n");
+        fs::write(&entry, program).unwrap();
+        load_program(&entry, None).expect_err(source)
+    };
+    let cases: [(&str, &str, &str, &str); 11] = [
+        (
+            "import { totl } from \"./lib\";",
+            "error[E0432]: module `./lib` does not export `totl`",
+            "main.tyr:1:10",
+            "help: replace `totl` with `total`",
+        ),
+        (
+            "import { other } from \"./lib\";",
+            "error[E0432]: module `./lib` does not export `other`",
+            "main.tyr:1:10",
+            "help: `./lib` exports `amount`, `total`",
+        ),
+        (
+            "import lib from \"./lib\";",
+            "error[E0432]: module `./lib` has no default export",
+            "main.tyr:1:8",
+            "help: add `export default <name>;` to `./lib`",
+        ),
+        (
+            "import { total } from \"./nope\";",
+            "error[E0583]: could not find module `./nope`",
+            "main.tyr:1:23",
+            "help: create the file, or fix the path",
+        ),
+        (
+            "import { total } from \"lib\";",
+            "error[E0432]: unsupported module `lib`",
+            "main.tyr:1:23",
+            "help: use a relative path such as `./module`",
+        ),
+        (
+            "import { cpus } from \"tyrus:so\";",
+            "error[E0432]: unsupported native module `tyrus:so`",
+            "main.tyr:1:22",
+            "",
+        ),
+        (
+            "import { total, amount as total } from \"./lib\";",
+            "error[E0428]: duplicate imported name `total`",
+            "main.tyr:1:27",
+            "help: import one of them under another name",
+        ),
+        (
+            "export { total };",
+            "error[E0425]: cannot export undeclared name `total`",
+            "main.tyr:1:10",
+            "help: declare `total` in this file before exporting it",
+        ),
+        (
+            "import { total } from \"./lib\"; export { total };",
+            "error[E0425]: cannot export undeclared name `total`",
+            "main.tyr:1:41",
+            "help: `total` is imported here: forward it with `export { total } from \"./lib\";`",
+        ),
+        (
+            "export { missing } from \"./lib\";",
+            "error[E0432]: module `./lib` does not export `missing`",
+            "main.tyr:1:10",
+            "help: `./lib` exports `amount`, `total`",
+        ),
+        (
+            "export { total } from \"./lib\"; export { amount as total } from \"./lib\";",
+            "error[E0428]: duplicate export `total`",
+            "main.tyr:1:51",
+            "help: export `total` once",
+        ),
+    ];
+    for (source, message, place, help) in cases {
+        let error = refused(source);
+        for expected in [message, place, help] {
+            assert!(error.contains(expected), "`{expected}` in: {error}");
+        }
+    }
+
+    fs::write(
+        root.join("src/lib.tyr"),
+        "import { start } from \"./main\";\nexport const total = (): i32 => 1;\n",
+    )
+    .unwrap();
+    let error = refused("import { total } from \"./lib\";\nexport const start = 1;\n");
+    for expected in [
+        "error[E3323]: circular module import: src/main.tyr -> src/lib.tyr -> src/main.tyr",
+        "lib.tyr:1:23",
+        "help: move what the files share into a module that imports neither of them",
+    ] {
+        assert!(error.contains(expected), "`{expected}` in: {error}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

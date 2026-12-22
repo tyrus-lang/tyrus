@@ -29,7 +29,11 @@ Use template literals para interpolação e texto multiline.
 
 Uma interpolação pode carregar um especificador de formato depois de `:`, `.Nf` fixa um float em exatamente `N` casas decimais, e `0Nd` preenche um inteiro com zeros à esquerda até uma largura total de `N` caracteres. `.Nf` exige um valor float e `0Nd` exige um valor inteiro; uma incompatibilidade é um erro de compilação (`E0717`) que nomeia o tipo exigido.
 
-Um valor de tipo união também pode ser interpolado. Qual variante ele guarda é um fato de tempo de execução, então a renderização é escolhida em tempo de execução e coincide com o que o `print` imprimiria para aquela variante.
+Um valor de tipo união também pode ser interpolado. Qual variante ele guarda é um fato de tempo de execução, então a renderização é escolhida em tempo de execução e coincide com o que o `print` imprimiria para aquela variante. Um array, uma tupla ou um objeto não pode ser interpolado (`E0277`): junte os elementos, interpole os campos ou passe o valor ao `print`.
+
+Uma interpolação aceita qualquer expressão, inclusive outro template:
+
+<!-- @include: ../../.fragments/language/strings/nested-templates.md -->
 
 ## Tipos string literais
 

@@ -70,6 +70,7 @@ impl<'ctx> Codegen<'ctx> {
                         body: group.finally_body.clone(),
                         catches_throw: true,
                         loop_depth: self.loop_stack.len(),
+                        scope_depth: self.owned_native_vars.len(),
                     });
                 }
                 for statement in &group.sites[0].before {
@@ -102,6 +103,7 @@ impl<'ctx> Codegen<'ctx> {
                     body: context.finally_body.clone(),
                     catches_throw: true,
                     loop_depth: self.loop_stack.len(),
+                    scope_depth: self.owned_native_vars.len(),
                 });
             }
             self.push_scope();

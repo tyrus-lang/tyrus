@@ -1,0 +1,95 @@
+// Methods that change a `string[]` in place release the strings they drop and
+// own the ones they take, wherever the array is: a field, an element, behind a
+// `&mut`, inside an optional or a union a condition settled, or a temporary.
+// An extra release shows up as a read of freed memory, a missing one as a leak.
+
+interface Tagged {
+    tags: string[];
+    note?: string;
+}
+
+interface Named {
+    kind: "named";
+    name: string;
+}
+
+interface Listed {
+    kind: "listed";
+    names: string[];
+}
+
+const words = (index: i32): string[] => {
+    return [`first ${index}`, `second ${index}`, `third ${index}`];
+};
+
+const change = (names: &mut string[], index: i32): void => {
+    names.fill(`lent ${index}`);
+    names.splice(0, 1, `put ${index}`);
+    names.push(`last ${index}`);
+};
+
+const rename = (value: &mut Named | Listed, index: i32): void => {
+    if (value.kind === "named") {
+        value.name += ` ${index}`;
+    } else {
+        value.names.fill(`all ${index}`);
+        value.names[0] += "!";
+    }
+};
+
+const maybe = (index: i32): string[]? => {
+    if (index > 100) {
+        return;
+    }
+
+    return words(index);
+};
+
+const taken = (index: i32): string => {
+    const tagged: Tagged? = { tags: words(index), note: `note ${index}` };
+
+    if (tagged) {
+        return tagged.note ?? "";
+    }
+
+    return "";
+};
+
+const step = (index: i32): i32 => {
+    let tagged: Tagged = { tags: words(index) };
+    tagged.tags.fill(`field ${index}`);
+    tagged.tags.copyWithin(0, 1);
+    tagged.tags.reverse();
+    change(&mut tagged.tags, index);
+
+    let rows = [words(index), words(index + 1)];
+    rows[0].fill(`row ${index}`);
+    rows[1].splice(1, 1);
+
+    let present = maybe(index);
+
+    if (present && present.length > 1) {
+        present.fill(`present ${index}`);
+        present.push(`more ${index}`);
+        present = maybe(index + 200);
+    }
+
+    let either: Named | Listed = { kind: "listed", names: words(index) };
+    rename(&mut either, index);
+    either = { kind: "named", name: `name ${index}` };
+    rename(&mut either, index);
+
+    const length = words(index).reverse().length + words(index).fill(`t ${index}`).length;
+    const shown = `${tagged.tags[0]}${rows[0][0]}${rows[1].length}${present?.length ?? 0}${taken(index)}`;
+    return (shown.length as i32) + (length as i32);
+};
+
+function main(): void {
+    let total = 0;
+
+    for (let index = 0; index < 5; index += 1) {
+        total += step(index);
+    }
+
+    print(total);
+}

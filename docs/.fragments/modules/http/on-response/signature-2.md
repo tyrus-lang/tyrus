@@ -11,9 +11,7 @@ function recordAccess(access: HttpAccessLog): void {
 const app: HttpRouter = createRouter();
 app.onResponse(recordAccess);
 
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    console.error(error.code);
-}
+const server = app.listen(3000) onfail {
+    printError(`${server.code}: ${server.message}`);
+};
 ```

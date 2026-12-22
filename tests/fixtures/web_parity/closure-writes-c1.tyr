@@ -1,0 +1,16 @@
+interface Store {
+    map: (() => string) => () => string;
+}
+
+function make(p: string, store: Store): () => string {
+    return store.map(() => {
+        return p;
+    });
+}
+
+function main(): void {
+    const f = make("u".repeat(20), { map: (f) => {
+        return f;
+    } });
+    print(f());
+}

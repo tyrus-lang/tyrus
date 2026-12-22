@@ -1,0 +1,10 @@
+function main(): void {
+    let last: string[] = [];
+    [1, 2].forEach((n) => {
+        last = [
+            `${n}`,
+            "q",
+        ];
+    });
+    print(last);
+}

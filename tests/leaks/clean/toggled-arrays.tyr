@@ -1,0 +1,24 @@
+// `toggle` and `toggleAll` return a new array, owned by whoever receives it: a
+// binding, another call, or nobody.
+function kept(tags: string[]): string[] {
+    return tags.toggle("c");
+}
+
+async function waited(tags: string[]): Promise<i32> {
+    tags.toggle("z");
+    const toggled = tags.toggleAll(["a", "q"]);
+    return toggled.length as i32;
+}
+
+async function main(): Promise<void> {
+    const numbers: i32[] = [1, 2, 3];
+    numbers.toggle(1);
+    numbers.toggleAll([2, 9]);
+    print(numbers.toggle(4).length);
+    const tags: string[] = ["a", `b${1}`];
+    tags.toggle("a");
+    const toggled = tags.toggleAll(["a", "d"]);
+    print(toggled.join(","));
+    print(kept(tags).join(","));
+    print(await waited(tags));
+}

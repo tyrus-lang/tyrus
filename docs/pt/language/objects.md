@@ -13,6 +13,18 @@ Tyrus usa sintaxe concisa para objetos, e interfaces nomeadas e aliases de objet
 
 `readonly` impede reatribuição do campo. Campos opcionais leem como `T?` e devem ser tratados com narrowing ou `??`. Literais de objeto são checados para campos ausentes, extras e com tipo incorreto. Object spread cria updates imutáveis com o mesmo layout de interface do objeto de origem. Quando o valor de um campo é uma variável local com o mesmo nome, escreva o nome uma única vez, `{ active }` é açúcar sintático para `{ active: active }`, e combina livremente com campos explícitos `key: value` e com um spread update.
 
+### Tipos que Contêm a Si Mesmos
+
+Uma interface pode mencionar a si mesma através de um array, um `T?`, um `Map` ou um campo opcional, que guardam o conteúdo em outro lugar:
+
+<!-- @include: ../../.fragments/language/objects/type-reaching-itself.md -->
+
+Um campo que guarda o próprio tipo é `E3321`, já que todo valor precisaria de espaço para outro dentro dele, sem fim. O mesmo vale para um ciclo que passa por outros tipos e para o payload de um enum:
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-holding-itself.md -->
+:::
+
 ## Métodos automáticos de dados
 
 Toda interface de dados nomeada recebe métodos automáticos de dados sem anotações nem declarações. Os quatro primeiros são chamadas de instância comuns, e `fromJson` é uma chamada estática no nome concreto da interface. Uma interface de comportamento pode definir um método de instância com o mesmo nome e tem precedência sobre o método automático.
@@ -49,7 +61,7 @@ Produz uma representação legível na ordem declarada dos campos, coloca aspas 
 
 ### `toJson(options?: { pretty: boolean })`
 
-Emite JSON canônico com espaço após cada dois-pontos. Passe `{ pretty: true }` para JSON em múltiplas linhas com indentação de quatro espaços. As chaves saem em ordem alfabética, não na ordem de declaração, para que o mesmo dado produza sempre o mesmo texto: acrescentar um campo depois não move os que já estavam lá. Um `decimal` é escrito em notação comum, o mesmo texto com que ele é impresso: `12.50d` sai como `12.5`, com todos os dígitos preservados e sem arredondamento.
+Emite JSON canônico com espaço após cada dois-pontos. Passe `{ pretty: true }` para JSON em múltiplas linhas com indentação de quatro espaços. As chaves saem na ordem em que a interface as declara, para que o mesmo dado produza sempre o mesmo texto. Um `decimal` é escrito em notação comum, o mesmo texto com que ele é impresso: `12.50d` sai como `12.5`, com todos os dígitos preservados e sem arredondamento.
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-to-json.md -->
 
@@ -410,7 +422,9 @@ Vincula uma variável de tipo dentro da restrição de um condicional, quando a 
 
 Tagged unions fazem narrowing por checagens de discriminante literal. O compilador rastreia branches positivos e negativos para que cada branch exponha os campos disponíveis no conjunto de variantes narrow.
 
-Unions também funcionam com enums para payloads de eventos tipados:
+Um campo declarado por todas as variantes pode ser lido sem definir a variante. Quando alguma delas pode omiti-lo, ele é lido como `T?`; quando as variantes lhe dão tipos sem relação, a leitura é recusada (`E0609`). Um campo assim só pode receber atribuição se tiver o mesmo tipo em todas as variantes.
+
+Um enum cujas variantes carregam campos descreve o mesmo tipo de valor, com a variante no lugar do discriminante:
 
 <!-- @include: ../../.fragments/language/objects/union-with-enums.md -->
 
@@ -419,5 +433,7 @@ Unions também funcionam com enums para payloads de eventos tipados:
 Enums algébricos modelam um conjunto fechado de variantes, onde cada variante pode não ter payload, ter campos posicionais ou campos nomeados. Um `match` sobre um enum algébrico deve ser exaustivo salvo se incluir `_`; padrões de tupla e struct vinculam diretamente o payload selecionado.
 
 O target web preserva a mesma semântica de variantes e payloads usando valores JavaScript com tag. Payloads posicionais usam arrays, e payloads struct mantêm os campos nomeados, então os bindings de `match` se comportam da mesma forma em builds web e nativos.
+
+Uma variante é dona dos valores que carrega. Um enum pode ser copiado, guardado em campos, arrays e maps, capturado por closures e mantido através de um `await` como qualquer outro valor.
 
 <!-- @include: ../../.fragments/language/objects/algebraic-enums.md -->

@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "union_equality/union_equality.rs"]
+mod union_equality;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::validators::{normalize_decorator_set, validator_display, validator_message};
 
@@ -2325,6 +2328,16 @@ impl<'ctx> Codegen<'ctx> {
                 let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
                 self.emit_structural_field_equality(left, right, &field_types, "object")?
             }
+            // A plain enum is the number of its variant.
+            Type::Named(_) if left.is_int_value() && right.is_int_value() => self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    left.into_int_value(),
+                    right.into_int_value(),
+                    "validator.unique_eq_enum",
+                )
+                .unwrap(),
             Type::Named(name) => {
                 let fields = self
                     .interfaces
@@ -2333,9 +2346,10 @@ impl<'ctx> Codegen<'ctx> {
                 let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
                 self.emit_structural_field_equality(left, right, &field_types, name)?
             }
+            Type::Union(variants) => self.emit_union_structural_equality(left, right, variants)?,
             other => {
                 return Err(format!(
-                    "error: `@unique` does not support structural equality for `{other}`"
+                    "error: values of type `{other}` cannot be compared for equality"
                 ));
             }
         };

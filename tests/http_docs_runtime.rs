@@ -85,26 +85,28 @@ async function main(): Promise<void> {
             reply.status(HttpStatus.Ok).send({ name: request.params.id, tags: [] });
         },
     });
-    try {
-        const server = app.listen(0) onfail {
-            printError(`${server.code}: ${server.message}`);
-            return;
-        };
-        const base: string = `http://127.0.0.1:${server.port()}`;
-        const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`);
-        console.log("document", document.status());
-        const text: string = document.text();
-        console.log("path", text.includes("\"/users/{id}\""));
-        console.log("title", text.includes("\"Users API\""));
-        console.log("schema", text.includes("\"UserResponse\""));
-        document.close();
-        const page: HttpClientResponse = await fetch(`${base}/docs`);
-        console.log("page", page.status(), page.text().includes("swagger-ui-bundle.js"));
-        page.close();
-        await server.close();
-    } catch (error: HttpError) {
-        console.error(error.code);
-    }
+    const server = app.listen(0) onfail {
+        printError(`${server.code}: ${server.message}`);
+        return;
+    };
+    const base: string = `http://127.0.0.1:${server.port()}`;
+    const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`) onfail {
+        console.error(document.code);
+        return;
+    };
+    console.log("document", document.status());
+    const text: string = document.text();
+    console.log("path", text.includes("\"/users/{id}\""));
+    console.log("title", text.includes("\"Users API\""));
+    console.log("schema", text.includes("\"UserResponse\""));
+    document.close();
+    const page: HttpClientResponse = await fetch(`${base}/docs`) onfail {
+        console.error(page.code);
+        return;
+    };
+    console.log("page", page.status(), page.text().includes("swagger-ui-bundle.js"));
+    page.close();
+    await server.close();
 }
 "#,
     )
@@ -203,34 +205,36 @@ async function main(): Promise<void> {
             await socket.close();
         },
     });
-    try {
-        const server = app.listen(0) onfail {
-            printError(`${server.code}: ${server.message}`);
-            return;
-        };
-        const base: string = `http://127.0.0.1:${server.port()}`;
-        const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`);
-        const text: string = document.text();
-        console.log("bearer", text.includes("\"bearerFormat\":\"JWT\""));
-        console.log("apiKey", text.includes("\"apiKeyAuth\""));
-        console.log("security", text.includes("\"security\":["));
-        console.log(
-            "example",
-            text.includes("\"example\":{")
-                && text.includes("\"pages\":1")
-                && text.includes("\"title\":\"string\""),
-        );
-        console.log("websocket", text.includes("\"/rooms/{room}\"") && text.includes("\"x-tyrus-websocket\":true"));
-        document.close();
-        const page: HttpClientResponse = await fetch(`${base}/docs`);
-        const html: string = page.text();
-        console.log("css", html.includes(".topbar { display: none; }"));
-        console.log("persist", html.includes("persistAuthorization: true"));
-        page.close();
-        await server.close();
-    } catch (error: HttpError) {
-        console.error(error.code);
-    }
+    const server = app.listen(0) onfail {
+        printError(`${server.code}: ${server.message}`);
+        return;
+    };
+    const base: string = `http://127.0.0.1:${server.port()}`;
+    const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`) onfail {
+        console.error(document.code);
+        return;
+    };
+    const text: string = document.text();
+    console.log("bearer", text.includes("\"bearerFormat\":\"JWT\""));
+    console.log("apiKey", text.includes("\"apiKeyAuth\""));
+    console.log("security", text.includes("\"security\":["));
+    console.log(
+        "example",
+        text.includes("\"example\":{")
+            && text.includes("\"pages\":1")
+            && text.includes("\"title\":\"string\""),
+    );
+    console.log("websocket", text.includes("\"/rooms/{room}\"") && text.includes("\"x-tyrus-websocket\":true"));
+    document.close();
+    const page: HttpClientResponse = await fetch(`${base}/docs`) onfail {
+        console.error(page.code);
+        return;
+    };
+    const html: string = page.text();
+    console.log("css", html.includes(".topbar { display: none; }"));
+    console.log("persist", html.includes("persistAuthorization: true"));
+    page.close();
+    await server.close();
 }
 "#,
     )

@@ -13,11 +13,23 @@ Tyrus suporta formas familiares de statements para branches, loops e saídas ant
 
 A condição é um `boolean`, ou um `T?` usado como teste de presença: um opcional é verdadeiro quando tem valor. O mesmo vale para `while`, `for`, o ternário `? :`, `&&`, `||` e `!`. No ramo em que o opcional é sabidamente presente, o corpo de um `if`, o lado verdadeiro de um ternário ou o lado direito de um `&&`, ele é estreitado para o tipo não-opcional.
 
+Quando um branch de um `if` sempre sai, com `return`, `throw`, `break`, `continue` ou `process.exit`, o que a condição diz sobre uma variável também vale para o restante do bloco. Isso se aplica a opcionais, a valores `Result` e a uniões, em funções síncronas e `async`. Uma variável atribuída mais adiante no bloco, ou dentro de uma closure, mantém o tipo inteiro.
+
+<!-- @include: ../../.fragments/language/control-flow/narrowing-after-an-exit.md -->
+
 ## Condições e statements de curto-circuito
 
 <!-- @include: ../../.fragments/language/control-flow/conditions-and-short-circuit.md -->
 
 `cond && effect();` e `cond || effect();` também são statements válidos: rodam o lado direito pelo efeito de curto-circuito, então o lado direito pode retornar `void`.
+
+### O que uma condição define
+
+Uma condição estreita todos os nomes que ela testa, não só um. Quando `a && b` vale, tanto `a` quanto `b` ficam definidos; quando `a || b` não vale, nenhum dos lados vale, então `if (!a || !b) { return; }` deixa os dois presentes no resto do bloco. Isso funciona com presença, `typeof`, `is`, um `Result` e o campo literal que distingue as variantes de uma união, em um `if`, um ternário, `&&`, `||` e no corpo de um `while` ou `for`.
+
+<!-- @include: ../../.fragments/language/control-flow/settled-by-conditions.md -->
+
+Atribuir um valor do tipo definido mantém o nome estreitado. Atribuir qualquer outro valor do tipo declarado também é aceito, e a partir dali o nome volta ao tipo declarado. Um laço ou uma função dentro do ramo não pode fazer isso com um nome definido fora dele, porque a atribuição pode rodar de novo antes de a condição ser testada outra vez (`E0308`). Um campo, como `user.name`, só é estreitado quando o nome a que ele pertence é um `const` ou um parâmetro.
 
 ## while
 
@@ -60,7 +72,7 @@ O laço pode alterar o array que percorre. Adicionar, remover ou reordenar eleme
 
 <!-- @include: ../../.fragments/language/control-flow/for-in.md -->
 
-`for...in` itera sobre os nomes dos campos de um objeto. Um array não é um tipo objeto, então use `keys()` com `for...of` quando o índice é o valor que você precisa; índices de array são `usize` na API nativa de coleções.
+`for...in` itera sobre os nomes dos campos de um objeto, na ordem em que foram declarados. Um array não é um tipo objeto, então use `keys()` com `for...of` quando o índice é o valor que você precisa; índices de array são `usize` na API nativa de coleções.
 
 <!-- @include: ../../.fragments/language/control-flow/for-in-array-keys.md -->
 

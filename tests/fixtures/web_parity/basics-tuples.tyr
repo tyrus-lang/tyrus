@@ -1,0 +1,13 @@
+function pair(n: i32): [i32, string] {
+    return [
+        n,
+        `s${n}`,
+    ];
+}
+
+function main(): void {
+    const [a, b] = pair(3);
+    print(a, b);
+    const t: [f64, i32] = [2.0, 2];
+    print(t[0], t[1]);
+}

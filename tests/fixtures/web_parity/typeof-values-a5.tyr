@@ -1,0 +1,12 @@
+function main(): void {
+    const a: i32? = 3;
+    print(typeof a, typeof "a", typeof [1], typeof 1.5);
+    let u: string | i32 = "a";
+    print(typeof u);
+    u = 3;
+    print(typeof u);
+
+    if (u is i32) {
+        print("is");
+    }
+}

@@ -6,7 +6,7 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as AsyncRw
 use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
-use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::promise::{tyrus_promise_fulfill_owned, tyrus_promise_pending, tyrus_promise_retain};
 
 pub struct TyrusRwLock {
     lock: Arc<AsyncRwLock<()>>,
@@ -92,11 +92,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read(rwlock: *const TyrusRwLock) -> *mut T
                 as *mut *mut TyrusRwLockReadGuard;
             std::ptr::write(boxed, guard_ptr);
             let promise = promise_address as *mut TyrusPromise;
-            tyrus_promise_fulfill(
-                promise,
-                boxed.cast(),
-                Some(crate::async_payload::tyrus_drop_async_box),
-            );
+            tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(drop_unread_read_guard));
             crate::promise::tyrus_promise_free(promise);
         });
         promise
@@ -124,11 +120,7 @@ pub unsafe extern "C" fn tyrus_rwlock_write(rwlock: *const TyrusRwLock) -> *mut 
                 as *mut *mut TyrusRwLockWriteGuard;
             std::ptr::write(boxed, guard_ptr);
             let promise = promise_address as *mut TyrusPromise;
-            tyrus_promise_fulfill(
-                promise,
-                boxed.cast(),
-                Some(crate::async_payload::tyrus_drop_async_box),
-            );
+            tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(drop_unread_write_guard));
             crate::promise::tyrus_promise_free(promise);
         });
         promise
@@ -200,5 +192,23 @@ pub unsafe extern "C" fn tyrus_rwlock_write_guard_unlock(guard: *mut TyrusRwLock
         }
         let guard = Box::from_raw(guard);
         tyrus_rwlock_free(guard.rwlock);
+    }
+}
+
+/// Drops the box of a guard whose promise nobody read, such as the one of a
+/// bare `await` or of a cancelled task, and gives back what the guard holds.
+unsafe extern "C" fn drop_unread_read_guard(payload: *mut c_void) {
+    unsafe {
+        tyrus_rwlock_read_guard_unlock(std::ptr::read(payload.cast()));
+        libc::free(payload);
+    }
+}
+
+/// Drops the box of a guard whose promise nobody read, such as the one of a
+/// bare `await` or of a cancelled task, and gives back what the guard holds.
+unsafe extern "C" fn drop_unread_write_guard(payload: *mut c_void) {
+    unsafe {
+        tyrus_rwlock_write_guard_unlock(std::ptr::read(payload.cast()));
+        libc::free(payload);
     }
 }

@@ -1,0 +1,35 @@
+function p(s: string): Result<i32, string> {
+    if (s === "") {
+        return Err("empty");
+    }
+
+    return Ok(s.length as i32);
+}
+
+function add(a: i32, b: i32): i32 {
+    return a + b;
+}
+
+function both(a: string, b: string): Result<i32, string> {
+    return Ok(add(p(a)?, p(b)?));
+}
+
+function main(): void {
+    match (both("ab", "c")) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print(e);
+        }
+    }
+
+    match (both("ab", "")) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print(e);
+        }
+    }
+}

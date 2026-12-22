@@ -1,7 +1,8 @@
 use crate::ast::*;
-use crate::collections::{HashMap, HashSet};
+use crate::collections::HashSet;
 use crate::lexer::Token;
 use crate::span::Span;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 #[path = "parser/db_model_decorators.rs"]
@@ -15,6 +16,7 @@ use db_model_decorators::{parse_db_model_decorator, parse_db_model_field_decorat
 struct Mark {
     pos: usize,
     pending_error: Option<ParseError>,
+    split_closers: usize,
 }
 
 const READONLY_LET_MESSAGE: &str = "`readonly` qualifies `const`, not `let`: write `readonly const <name>` (a `let` can be rebound, so it cannot be readonly)";
@@ -79,9 +81,9 @@ impl std::fmt::Display for ParseError {
     }
 }
 
-fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
+fn found<T: std::fmt::Display>(token: &Option<T>) -> String {
     match token {
-        Some(token) => format!("{token:?}"),
+        Some(token) => token.to_string(),
         None => "end of file".to_string(),
     }
 }
@@ -99,7 +101,7 @@ pub struct Parser {
     omitted_terminators: usize,
     /// Whether the postfix `?` at a token index propagates a failure, once it
     /// has been decided. See `question_is_try`.
-    question_decisions: HashMap<usize, bool>,
+    question_decisions: BTreeMap<usize, bool>,
     /// Set while the operand of an `await` is read, and consumed by the first
     /// postfix chain that starts, so parentheses and arguments nested inside
     /// never see it. That chain stops before its first propagating `?`, which
@@ -110,9 +112,17 @@ pub struct Parser {
     /// Indices of `Token::Unrecognized` read as JSX text, the only place such text is valid.
     pub(super) jsx_text_tokens: HashSet<usize>,
     pub(super) group_parenthesized_type: bool,
+    /// The statements that surround the one just parsed, when the source wrote
+    /// them as one: what goes before it, and what goes after it.
+    pub(super) surrounding: Option<(Stmt, Stmt)>,
+    /// Each `>>` or `>>>` that gave up a `>` to close a type argument list, as it
+    /// was: a list read speculatively must give it back when it is abandoned.
+    split_closers: Vec<(usize, Token)>,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
+
+const MAX_CHAIN_LINKS: usize = 5000;
 
 const MAX_INTERSECTION_OPERANDS: usize = 64;
 
@@ -249,6 +259,9 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
 mod declarations;
 #[path = "expressions/expressions.rs"]
 mod expressions;
+pub use expressions::{TemplatePiece, split_template_literal};
+#[path = "operators/operators.rs"]
+mod operators;
 #[path = "statements/statements.rs"]
 mod statements;
 #[path = "types/types.rs"]
@@ -275,11 +288,13 @@ impl Parser {
             pending_error: None,
             depth: 0,
             omitted_terminators: 0,
-            question_decisions: HashMap::default(),
+            question_decisions: BTreeMap::new(),
             await_operand: false,
             cancellation: None,
             jsx_text_tokens: HashSet::default(),
             group_parenthesized_type: false,
+            surrounding: None,
+            split_closers: Vec::new(),
         }
     }
 
@@ -309,9 +324,24 @@ impl Parser {
         (!Span::from(range.clone()).is_dummy()).then(|| range.clone())
     }
 
+    /// The token the parser read last, which is the one a failure that names no
+    /// place of its own refused.
+    fn last_read_range(&self) -> Option<Range<usize>> {
+        self.token_ranges[..self.pos.min(self.token_ranges.len())]
+            .iter()
+            .rev()
+            .chain(self.token_ranges.first())
+            .find(|range| !range.is_empty())
+            .cloned()
+    }
+
     fn fail(&mut self, message: String) -> String {
         let span = self.failure_span();
         self.stash_plain(message, span)
+    }
+
+    fn fail_at(&mut self, message: String, span: Span) -> String {
+        self.stash_plain(message, (!span.is_dummy()).then(|| span.to_range()))
     }
 
     fn fail_consumed(&mut self, message: String) -> String {
@@ -349,6 +379,34 @@ impl Parser {
             at_end_of_input: false,
         });
         message
+    }
+
+    /// `==` or `!=` at the cursor, with the operator that replaces it.
+    pub(super) fn loose_equality(&self) -> Option<(&'static str, &'static str)> {
+        let first = self.token_ranges.get(self.pos)?;
+        let second = self.token_ranges.get(self.pos + 1)?;
+        if first.end != second.start || !matches!(self.peek2(), Some(Token::Eq)) {
+            return None;
+        }
+        match self.peek() {
+            Some(Token::Eq) => Some(("==", "===")),
+            Some(Token::Bang) => Some(("!=", "!==")),
+            _ => None,
+        }
+    }
+
+    pub(super) fn stash_loose_equality_error(&mut self, written: &str, strict: &str) -> String {
+        let end = self
+            .token_ranges
+            .get(self.pos + 1)
+            .map_or(0, |range| range.end);
+        let span = Span::from(self.current_span().to_range().start..end);
+        self.stash_coded_error(
+            "E3324",
+            format!("`{written}` is not an operator; values are compared with `{strict}`"),
+            span,
+            format!("replace `{written}` with `{strict}`"),
+        )
     }
 
     pub(super) fn stash_protect_default_error(&mut self, span: Span) -> String {
@@ -435,9 +493,48 @@ impl Parser {
     fn enter_recursion(&mut self, what: &str) -> Result<(), String> {
         self.depth += 1;
         if self.depth > MAX_RECURSION_DEPTH {
-            return Err(format!("{what} is nested too deeply"));
+            return Err(self.fail_nesting(what));
         }
         Ok(())
+    }
+
+    /// Counts one more operand or member of an expression written as a chain.
+    /// Every link is a level of the tree the later passes walk recursively.
+    pub(super) fn link_chain(&mut self, links: &mut usize) -> Result<(), String> {
+        *links += 1;
+        if *links <= MAX_CHAIN_LINKS {
+            return Ok(());
+        }
+        let message = "expression has too many chained parts".to_string();
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("E3320"),
+            span: self.failure_span(),
+            help: vec![format!(
+                "at most {MAX_CHAIN_LINKS} operands, members or `else if` branches are accepted in one chain; split it, or keep the parts in an array"
+            )],
+            at_end_of_input: false,
+        });
+        Err(message)
+    }
+
+    fn fail_nesting(&mut self, what: &str) -> String {
+        let message = format!("{what} is nested too deeply");
+        let help = match what {
+            "type" => "give a name to an inner type with `type Name = ...;` and use the name",
+            "block" => "move the inner blocks to a function of their own",
+            _ => "store the inner parts in named values, or move them to a function of their own",
+        };
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("E3320"),
+            span: self.failure_span(),
+            help: vec![format!(
+                "at most {MAX_RECURSION_DEPTH} levels are accepted; {help}"
+            )],
+            at_end_of_input: false,
+        });
+        message
     }
 
     fn expect_binding_ident(&mut self, kind: BindingKind) -> Result<String, String> {
@@ -558,9 +655,14 @@ impl Parser {
                 | Token::TemplateLit(_)
                 | Token::IntLit(_)
                 | Token::IntOverflowLit(_)
+                | Token::TypedIntLit(_)
+                | Token::TypedUIntLit(_)
+                | Token::DecimalLit(_)
                 | Token::FloatLit(_)
+                | Token::TypedFloatLit(_)
                 | Token::SpecialFloatLit(_)
                 | Token::FloatOverflowLit
+                | Token::Lt
                 | Token::True
                 | Token::False
                 | Token::Null
@@ -591,6 +693,7 @@ impl Parser {
                 | Token::TyF128
                 | Token::TyDecimal
                 | Token::If
+                | Token::Loop
         )
     }
 
@@ -621,12 +724,18 @@ impl Parser {
         Mark {
             pos: self.pos,
             pending_error: self.pending_error.clone(),
+            split_closers: self.split_closers.len(),
         }
     }
 
     fn reset(&mut self, mark: Mark) {
         self.pos = mark.pos;
         self.pending_error = mark.pending_error;
+        while self.split_closers.len() > mark.split_closers {
+            if let Some((position, token)) = self.split_closers.pop() {
+                self.tokens[position] = token;
+            }
+        }
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -733,11 +842,11 @@ impl Parser {
                 Ok(())
             }
             Some(t) => {
-                let message = format!("Expected {expected:?}, found {t:?}");
+                let message = format!("Expected {expected}, found {t}");
                 Err(self.fail(message))
             }
             None => {
-                let message = format!("Expected {expected:?}, found end of file");
+                let message = format!("Expected {expected}, found end of file");
                 Err(self.fail(message))
             }
         }
@@ -806,10 +915,12 @@ impl Parser {
                 Ok(())
             }
             Some(Token::Shr) => {
+                self.split_closers.push((self.pos, Token::Shr));
                 self.tokens[self.pos] = Token::Gt;
                 Ok(())
             }
             Some(Token::UShr) => {
+                self.split_closers.push((self.pos, Token::UShr));
                 self.tokens[self.pos] = Token::Shr;
                 Ok(())
             }
@@ -873,7 +984,7 @@ impl Parser {
 
     fn reject_trailing_readonly_binding_prefix(&mut self) -> Result<(), String> {
         if matches!(self.peek(), Some(Token::Readonly)) {
-            return Err(READONLY_ORDER_MESSAGE.to_string());
+            return Err(self.fail(READONLY_ORDER_MESSAGE.to_string()));
         }
         Ok(())
     }
@@ -903,10 +1014,9 @@ impl Parser {
             return Ok((Some(value), onfail));
         }
         if !mutable {
-            return Err(
+            return Err(self.fail(
                 "`const` must be initialized; use `let` for deferred initialization, or add `= value`"
-                    .to_string(),
-            );
+                    .to_string()));
         }
         Ok((None, None))
     }
@@ -982,7 +1092,15 @@ impl Parser {
                 Ok(Type::TypeQuery(Box::new(expr)))
             }
             Some(Token::Ident(name)) => {
-                let name = name.clone();
+                let mut name = name.clone();
+                // `shapes.Point`, a type of a module imported with `* as shapes`.
+                if matches!(self.peek(), Some(Token::Dot))
+                    && let Some(Token::Ident(member)) = self.tokens.get(self.pos + 1)
+                {
+                    name = format!("{name}.{member}");
+                    self.advance();
+                    self.advance();
+                }
                 if matches!(self.peek(), Some(Token::Lt)) {
                     let args = self.parse_type_arguments()?;
                     return Ok(Type::Apply { name, args });
@@ -1001,7 +1119,7 @@ impl Parser {
                 }
             }
             Some(t) => {
-                let message = format!("Expected type, found {t:?}");
+                let message = format!("Expected type, found {t}");
                 Err(self.fail_consumed(message))
             }
             None => {
@@ -1012,28 +1130,15 @@ impl Parser {
     }
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
-        const PARSER_STACK_SIZE: usize = 64 * 1024 * 1024;
         let cancellation = self.cancellation.as_ref().map(std::sync::Arc::clone);
         let result = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("tyrus-parser".into())
-                .stack_size(PARSER_STACK_SIZE)
+                .stack_size(crate::COMPILER_STACK_SIZE)
                 .spawn_scoped(scope, move || {
-                    let parsed = self.parse_program_inner().map_err(|message| {
-                        if let Some(invalid) = self.unrecognized_token_error(Some(self.pos)) {
-                            return invalid;
-                        }
-                        let mut error = match self.pending_error.take() {
-                            Some(stashed)
-                                if stashed.code.is_some() || stashed.message == message =>
-                            {
-                                stashed
-                            }
-                            _ => ParseError::new(message),
-                        };
-                        error.at_end_of_input |= self.at_end_of_input();
-                        error
-                    })?;
+                    let parsed = self
+                        .parse_program_inner()
+                        .map_err(|message| self.failure(message))?;
                     match self.unrecognized_token_error(None) {
                         Some(invalid) => Err(invalid),
                         None => Ok(parsed),
@@ -1050,6 +1155,32 @@ impl Parser {
             return Err(ParseError::new("analysis cancelled"));
         }
         result
+    }
+
+    /// What to report when parsing stopped with `message`: the error recorded
+    /// where it happened, when there is one.
+    fn failure(&mut self, message: String) -> ParseError {
+        if let Some(invalid) = self.unrecognized_token_error(Some(self.pos)) {
+            return invalid;
+        }
+        let mut error = match self.pending_error.take() {
+            Some(stashed) if stashed.code.is_some() || stashed.message == message => stashed,
+            _ => ParseError::new(message),
+        };
+        if error.span.is_none() {
+            let refuses_the_next_token = self.tokens.get(self.pos).is_some_and(|_| {
+                error
+                    .message
+                    .ends_with(&format!("found {}", found(&self.peek())))
+            });
+            error.span = if refuses_the_next_token {
+                self.failure_span()
+            } else {
+                self.last_read_range()
+            };
+        }
+        error.at_end_of_input |= self.at_end_of_input();
+        error
     }
 
     /// The first text that is not a token of the language and was not read as JSX text, as an
@@ -1165,8 +1296,17 @@ impl Parser {
                     )
                 ) {
                     let item = self.parse_item()?;
+                    let declared = self.surrounding.take();
                     let name = match &item {
-                        Item::FnDecl { name, .. }
+                        Item::Stmt(Stmt {
+                            kind:
+                                StmtKind::Match {
+                                    result: Some(MatchResult { name, .. }),
+                                    ..
+                                },
+                            ..
+                        })
+                        | Item::FnDecl { name, .. }
                         | Item::Stmt(Stmt {
                             kind: StmtKind::VarDecl { name, .. },
                             ..
@@ -1178,7 +1318,11 @@ impl Parser {
                             )
                         }
                     };
-                    items.push(item);
+                    if let Some((before, after)) = declared {
+                        items.extend([Item::Stmt(before), item, Item::Stmt(after)]);
+                    } else {
+                        items.push(item);
+                    }
                     exports.push(ExportDecl::Named {
                         exported: DEFAULT_EXPORT.to_string(),
                         local: name,
@@ -1223,7 +1367,15 @@ impl Parser {
             let item = self.parse_item()?;
             if exported {
                 let name = match &item {
-                    Item::InterfaceDecl { name, .. }
+                    Item::Stmt(Stmt {
+                        kind:
+                            StmtKind::Match {
+                                result: Some(MatchResult { name, .. }),
+                                ..
+                            },
+                        ..
+                    })
+                    | Item::InterfaceDecl { name, .. }
                     | Item::BehaviorInterfaceDecl { name, .. }
                     | Item::FnDecl { name, .. }
                     | Item::TypeAlias { name, .. }
@@ -1246,7 +1398,11 @@ impl Parser {
                     span: item.span(),
                 });
             }
-            items.push(item);
+            if let Some((before, after)) = self.surrounding.take() {
+                items.extend([Item::Stmt(before), item, Item::Stmt(after)]);
+            } else {
+                items.push(item);
+            }
         }
 
         Ok(Program {
@@ -1262,8 +1418,10 @@ impl Parser {
     fn parse_item(&mut self) -> Result<Item, String> {
         let __stmt_start = self.start_span();
         let mut timestamps = false;
+        let mut written_decorators = Vec::new();
         let model_decorator = if matches!(self.peek(), Some(Token::AtSign)) {
             let decorators = self.parse_decorators()?;
+            written_decorators.clone_from(&decorators);
             let mut model = None;
             for decorator in decorators {
                 match decorator.name.as_str() {
@@ -1271,10 +1429,10 @@ impl Parser {
                     "timestamps" if decorator.args.is_empty() && !timestamps => {
                         timestamps = true;
                     }
-                    _ => {
-                        return Err(
-                            "interfaces accept `@model(\"table\")` and optional `@timestamps` metadata".to_string(),
-                        );
+                    name => {
+                        return Err(format!(
+                            "`@{name}` is not accepted here; an interface takes one `@model(\"table\")`, whose options are `{{ timestamps: false }}` and `{{ snakeCase: true }}`"
+                        ));
                     }
                 }
             }
@@ -1541,8 +1699,19 @@ impl Parser {
                 let ty = self.parse_annotation_type()?;
                 let span = self.finish_span(field_start);
                 if model_decorator.is_some() {
+                    let written = decorators
+                        .iter()
+                        .map(|decorator| (decorator.name.clone(), decorator.span))
+                        .collect::<Vec<_>>();
                     let (remaining, metadata, relation) =
-                        parse_db_model_field_decorators(decorators, &field_name, &ty, span)?;
+                        parse_db_model_field_decorators(decorators, &field_name, &ty, span)
+                            .map_err(|message| {
+                                let named = written
+                                    .iter()
+                                    .rev()
+                                    .find(|(name, _)| message.contains(&format!("@{name}")));
+                                self.fail_at(message, named.map_or(span, |(_, at)| *at))
+                            })?;
                     decorators = remaining;
                     if let Some(relation) = relation {
                         db_model_relations.push(relation);
@@ -1568,15 +1737,18 @@ impl Parser {
             self.type_parameter_scopes.pop();
             let mut db_model = model_decorator
                 .map(|decorator| {
+                    let at = decorator.span;
                     parse_db_model_decorator(
                         decorator,
                         timestamps,
                         db_model_fields,
                         db_model_relations,
                     )
+                    .map_err(|message| self.fail_at(message, at))
                 })
                 .transpose()?;
             if let Some(model) = &mut db_model {
+                model.decorators = written_decorators;
                 add_synthetic_timestamp_fields(model, &mut fields)?;
             }
             return Ok(Item::InterfaceDecl {
@@ -1597,10 +1769,10 @@ impl Parser {
                 let name = self.expect_binding_ident(BindingKind::Variable)?;
                 self.expect(&Token::Eq)?;
                 if !self.arrow_signature_at(self.pos) {
-                    return Err(
+                    return Err(self.fail(
                         "`validator const` must be initialized with a synchronous arrow function"
                             .to_string(),
-                    );
+                    ));
                 }
                 let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
                 self.expect_semicolon("declaration")?;
@@ -1781,6 +1953,12 @@ impl Parser {
                 ty
             };
 
+            if self.match_follows_eq() {
+                return self
+                    .parse_match_declaration(__stmt_start, mutable, name, ty)
+                    .map(Item::Stmt);
+            }
+
             let (value, onfail) = self.parse_var_decl_value(mutable)?;
             self.expect_semicolon("declaration")?;
 
@@ -1837,7 +2015,7 @@ impl Parser {
         let kind = match target.kind {
             ExprKind::FieldAccess { object, field } => StmtKind::FieldAssign {
                 object: *object,
-                field,
+                field: Some(field),
                 op,
                 value,
             },
@@ -1847,409 +2025,26 @@ impl Parser {
                     index: *index,
                     value,
                 },
-                ExprKind::Ident(_) => {
-                    return Err(
-                        "error: compound assignment to an indexed element is not supported"
-                            .to_string(),
-                    );
-                }
-                _ => {
-                    return Err(
-                        "error: assignment to this indexed target is not supported yet".to_string(),
-                    );
-                }
+                kind => StmtKind::FieldAssign {
+                    object: Expr {
+                        kind: ExprKind::IndexAccess {
+                            object: Box::new(Expr {
+                                kind,
+                                span: object.span,
+                            }),
+                            index,
+                        },
+                        span: target.span,
+                    },
+                    field: None,
+                    op,
+                    value,
+                },
             },
             ExprKind::Ident(name) => StmtKind::Assign { name, op, value },
             _ => return Err("error: invalid assignment target".to_string()),
         };
         Ok(kind.spanned(self.finish_span(start)))
-    }
-
-    fn parse_pipe(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_null_coalesce()?;
-
-        while matches!(self.peek(), Some(Token::PipeOperator)) {
-            self.advance();
-            let right = self.parse_postfix()?;
-            left = ExprKind::Pipeline {
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_null_coalesce(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_or()?;
-
-        while matches!(self.peek(), Some(Token::NullCoalesce)) {
-            self.advance();
-            let right = self.parse_or()?;
-            left = ExprKind::BinOp {
-                op: BinOp::NullCoalesce,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    /// Reads a ternary's first branch. A `?` inside it that looked ahead, saw an
-    /// expression and then `:`, decided to open a ternary of its own; in
-    /// `c ? load()? - x : y` that `:` belongs to the outer ternary, and taking
-    /// it leaves the outer one without its `:`. When that happens, the last such
-    /// decision inside the branch becomes a try and the branch is read again,
-    /// until the branch ends at a `:` or no decision is left to revisit.
-    fn parse_ternary_branch(&mut self) -> Result<Expr, String> {
-        let branch_start = self.pos;
-        let mark = self.mark();
-        let depth = self.depth;
-        loop {
-            let branch = self.parse_expr()?;
-            if matches!(self.peek(), Some(Token::Colon)) {
-                return Ok(branch);
-            }
-            let revisit = self
-                .question_decisions
-                .iter()
-                .filter(|(position, is_try)| {
-                    !**is_try && (branch_start..self.pos).contains(*position)
-                })
-                .map(|(position, _)| *position)
-                .max();
-            let Some(question) = revisit else {
-                return Ok(branch);
-            };
-            self.question_decisions.insert(question, true);
-            self.reset(mark.clone());
-            self.depth = depth;
-        }
-    }
-
-    fn parse_ternary(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let expr = self.parse_pipe()?;
-        if matches!(self.peek(), Some(Token::Question)) {
-            self.advance();
-            let then_expr = self.parse_ternary_branch()?;
-            self.expect(&Token::Colon)?;
-            let else_expr = self.parse_ternary()?;
-            return Ok(ExprKind::Ternary {
-                cond: Box::new(expr),
-                then_expr: Box::new(then_expr),
-                else_expr: Box::new(else_expr),
-            }
-            .spanned(self.finish_span(__start)));
-        }
-        Ok(expr)
-    }
-
-    fn parse_or(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_and()?;
-
-        while matches!(self.peek(), Some(Token::Or)) {
-            self.advance();
-            let right = self.parse_and()?;
-            left = ExprKind::BinOp {
-                op: BinOp::Or,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_and(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_bitwise_or()?;
-
-        while matches!(self.peek(), Some(Token::And)) {
-            self.advance();
-            let right = self.parse_bitwise_or()?;
-            left = ExprKind::BinOp {
-                op: BinOp::And,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_bitwise_or(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_bitwise_xor()?;
-
-        while matches!(self.peek(), Some(Token::Pipe)) {
-            self.advance();
-            let right = self.parse_bitwise_xor()?;
-            left = ExprKind::BinOp {
-                op: BinOp::BitOr,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_bitwise_xor(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_bitwise_and()?;
-
-        while matches!(self.peek(), Some(Token::Caret)) {
-            self.advance();
-            let right = self.parse_bitwise_and()?;
-            left = ExprKind::BinOp {
-                op: BinOp::BitXor,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_bitwise_and(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_shift()?;
-
-        while matches!(self.peek(), Some(Token::Ampersand)) {
-            self.advance();
-            let right = self.parse_shift()?;
-            left = ExprKind::BinOp {
-                op: BinOp::BitAnd,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_shift(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_equality()?;
-
-        loop {
-            let op = match self.peek() {
-                Some(Token::Shl) => BinOp::Shl,
-                Some(Token::Shr) => BinOp::Shr,
-                Some(Token::UShr) => BinOp::UShr,
-                _ => break,
-            };
-            self.advance();
-            let right = self.parse_equality()?;
-            left = ExprKind::BinOp {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_equality(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_comparison()?;
-
-        while matches!(self.peek(), Some(Token::NotEqEq)) {
-            self.advance();
-            let right = self.parse_comparison()?;
-            left = ExprKind::BinOp {
-                op: BinOp::Neq,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_comparison(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_chained_comparison()?;
-
-        loop {
-            let negate =
-                matches!(self.peek(), Some(Token::Bang)) && matches!(self.peek2(), Some(Token::In));
-            if negate {
-                self.advance();
-            } else if !matches!(self.peek(), Some(Token::In)) {
-                break;
-            }
-            self.advance();
-            let right = self.parse_chained_comparison()?;
-            let in_expr = ExprKind::In {
-                key: Box::new(left),
-                object: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-            left = if negate {
-                ExprKind::Not(Box::new(in_expr)).spanned(self.finish_span(__start))
-            } else {
-                in_expr
-            };
-        }
-
-        loop {
-            let negate =
-                matches!(self.peek(), Some(Token::Bang)) && matches!(self.peek2(), Some(Token::Is));
-            if negate {
-                self.advance();
-            } else if !matches!(self.peek(), Some(Token::Is)) {
-                break;
-            }
-            self.advance();
-            let ty = self.parse_type()?;
-            let is_expr = ExprKind::Is {
-                expr: Box::new(left),
-                ty,
-            }
-            .spanned(self.finish_span(__start));
-            left = if negate {
-                ExprKind::Not(Box::new(is_expr)).spanned(self.finish_span(__start))
-            } else {
-                is_expr
-            };
-        }
-
-        Ok(left)
-    }
-
-    fn parse_chained_comparison(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut terms = vec![self.parse_range()?];
-        let mut ops = Vec::new();
-
-        loop {
-            let op = match self.peek() {
-                Some(Token::Gt) => BinOp::Gt,
-                Some(Token::Lt) => BinOp::Lt,
-                Some(Token::Gte) => BinOp::Gte,
-                Some(Token::Lte) => BinOp::Lte,
-                Some(Token::EqEqEq) => BinOp::Eq,
-                _ => break,
-            };
-            self.advance();
-            terms.push(self.parse_range()?);
-            ops.push(op);
-        }
-
-        match ops.len() {
-            0 => Ok(terms.pop().expect("at least one term was parsed")),
-            1 => {
-                let op = ops.pop().expect("checked len == 1");
-                let right = terms.pop().expect("two terms for one op");
-                let left = terms.pop().expect("two terms for one op");
-                Ok(ExprKind::BinOp {
-                    op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                }
-                .spanned(self.finish_span(__start)))
-            }
-            _ => Ok(ExprKind::ChainedComparison { terms, ops }.spanned(self.finish_span(__start))),
-        }
-    }
-
-    fn parse_range(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let start = self.parse_addition()?;
-
-        let inclusive = match self.peek() {
-            Some(Token::DotDot) => false,
-            Some(Token::DotDotEq) => true,
-            _ => return Ok(start),
-        };
-        self.advance();
-        let end = self.parse_addition()?;
-
-        Ok(ExprKind::Range {
-            start: Box::new(start),
-            end: Box::new(end),
-            inclusive,
-        }
-        .spanned(self.finish_span(__start)))
-    }
-
-    fn parse_addition(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_multiplication()?;
-
-        loop {
-            let op = match self.peek() {
-                Some(Token::Plus) => BinOp::Add,
-                Some(Token::Minus) => BinOp::Sub,
-                _ => break,
-            };
-            self.advance();
-            let right = self.parse_multiplication()?;
-            left = ExprKind::BinOp {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_multiplication(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let mut left = self.parse_power()?;
-
-        loop {
-            let op = match self.peek() {
-                Some(Token::Star) => BinOp::Mul,
-                Some(Token::Slash) => BinOp::Div,
-                Some(Token::Percent) => BinOp::Mod,
-                _ => break,
-            };
-            self.advance();
-            let right = self.parse_power()?;
-            left = ExprKind::BinOp {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start));
-        }
-
-        Ok(left)
-    }
-
-    fn parse_power(&mut self) -> Result<Expr, String> {
-        let __start = self.start_span();
-        let left = self.parse_unary()?;
-        if matches!(self.peek(), Some(Token::Power)) {
-            self.advance();
-            let right = self.parse_power()?;
-            return Ok(ExprKind::BinOp {
-                op: BinOp::Pow,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .spanned(self.finish_span(__start)));
-        }
-        Ok(left)
     }
 
     fn parse_collection_constructor(&mut self) -> Result<Expr, String> {
@@ -2316,7 +2111,7 @@ impl Parser {
         let start = if matches!(self.peek(), Some(Token::DotDot | Token::DotDotEq)) {
             None
         } else {
-            match self.parse_addition() {
+            match self.parse_shift() {
                 Ok(expr) => Some(expr),
                 Err(_) => {
                     self.reset(mark);
@@ -2336,7 +2131,7 @@ impl Parser {
         let end = if matches!(self.peek(), Some(Token::RBracket)) {
             None
         } else {
-            match self.parse_addition() {
+            match self.parse_shift() {
                 Ok(expr) => Some(expr),
                 Err(_) => {
                     self.reset(mark);
@@ -2372,6 +2167,7 @@ impl Parser {
             Some(next) if !Self::can_start_unary_expression(next) => return true,
             Some(_) => {}
         }
+        let compares = matches!(self.peek2(), Some(Token::Lt));
         let question = self.pos;
         if let Some(&decided) = self.question_decisions.get(&question) {
             return decided;
@@ -2380,7 +2176,8 @@ impl Parser {
         let depth = self.depth;
         let omitted_terminators = self.omitted_terminators;
         let type_parameter_scopes = self.type_parameter_scopes.len();
-        let decisions_before = self.question_decisions.clone();
+        let decisions_before = self.question_decisions.split_off(&question);
+        self.question_decisions.extend(&decisions_before);
         self.advance();
         let branch = self.parse_ternary_branch();
         let decision = branch
@@ -2390,12 +2187,15 @@ impl Parser {
         self.depth = depth;
         self.omitted_terminators = omitted_terminators;
         self.type_parameter_scopes.truncate(type_parameter_scopes);
-        let is_try = decision.unwrap_or(false);
+        // A `<` opens an element only when one is read there, as in
+        // `ready ? <List /> : <Loading />`, and compares the result otherwise.
+        let is_try = decision.unwrap_or(compares);
         if is_try {
             // The branch was read as if this `?` opened a ternary, and inner
             // decisions may have been revisited to find its `:`. It does not
             // open one, so those revisions were made for a reading that lost.
-            self.question_decisions = decisions_before;
+            self.question_decisions.split_off(&question);
+            self.question_decisions.extend(decisions_before);
         }
         self.question_decisions.insert(question, is_try);
         is_try
@@ -2424,12 +2224,19 @@ impl Parser {
         stop_before_try: bool,
     ) -> Result<Expr, String> {
         let mut expr = base;
+        let mut links = 0usize;
 
         loop {
             let question_is_try =
                 matches!(self.peek(), Some(Token::Question)) && self.question_is_try();
             if question_is_try && stop_before_try {
                 return Ok(expr);
+            }
+            if matches!(
+                self.peek(),
+                Some(Token::Dot | Token::OptChain | Token::LBracket)
+            ) {
+                self.link_chain(&mut links)?;
             }
             match self.peek() {
                 Some(Token::Dot) => {
@@ -2627,7 +2434,10 @@ impl Parser {
                     self.advance();
                     expr = ExprKind::Try(Box::new(expr)).spanned(self.finish_span(__start));
                 }
-                Some(Token::Bang) if !matches!(self.peek2(), Some(Token::In | Token::Is)) => {
+                Some(Token::Bang)
+                    if !matches!(self.peek2(), Some(Token::In | Token::Is))
+                        && self.loose_equality().is_none() =>
+                {
                     self.advance();
                     expr = ExprKind::Unwrap(Box::new(expr)).spanned(self.finish_span(__start));
                 }
@@ -2873,7 +2683,7 @@ fn add_synthetic_timestamp_fields(
     ] {
         if fields.iter().any(|field| field.name == name) {
             return Err(format!(
-                "Model field `{name}` is generated automatically by `@model` timestamps; remove its declaration"
+                "Model field `{name}` is generated automatically by `@model`; remove its declaration, or turn the automatic timestamps off with `{{ timestamps: false }}`"
             ));
         }
         let ty = Type::Named("Instant".to_string());
@@ -2894,6 +2704,7 @@ fn add_synthetic_timestamp_fields(
             unique: false,
             default_value: None,
             foreign_key: None,
+            decorators: Vec::new(),
             span: model.span,
         });
     }

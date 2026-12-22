@@ -1,0 +1,27 @@
+enum E {
+    A,
+    B,
+}
+
+function main(): void {
+    const l = [E.A, E.B];
+    const r = l.filter((e) => {
+        match (e) {
+            E.A => {
+                return true;
+            }
+            E.B => {
+                return false;
+            }
+        }
+    });
+    print(r.length);
+    const q = l.filter((e): boolean => {
+        if (e === E.A) {
+            return true;
+        }
+
+        return false;
+    });
+    print(q.length);
+}

@@ -1,0 +1,8 @@
+function main(): void {
+    let acc: string[] = ["s".repeat(6)];
+    const total = [1, 2, 3].reduce((sum, n) => {
+        acc = acc.concat([`${n}`.repeat(6)]);
+        return sum + n;
+    }, 0);
+    print(total, acc);
+}

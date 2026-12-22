@@ -1,0 +1,10 @@
+function main(): void {
+    let m: string[][] = [
+        [],
+        ["a"],
+    ];
+
+    m[0].push("z");
+    m[1].push("y");
+    print(m);
+}

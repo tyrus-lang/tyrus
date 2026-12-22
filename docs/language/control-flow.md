@@ -13,11 +13,23 @@ Tyrus supports familiar statement forms for branching, looping, and early exits.
 
 The condition is a `boolean`, or a `T?` used as a presence test: an optional is truthy when it holds a value. The same applies to `while`, `for`, the ternary `? :`, `&&`, `||`, and `!`. In the branch where the optional is known present, an `if` body, the truthy side of a ternary, or the right side of `&&`, it narrows to its non-optional type.
 
+When one branch of an `if` always leaves, with `return`, `throw`, `break`, `continue` or `process.exit`, what its condition says about a variable holds for the rest of the block too. This applies to optionals, to `Result` values and to unions, in synchronous and `async` functions. A variable that is assigned later in the block, or inside a closure, keeps its whole type.
+
+<!-- @include: ../.fragments/language/control-flow/narrowing-after-an-exit.md -->
+
 ## Conditions and short-circuit statements
 
 <!-- @include: ../.fragments/language/control-flow/conditions-and-short-circuit.md -->
 
 `cond && effect();` and `cond || effect();` are also valid statements: they run the right side for its short-circuit side effect, so the right side may return `void`.
+
+### What a condition settles
+
+A condition narrows every binding it tests, not only one. After `a && b` holds, both `a` and `b` are settled; after `a || b` fails, neither side holds, so `if (!a || !b) { return; }` leaves both present for the rest of the block. This works for presence, `typeof`, `is`, a `Result` and the literal field that tells the variants of a union apart, in an `if`, a ternary, `&&`, `||`, and the body of a `while` or `for`.
+
+<!-- @include: ../.fragments/language/control-flow/settled-by-conditions.md -->
+
+Assigning a value of the settled type keeps the binding narrowed. Assigning any other value of its declared type is accepted too, and the binding goes back to the declared type from there on. A loop or a function inside the branch cannot do that to a binding settled outside it, because the assignment may run again before the condition is asked again (`E0308`). A field, such as `user.name`, is narrowed only when the binding it belongs to is a `const` or a parameter.
 
 ## while
 
@@ -59,7 +71,7 @@ The loop may change the array it iterates. Adding, removing or reordering elemen
 
 <!-- @include: ../.fragments/language/control-flow/for-in.md -->
 
-`for...in` iterates over the field names of an object. An array is not an object type, so reach for `keys()` with `for...of` when the index is the value you need; array indexes are `usize` in the native collection API.
+`for...in` iterates over the field names of an object, in the order they are declared. An array is not an object type, so reach for `keys()` with `for...of` when the index is the value you need; array indexes are `usize` in the native collection API.
 
 <!-- @include: ../.fragments/language/control-flow/for-in-array-keys.md -->
 

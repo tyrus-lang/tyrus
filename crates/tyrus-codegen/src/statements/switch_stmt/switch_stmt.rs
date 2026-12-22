@@ -22,9 +22,20 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 let subject = self.emit_expr(expr)?;
-                self.forget_owned_native_result(subject);
+                // A subject with memory of its own is compared with every case
+                // before it is given back.
+                let mut compared = Vec::new();
+                if !self.resolve_type(&subject_type).is_plain_data() {
+                    for (i, case) in cases.iter().enumerate() {
+                        compared.push(self.emit_literal_match(
+                            subject,
+                            &subject_type,
+                            &case.value,
+                            &format!("switch.cmp.{i}"),
+                        )?);
+                    }
+                }
                 self.discard_owned_native_result();
-                let subject_int = subject.into_int_value();
 
                 let end_block = self.context.append_basic_block(fn_val, "switch.end");
                 let case_blocks = (0..cases.len())
@@ -46,7 +57,7 @@ impl<'ctx> Codegen<'ctx> {
                         .zip(case_blocks.iter().copied())
                         .collect::<Vec<_>>();
                     self.builder
-                        .build_switch(subject_int, else_block, &arms)
+                        .build_switch(subject.into_int_value(), else_block, &arms)
                         .unwrap();
                 } else {
                     for (i, case) in cases.iter().enumerate() {
@@ -57,20 +68,15 @@ impl<'ctx> Codegen<'ctx> {
                             default_block.unwrap_or(end_block)
                         };
 
-                        let case_val = if is_integer_type(&subject_type) {
-                            self.emit_expr_as(&case.value, &subject_type)?
-                        } else {
-                            self.emit_expr(&case.value)?
-                        };
-                        let eq = self
-                            .builder
-                            .build_int_compare(
-                                IntPredicate::EQ,
-                                subject_int,
-                                case_val.into_int_value(),
+                        let eq = match compared.get(i) {
+                            Some(equal) => *equal,
+                            None => self.emit_literal_match(
+                                subject,
+                                &subject_type,
+                                &case.value,
                                 &format!("switch.cmp.{i}"),
-                            )
-                            .unwrap();
+                            )?,
+                        };
                         self.builder
                             .build_conditional_branch(eq, case_blocks[i], next_comparison)
                             .unwrap();

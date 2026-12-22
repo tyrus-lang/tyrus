@@ -1,0 +1,21 @@
+function main(): void {
+    let p: string[] = ["a"];
+    let q: string[] = [];
+    let n = 0;
+    p.forEach((x) => {
+        q.push(x);
+        n += 1;
+    });
+    p.sort();
+    p = p.map((x) => {
+        return x + "k";
+    });
+    p = p.filter((x) => {
+        return p.includes(x);
+    });
+    print(p, q, n);
+    p.push(p.map((x) => {
+        return x + "1";
+    }).join("-"));
+    print(p);
+}

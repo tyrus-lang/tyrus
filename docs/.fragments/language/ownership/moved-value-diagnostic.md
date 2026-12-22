@@ -1,6 +1,6 @@
 ```text
 error[E0382]: use of moved value: `greeting`
-at /src/main.tyr:4:7
+at /src/main.tyr:5:7
 print(greeting);
       ^^^^^^^^
 at /src/main.tyr:2:22

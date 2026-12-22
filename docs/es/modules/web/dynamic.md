@@ -11,7 +11,7 @@ description: Renderizado de componentes o etiquetas HTML dinamicamente en tiempo
 
 ## Uso con Componentes
 
-Pase una funcion de componente o una senal que contenga un componente a la propiedad `component`:
+Pase una función de componente a la propiedad `component`, o una expresión que elija una a partir de una señal:
 
 ```tyrus
 import { Dynamic, signal } from "tyrus:web";
@@ -25,15 +25,15 @@ export const Details = () => {
 };
 
 export const DynamicPanel = () => {
-    let [activeTab, setActiveTab] = signal<unknown>(Overview);
+    let [activeTab, setActiveTab] = signal<string>("overview");
 
     return (
         <div>
             <div class="tab-controls">
-                <button onClick={() => setActiveTab(Overview)}>Overview</button>
-                <button onClick={() => setActiveTab(Details)}>Details</button>
+                <button onClick={() => setActiveTab("overview")}>Overview</button>
+                <button onClick={() => setActiveTab("details")}>Details</button>
             </div>
-            <Dynamic component={activeTab} />
+            <Dynamic component={activeTab === "overview" ? Overview : Details} />
         </div>
     );
 };

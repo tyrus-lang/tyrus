@@ -1,0 +1,52 @@
+enum Sh {
+    Circle(f64),
+    Rect(f64, f64),
+    Tag(string, i64),
+    Named { label: string, n: i32 },
+    Nil,
+}
+
+function f(s: Sh): string {
+    match (s) {
+        Sh.Circle(1.0) => {
+            return "unit";
+        }
+        Sh.Circle(r) => {
+            return `c${r}`;
+        }
+        Sh.Rect(_, 2.0) => {
+            return "two";
+        }
+        Sh.Rect(_, h) => {
+            return `h${h}`;
+        }
+        Sh.Tag("a", 3) => {
+            return "a3";
+        }
+        Sh.Tag(_, 3) | Sh.Nil => {
+            return "three or nil";
+        }
+        Sh.Tag(t, n) => {
+            return `${t}${n}`;
+        }
+        Sh.Named { label: "x", n } => {
+            return `x${n}`;
+        }
+        Sh.Named { label, n: 2 } => {
+            return `${label}two`;
+        }
+        _ => {
+            return "rest";
+        }
+    }
+}
+
+function main(): void {
+    print(
+        f(Sh.Circle(1.0)),
+        f(Sh.Circle(1.5)),
+        f(Sh.Rect(3.0, 2.0)),
+        f(Sh.Rect(3.0, 4.0)),
+    );
+    print(f(Sh.Tag("a", 3)), f(Sh.Tag("b", 4)), f(Sh.Nil));
+}

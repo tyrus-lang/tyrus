@@ -93,7 +93,7 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> TyrusString {
     } else if value == f64::NEG_INFINITY {
         "-Infinity".to_string()
     } else if value.is_finite() && value == value.trunc() {
-        format!("{value:.1}")
+        format!("{value}.0")
     } else {
         format!("{value}")
     };
@@ -109,7 +109,7 @@ pub extern "C" fn tyrus_format_f32(value: f32) -> TyrusString {
     } else if value == f32::NEG_INFINITY {
         "-Infinity".to_string()
     } else if value.is_finite() && value == value.trunc() {
-        format!("{value:.1}")
+        format!("{value}.0")
     } else {
         format!("{value}")
     };
@@ -372,7 +372,10 @@ pub unsafe extern "C" fn tyrus_string_search_regex(s: TyrusString, pattern: Tyru
     let Ok(regex) = regex::Regex::new(pattern) else {
         return -1;
     };
-    regex.find(text).map_or(-1, |m| m.start() as i32)
+    // A position counts characters, as in every other string method.
+    regex
+        .find(text)
+        .map_or(-1, |found| text[..found.start()].chars().count() as i32)
 }
 
 #[unsafe(no_mangle)]

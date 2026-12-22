@@ -1,0 +1,7 @@
+function parse(text: string): Result<string, string> { if (text === "") { return Err("empty" + text); } return Ok(text + "!"); }
+function show(text: string): string {
+    const value: string = match (parse(text)) { Ok(value) => value, Err(error) => "failed: " + error };
+    const other = value + "?";
+    return other;
+}
+function main(): void { print(show("a")); print(show("")); }

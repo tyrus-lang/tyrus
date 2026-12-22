@@ -19,6 +19,7 @@ pub(crate) fn push_checker_diagnostic(
     severity: DiagnosticSeverity,
     code: &str,
     message: String,
+    site: Option<Range<usize>>,
     move_site: Option<MoveSite>,
 ) {
     let CheckerContext {
@@ -41,10 +42,19 @@ pub(crate) fn push_checker_diagnostic(
     {
         return;
     }
+    let site_tokens = match &site {
+        Some(site) => {
+            let start = tokens.partition_point(|token| token.range.start < site.start);
+            let end = tokens.partition_point(|token| token.range.end <= site.end);
+            &tokens[start..end.max(start)]
+        }
+        None => tokens,
+    };
     let field_move = if message.contains("cannot move out of") {
         let mut quotes = message.split('`').skip(1).step_by(2);
         match (quotes.next(), quotes.next()) {
-            (Some(owner), Some(field)) => locate_field_access(tokens, owner, field),
+            (Some(owner), Some(field)) => locate_field_access(site_tokens, owner, field)
+                .or_else(|| locate_field_access(tokens, owner, field)),
             _ => None,
         }
     } else {
@@ -53,6 +63,7 @@ pub(crate) fn push_checker_diagnostic(
     let quoted = message
         .split('`')
         .nth(1)
+        .map(|path| path.split('.').next().unwrap_or(path))
         .and_then(|name| {
             if message.contains("crosses `await`") {
                 return symbols
@@ -66,17 +77,27 @@ pub(crate) fn push_checker_diagnostic(
                             .map(|reference| reference.range.clone())
                     });
             }
-            let reference = if message.contains("use of moved value")
+            let last = message.contains("use of moved value")
                 || message.contains("use of dropped value")
-                || (message.contains("cannot move") && message.contains("out of"))
-            {
-                references
+                || (message.contains("cannot move") && message.contains("out of"));
+            let pick = |inside: &dyn Fn(&Reference) -> bool| {
+                let mut found = references
                     .iter()
-                    .rev()
-                    .find(|reference| reference.name == name)
-            } else {
-                references.iter().find(|reference| reference.name == name)
+                    .filter(|reference| reference.name == name && inside(reference));
+                if last {
+                    found.next_back()
+                } else {
+                    found.next()
+                }
             };
+            let reference = site
+                .as_ref()
+                .and_then(|site| {
+                    pick(&|reference| {
+                        site.start <= reference.range.start && reference.range.end <= site.end
+                    })
+                })
+                .or_else(|| pick(&|_| true));
             reference
                 .map(|reference| reference.range.clone())
                 .or_else(|| {
@@ -86,13 +107,17 @@ pub(crate) fn push_checker_diagnostic(
                         .map(|symbol| symbol.declaration.clone())
                 })
         })
+        .or_else(|| site.clone())
         .unwrap_or(0..0);
     let moved_path = if message.contains("use of moved value") {
         message
             .split('`')
             .nth(1)
             .and_then(|path| path.rsplit_once('.'))
-            .and_then(|(owner, field)| locate_last_field_access(tokens, owner, field))
+            .and_then(|(owner, field)| {
+                locate_last_field_access(site_tokens, owner, field)
+                    .or_else(|| locate_last_field_access(tokens, owner, field))
+            })
     } else {
         None
     };
@@ -158,6 +183,9 @@ pub(crate) fn push_checker_diagnostic(
         });
     }
     let help = match moved_value {
+        Some(name) if captured && names_a_handle(symbols, name, quoted.start) => vec![format!(
+            "declare `{name}` outside the function: closures use a module constant in place, so every task shares it"
+        )],
         Some(name) if captured => vec![format!(
             "use `{name}` before the closure that captures it is created, or let the closure capture its own copy made with `{name}.copy()`"
         )],
@@ -171,6 +199,16 @@ pub(crate) fn push_checker_diagnostic(
         related,
         help,
     });
+}
+
+/// A lock, a channel end or a connection has no copy to hand to a closure.
+fn names_a_handle(symbols: &[Symbol], name: &str, at: usize) -> bool {
+    symbols
+        .iter()
+        .filter(|symbol| symbol.name == name && symbol.scope.contains(&at))
+        .min_by_key(|symbol| symbol.scope.len())
+        .and_then(|symbol| symbol.semantic_type.as_ref())
+        .is_some_and(crate::native_handles::is_handle_type)
 }
 
 fn checker_undeclared_variable_name(message: &str) -> Option<&str> {
@@ -195,9 +233,22 @@ pub(crate) fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
         "E0D07".to_string()
     } else if message.contains("use of moved value") || message.contains("use of dropped value") {
         "E0382".to_string()
+    } else if message.contains("from inside a closure that outlives its scope") {
+        "E0436".to_string()
     } else if message.contains("cannot move") && message.contains("while it is borrowed") {
         "E0505".to_string()
-    } else if message.contains("cannot assign") && message.contains("while it is borrowed") {
+    } else if message.contains("goes over its elements") {
+        "E0506".to_string()
+    } else if message.contains("while it is borrowed")
+        && [
+            "cannot assign",
+            "cannot mutate",
+            "cannot change",
+            "cannot call",
+        ]
+        .iter()
+        .any(|verb| message.contains(verb))
+    {
         "E0506".to_string()
     } else if message.contains("already mutably borrowed")
         || message.contains("already borrowed")
@@ -326,6 +377,41 @@ pub(crate) fn checker_help(
             "remove the later use of `{name}`, or move it before `drop({name})`"
         )];
     }
+    if code == "E0436"
+        && let Some(name) = name
+    {
+        return vec![
+            format!(
+                "this closure outlives the function that declared `{name}`, so it works on its own copy; nothing else would see the write"
+            ),
+            format!(
+                "return the new value from the closure instead of writing `{name}`, or hold the state in a `Mutex` both sides can reach"
+            ),
+        ];
+    }
+    if code == "E0506" {
+        if message.contains("goes over its elements") {
+            return vec![
+                "collect the changes in another array, or use a `for...of` loop, which visits the elements the array had when it started"
+                    .to_string(),
+            ];
+        }
+        let changed = match message.split_once(": it changes `") {
+            Some((_, rest)) => rest.split('`').next(),
+            None => name,
+        };
+        if let Some(changed) = changed {
+            return vec![format!(
+                "make the change after the last use of the reference to `{changed}`, or keep a copy made with `{changed}.copy()` instead of a reference"
+            )];
+        }
+    }
+    if message.contains("cannot return reference to local") {
+        return vec![
+            "a reference cannot outlive the value it points to; return the value itself instead"
+                .to_string(),
+        ];
+    }
     if let Some(name) = name {
         if message.contains("declared `const`") || message.contains("immutable") {
             return vec![format!("declare `{name}` with `let` to allow mutation")];
@@ -337,6 +423,23 @@ pub(crate) fn checker_help(
         }
     }
     Vec::new()
+}
+
+/// What to do about a function or a promise stored as one that delivers its
+/// values another way, which cannot be converted before they exist.
+pub(crate) fn deferred_value_help(message: &str) -> Option<String> {
+    let mut quoted = message.split('`').skip(1).step_by(2).collect::<Vec<_>>();
+    let (found, expected) = (quoted.pop()?, quoted.pop()?);
+    if found.contains(") => ") && expected.contains(") => ") {
+        return Some(format!(
+            "pass an arrow function that calls it and converts each value, or declare the function as `{expected}`: a function value keeps the parameters and the result it was declared with"
+        ));
+    }
+    (found.starts_with("Promise<") && expected.starts_with("Promise<")).then(|| {
+        format!(
+            "`await` the promise and convert its value, or declare what produces it as `{expected}`"
+        )
+    })
 }
 
 pub(crate) fn common_help(code: &str, subject: Option<&str>) -> Option<String> {

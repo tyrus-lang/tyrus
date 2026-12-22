@@ -13,7 +13,7 @@ const invalid: Example = { permissions: ["read", "write", "read"] }; // [!code e
 ```
 
 ```text
-error[validator-decorations-failed]: `@unique()` failed for `permissions`: array items must be unique
+error[E3165]: `@unique()` failed for `permissions`: array items must be unique
 at /src/main.tyr:6:41
 const invalid: Example = { permissions: ["read", "write", "read"] };
                                         ^^^^^^^^^^^^^^^^^^^^^^^^^

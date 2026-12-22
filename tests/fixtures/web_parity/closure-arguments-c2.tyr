@@ -1,0 +1,13 @@
+function use(f: (() => string) => () => string, p: string): () => string {
+    const r = f(() => {
+        return p;
+    });
+    return r;
+}
+
+function main(): void {
+    const g = use((x) => {
+        return x;
+    }, "p".repeat(5));
+    print(g());
+}

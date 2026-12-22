@@ -1,14 +1,20 @@
 ```tyrus
-import { cipher, rand } from "tyrus:crypto";
+import { CryptoError, cipher, rand } from "tyrus:crypto";
 import { utf8 } from "tyrus:encoding";
 
-try {
-    const key: u8[] = rand.randomBytes(32);
+const main = (): void => {
     const aad: u8[] = utf8.encode("record:42");
-    const encrypted: u8[] = cipher.aes.encryptWithAad("sensitive data", key, aad);
-    const decrypted: string = cipher.aes.decryptTextWithAad(encrypted, key, aad);
-    print(decrypted);
-} catch (error: Error) {
-    printError(error.message);
-}
+    const key = rand.randomBytes(32) onfail {
+        printError(key.code);
+        return;
+    };
+    const encrypted = cipher.aes.encryptWithAad("sensitive data", key, aad) onfail {
+        printError(encrypted.code);
+        return;
+    };
+    match (cipher.aes.decryptTextWithAad(encrypted, key, aad)) {
+        Ok(decrypted) => { print(decrypted); } // sensitive data
+        Err(error) => { printError(error.code); }
+    }
+};
 ```

@@ -182,6 +182,7 @@ fn lint_unreachable_stmt(
             expr,
             arms,
             default,
+            ..
         } => {
             lint_unreachable_expr(expr, diagnostics, cancellation);
             for arm in arms {

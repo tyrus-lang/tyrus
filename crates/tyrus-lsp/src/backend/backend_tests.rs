@@ -680,6 +680,7 @@ fn protected_workspace_exports_stay_within_their_declaring_folder() {
 #[test]
 fn imported_orm_models_make_inferred_db_error_fields_available() {
     let model = DbModelMetadata {
+        decorators: Vec::new(),
         table: "users".to_string(),
         span: tyrus_core::span::Span::new(0, 0),
         timestamps: true,

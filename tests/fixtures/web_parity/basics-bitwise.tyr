@@ -1,0 +1,11 @@
+function main(): void {
+    const a: i32 = 3855;
+    const b: i32 = 255;
+    print(a & b, a | b, a ^ b, ~a, a << 4, a >> 2, (a & b) + 1);
+    const c: u32 = 4000000000;
+    print(c >> 1, c & 255);
+    const d: i64 = 5000000000;
+    print(d >> 3, d & 65535);
+    const e: u8 = 200;
+    print(e >> 1, e ^ 15);
+}

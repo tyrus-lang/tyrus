@@ -1,0 +1,17 @@
+const g = async (): Promise<string> => {
+    return "g" + "h";
+};
+
+const pick = async (hit: i32): Promise<string> => {
+    if (hit === 0) {
+        const v = await g();
+        print(v);
+        return "batch";
+    }
+
+    return "end";
+};
+
+async function main(): Promise<void> {
+    print(await pick(0));
+}

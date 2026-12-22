@@ -11,7 +11,7 @@ description: Render components or HTML tags dynamically at runtime in tyrus:web.
 
 ## Usage with Components
 
-Pass a component function or a signal holding a component to the `component` prop:
+Pass a component function to the `component` prop, or an expression that chooses one from a signal:
 
 ```tyrus
 import { Dynamic, signal } from "tyrus:web";
@@ -25,15 +25,15 @@ export const Details = () => {
 };
 
 export const DynamicPanel = () => {
-    let [activeTab, setActiveTab] = signal<unknown>(Overview);
+    let [activeTab, setActiveTab] = signal<string>("overview");
 
     return (
         <div>
             <div class="tab-controls">
-                <button onClick={() => setActiveTab(Overview)}>Overview</button>
-                <button onClick={() => setActiveTab(Details)}>Details</button>
+                <button onClick={() => setActiveTab("overview")}>Overview</button>
+                <button onClick={() => setActiveTab("details")}>Details</button>
             </div>
-            <Dynamic component={activeTab} />
+            <Dynamic component={activeTab === "overview" ? Overview : Details} />
         </div>
     );
 };

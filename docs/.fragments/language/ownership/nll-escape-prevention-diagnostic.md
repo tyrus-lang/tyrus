@@ -1,7 +1,7 @@
 ```text
 error[E0500]: cannot return reference to local variable `x`
-at /src/main.tyr:3:12
+at /src/main.tyr:3:13
     return &x;
-           ^^
-help: references cannot outlive the value they point to; return an owned value instead
+            ^
+help: a reference cannot outlive the value it points to; return the value itself instead
 ```

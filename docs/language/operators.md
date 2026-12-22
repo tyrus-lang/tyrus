@@ -34,6 +34,14 @@ Three or more of `<`, `<=`, `>`, `>=`, `===` chained directly (`a < b < c`) are 
 
 Each term in the chain is evaluated exactly once, even when it takes part in two comparisons, a term with a side effect (a function call) never runs twice. The chain also short-circuits like `&&`: once one comparison fails, later terms are never evaluated. Two terms (`a < b`) are unaffected by this sugar and stay a plain comparison; the chain only applies at three terms or more. `!==` never chains, there is no algebraic reading of `a != b != c`, so it always stays a plain, two-term comparison.
 
+## Equality
+
+`===` and `!==` compare values, and both sides must have a type in common. An optional equals a plain value when it holds that value, and a union equals a value when it currently holds that variant with that value.
+
+<!-- @include: ../.fragments/language/operators/equality.md -->
+
+An enum whose variants carry values has no `===`: use `match` to look inside it.
+
 ## Pipeline
 
 See the [Pipe Operator guide](./pipe-operator.md) for the `|>` operator, the `%` topic token, and pipeline composition.
@@ -42,7 +50,7 @@ See the [Pipe Operator guide](./pipe-operator.md) for the `|>` operator, the `%`
 
 <!-- @include: ../.fragments/language/operators/ternary.md -->
 
-The ternary condition must be `boolean` and both branches must have the same type.
+The ternary condition is a `boolean` or a `T?` tested for presence. Both branches have the same type, or one of them has a type that can hold the other: `found ? name : lookup()` is a `string?` when `lookup` returns one. Where a type is expected, such as an annotated variable, an argument or a `return`, each branch only has to fit it, so `const value: string | i32 = ready ? "yes" : 0;` is valid.
 
 ## typeof
 

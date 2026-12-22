@@ -1,0 +1,49 @@
+interface E {
+    message: string;
+}
+
+async function ok(n: i32): Promise<i32> {
+    return n;
+}
+
+async function f(n: i32): Promise<i32> throws E {
+    if (n % 2 === 0) {
+        const e: E = { message: `thrown ${n}` };
+        throw e;
+    }
+
+    return n;
+}
+
+async function g(k: i32): Promise<string> {
+    for (const n of [1, 2, 3, 4, 6]) {
+        let v: i32 = 0;
+
+        try {
+            v = await f(n);
+        } catch (e: E) {
+            if (n === k) {
+                return "r" + e.message;
+            }
+
+            const w: i32 = await ok(7);
+            print(e.message, w);
+
+            if (n === k + 2) {
+                return e.message;
+            }
+        } finally {
+            print("f");
+        }
+
+        print(v);
+    }
+
+    return "end";
+}
+
+async function main(): Promise<void> {
+    print(await g(2));
+    print(await g(0));
+    print(await g(90));
+}

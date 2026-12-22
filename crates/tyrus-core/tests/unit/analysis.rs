@@ -4093,7 +4093,7 @@ fn a_moved_field_is_related_to_the_expression_that_moved_it() {
 
 #[test]
 fn a_value_moved_by_a_closure_capture_points_at_the_capture_and_suggests_a_copy() {
-    let source = "const main = (): void => {\n    const label = \"item\" + String(1);\n    const render = (): string => `${label}!`;\n    print(render());\n    print(label);\n};\n";
+    let source = "const main = (): void => {\n    const label = \"item\" + String(1);\n    const render = (): string => `${label}!`;\n    const kept = render;\n    print(kept());\n    print(label);\n};\n";
     let diagnostics: Vec<_> = analyze(source)
         .diagnostics
         .into_iter()
@@ -4190,13 +4190,13 @@ fn calling_a_narrowed_optional_function_is_accepted() {
 
 #[test]
 fn an_unlowerable_await_in_a_loop_is_reported_at_its_own_statement() {
-    let source = "const slot = async (round: i32): Promise<i32> => round;\nconst main = async (): Promise<void> => {\n    let scores: i32[] = [0, 0, 0];\n    for (let round: i32 = 0; round < 3; round += 1) {\n        scores[await slot(round)] = 1;\n        scores[round % 3] = 1 + await slot(round);\n    }\n};\n";
+    let source = "const slot = async (round: i32): Promise<i32> => round;\nconst main = async (): Promise<void> => {\n    let scores: i32[] = [0, 0, 0];\n    for (let round: i32 = 0; round < 3; round += 1) {\n        scores[await slot(round)] = 1;\n        scores[round % 3] = round > 0 ? await slot(round) : 1;\n    }\n};\n";
     let diagnostic = analyze(source)
         .diagnostics
         .into_iter()
         .find(|diagnostic| diagnostic.code == "E3002")
         .expect("expected an unsupported await position");
-    let start = source.find("await slot(round);").unwrap();
+    let start = source.find("await slot(round) :").unwrap();
     assert_eq!(diagnostic.range, start..start + "await".len());
     assert_eq!(
         diagnostic.help,
@@ -4325,4 +4325,26 @@ fn a_compound_assignment_does_not_move_its_operand() {
     let source = "const main = (): void => {\n    let text: string = \"a\";\n    const part = \"k\".repeat(2);\n    text += part;\n    text += part;\n    print(text + part);\n};\n";
     let diagnostics = analyze(source).diagnostics;
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_function_stored_as_a_wider_one_points_at_the_declaration_and_says_how_to_wrap_it() {
+    let source = "const g = (): string => \"q\";\nconst main = (): void => {\n    const f: () => string? = g;\n    print(f() ?? \"n\");\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("the mismatch is reported");
+    let declared = source.find("f: ()").unwrap();
+    assert_eq!(diagnostic.range.start, declared);
+    assert!(
+        diagnostic
+            .help
+            .iter()
+            .any(|help| help
+                .starts_with("pass an arrow function that calls it and converts each value")),
+        "{:?}",
+        diagnostic.help
+    );
 }

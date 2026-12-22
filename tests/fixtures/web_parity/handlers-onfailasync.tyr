@@ -1,0 +1,28 @@
+async function f(n: i32): Promise<Result<i32, string>> {
+    if (n > 1) {
+        return Err("big");
+    }
+
+    return Ok(n);
+}
+
+async function g(n: i32): Promise<i32> {
+    const v: i32 = await f(n) onfail  {
+        print("failed");
+        return -1;
+    };
+    return v;
+}
+
+async function k(n: i32): Promise<i32> {
+    const v: i32 = await f(n) onfail  {
+        print(v);
+        return -2;
+    };
+    return v;
+}
+
+async function main(): Promise<void> {
+    print(await g(1));
+    print(await g(2));
+}

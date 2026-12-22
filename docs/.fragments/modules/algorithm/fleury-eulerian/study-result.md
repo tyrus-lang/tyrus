@@ -3,7 +3,7 @@ interface FleuryEulerianInfo {
     path: usize[]?;
     usedEdgeCount: usize;
     examinedEdgeCount: usize;
-    isCircuit: bool;
+    isCircuit: boolean;
     bridgeCheckCount: usize;
     avoidedBridgeChoiceCount: usize;
 }

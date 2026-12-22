@@ -83,6 +83,22 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            // A `Promise` is counted: whoever keeps one holds a reference.
+            promise @ Type::Apply { .. } if async_promise_handle(promise) => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_promise_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(retain, &[value.into()], "promise.retain")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
             Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
                 let retain = self.declare_libc_fn(
                     "tyrus_channel_sender_retain",
@@ -283,6 +299,27 @@ impl<'ctx> Codegen<'ctx> {
                         &[value.into()],
                         "async.closure.capture.websocket.retain",
                     )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Named(name)
+                if matches!(
+                    name.as_str(),
+                    "HttpClientResponse" | "HttpClientStreamResponse"
+                ) =>
+            {
+                let symbol = if name == "HttpClientResponse" {
+                    "tyrus_http_client_response_retain"
+                } else {
+                    "tyrus_http_client_stream_response_retain"
+                };
+                let retain = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                let retained = self
+                    .builder
+                    .build_call(retain, &[value.into()], "http.response.retain")
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
@@ -492,6 +529,16 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
+            Type::Named(name) if self.enums.contains_key(name) => {
+                let name = name.clone();
+                self.emit_enum_clone_into(destination, value, &name)?;
+            }
+            // The slot takes the handle itself, and with it the only release.
+            ty if tyrus_core::native_handles::is_single_owner_collection(ty) => {
+                self.builder
+                    .build_store(destination, value)
+                    .map_err(|error| error.to_string())?;
+            }
             Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
                 self.builder
                     .build_store(destination, value)
@@ -554,6 +601,10 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                 }
             }
+            Type::Function { .. } => {
+                self.builder.build_store(destination, value).unwrap();
+                self.emit_closure_retain(value);
+            }
             _ => {
                 self.builder.build_store(destination, value).unwrap();
             }
@@ -561,12 +612,31 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// The pending result an expression of type `ty` left: `value` itself, or
+    /// the one it was converted from, as when a result is put in a union and
+    /// released with it.
+    fn pending_source_result(&self, value: BasicValueEnum<'ctx>, ty: &Type) -> Option<usize> {
+        let pending = &self.pending_owned_native_results;
+        pending
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+            .or_else(|| {
+                pending.iter().rposition(|(_, pending_type, _)| {
+                    let pending_type = self.resolve_type(pending_type);
+                    pending_type == *ty
+                        || matches!(transparent_codegen_type(ty), Type::Union(variants)
+                            if variants.iter().any(|variant| self.resolve_type(variant) == pending_type))
+                })
+            })
+    }
+
     /// Whether an optional calls the glue of its payload instead of repeating
-    /// it in place. An interface may hold an optional of itself, and writing
-    /// its fields out again at each level would never end.
+    /// it in place. An interface or enum may hold an optional of itself, and
+    /// writing its fields out again at each level would never end.
     fn value_glue_is_shared(&self, ty: &Type) -> bool {
         matches!(transparent_codegen_type(&self.resolve_type(ty)),
-            Type::Named(name) if self.interfaces.contains_key(name))
+            Type::Named(name)
+                if self.interfaces.contains_key(name) || self.enum_owns_payload(name))
     }
 
     pub(crate) fn emit_async_array_element_clone(
@@ -643,47 +713,6 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let ty = self.resolve_type(ty);
-        if self.owned_http_server_expression(expression)
-            && matches!(
-                transparent_codegen_type(&ty),
-                Type::Optional(inner)
-                    if matches!(
-                        transparent_codegen_type(inner),
-                        Type::Named(name) if name == "HttpServer"
-                    )
-            )
-        {
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let function = self
-                .builder
-                .get_insert_block()
-                .and_then(inkwell::basic_block::BasicBlock::get_parent)
-                .ok_or("internal: optional server cleanup outside function")?;
-            let box_pointer = value.into_pointer_value();
-            let release = self
-                .context
-                .append_basic_block(function, "async.source.http_server.release");
-            let next = self
-                .context
-                .append_basic_block(function, "async.source.http_server.next");
-            let present = self
-                .builder
-                .build_is_not_null(box_pointer, "async.source.http_server.present")
-                .unwrap();
-            self.builder
-                .build_conditional_branch(present, release, next)
-                .unwrap();
-            self.builder.position_at_end(release);
-            let server = self
-                .builder
-                .build_load(pointer, box_pointer, "async.source.http_server")
-                .map_err(|error| error.to_string())?
-                .into_pointer_value();
-            let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
-            self.builder.build_call(free, &[server.into()], "").unwrap();
-            self.builder.build_unconditional_branch(next).unwrap();
-            self.builder.position_at_end(next);
-        }
         if let Some(plan) = self.take_owned_native_result(value) {
             self.emit_owned_native_release(value, &ty, &plan);
             return Ok(());
@@ -698,10 +727,7 @@ impl<'ctx> Codegen<'ctx> {
             && (self.owned_user_function_call(expression)
                 || self.async_owned_string_expression(expression)
                 || self.owned_algorithm_method_call(expression))
-            && let Some(index) = self
-                .pending_owned_native_results
-                .iter()
-                .rposition(|(_, pending_type, _)| self.resolve_type(pending_type) == ty)
+            && let Some(index) = self.pending_source_result(value, &ty)
         {
             self.pending_owned_native_results.remove(index);
         }
@@ -767,6 +793,12 @@ impl<'ctx> Codegen<'ctx> {
                         Some("tyrus_child_process_retain")
                     }
                     Type::Named(name) if name == "WebSocket" => Some("tyrus_websocket_retain"),
+                    Type::Named(name) if name == "HttpClientResponse" => {
+                        Some("tyrus_http_client_response_retain")
+                    }
+                    Type::Named(name) if name == "HttpClientStreamResponse" => {
+                        Some("tyrus_http_client_stream_response_retain")
+                    }
                     _ => None,
                 };
                 if let Some(retain) = retain {
@@ -782,6 +814,7 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         match transparent_codegen_type(&ty) {
+            Type::Function { .. } => self.release_temporary_closure(value, expression),
             // The receiver of a stream takes a reference of its own, so a
             // stream built for the call, such as `readFileStream(...)` passed
             // straight to an async function, is released here or never.
@@ -838,14 +871,6 @@ impl<'ctx> Codegen<'ctx> {
                 if name == "Semaphore" && self.owned_semaphore_expression(expression) =>
             {
                 let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
-                self.builder
-                    .build_call(free, &[value.into_pointer_value().into()], "")
-                    .unwrap();
-            }
-            Type::Named(name)
-                if name == "HttpServer" && self.owned_http_server_expression(expression) =>
-            {
-                let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
@@ -932,7 +957,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(next);
             }
-            Type::Array(element) if element.is_copy() => {
+            Type::Array(element) if element.is_plain_data() => {
                 if removed_direct || self.async_owned_copy_array_expression(expression) {
                     let data = self
                         .builder
@@ -1013,7 +1038,14 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder.build_call(free, &[data.into()], "").unwrap();
             }
-            Type::Union(variants) if matches!(expression.kind(), ExprKind::ObjectLit(_)) => {
+            Type::Union(variants)
+                if !matches!(expression.kind(), ExprKind::Ternary { .. })
+                    && !matches!(
+                        self.expr_type_hint(expression)
+                            .map(|source| self.resolve_type(&source)),
+                        Some(source) if matches!(transparent_codegen_type(&source), Type::Union(_))
+                    ) =>
+            {
                 let concrete = self.union_variant_for_expr(expression, variants);
                 let source = self
                     .builder
@@ -1035,15 +1067,19 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     let (_, _, plan) = self.pending_owned_native_results.remove(index);
                     self.emit_owned_native_release(payload, &concrete, &plan);
+                } else {
+                    self.emit_async_cleanup_source_expression(payload, &concrete, expression)?;
                 }
             }
-            Type::Result { .. }
+            Type::Result { success, error }
                 if matches!(
                     expression.kind(),
                     ExprKind::FnCall { callee, args, .. }
                         if matches!(callee.as_str(), "Ok" | "Err")
                             && args.first().is_some_and(|argument| {
+                                let payload = if callee == "Ok" { success } else { error };
                                 !tyrus_core::ast::is_borrowed_place(argument)
+                                    || self.rebuilds_result_payload(argument, payload)
                             })
                 ) =>
             {
@@ -1078,7 +1114,7 @@ impl<'ctx> Codegen<'ctx> {
                         continue;
                     };
                     let field_type = self.resolve_type(&field_storage_type(field));
-                    if field_type.is_copy() {
+                    if field_type.is_plain_data() {
                         continue;
                     }
                     let field_value = self
@@ -1099,6 +1135,25 @@ impl<'ctx> Codegen<'ctx> {
             _ => {}
         }
         Ok(())
+    }
+
+    /// The function that releases a settled payload of type `ty` and its box, or
+    /// `None` when a promise cannot own such a value.
+    pub(crate) fn emit_promise_payload_drop(
+        &mut self,
+        ty: &Type,
+    ) -> Result<Option<FunctionValue<'ctx>>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let symbol = match transparent_codegen_type(ty) {
+            Type::Str => "tyrus_drop_async_string",
+            Type::Array(element) if element.is_plain_data() => "tyrus_drop_async_copy_array",
+            _ if ty.is_plain_data() => "tyrus_drop_async_box",
+            _ if self.async_owned_value_supported(ty) => {
+                return self.emit_async_object_payload_drop(ty).map(Some);
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(self.declare_libc_fn(symbol, &[pointer.into()], None)))
     }
 
     pub(crate) fn emit_async_object_payload_drop(
@@ -1165,6 +1220,13 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
+            Type::Function { .. } => {
+                let closure = self
+                    .builder
+                    .build_load(self.llvm_type(&ty), slot, "closure.drop")
+                    .map_err(|error| error.to_string())?;
+                self.emit_closure_release(closure);
+            }
             Type::Named(name) if name == "DigestStream" => {
                 let value = self
                     .builder
@@ -1217,6 +1279,14 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
+            }
+            promise @ Type::Apply { .. } if async_promise_handle(promise) => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "promise.drop")
+                    .map_err(|error| error.to_string())?;
+                let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
                 let value = self
@@ -1489,7 +1559,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(drop_array, &[slot.into()], "")
                     .unwrap();
             }
-            Type::Array(element) if element.is_copy() => {
+            Type::Array(element) if element.is_plain_data() => {
                 let array = self
                     .builder
                     .build_load(self.llvm_type(&ty), slot, "async.payload.drop.copy.array")
@@ -1611,6 +1681,17 @@ impl<'ctx> Codegen<'ctx> {
             // per router created in an `async` function. Reaching this arm is a
             // claim that some other call releases the handle, not a default.
             Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
+            collection if tyrus_core::native_handles::is_single_owner_collection(collection) => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.collection")
+                    .map_err(|error| error.to_string())?;
+                self.emit_owned_native_value_free(value, &ty);
+            }
+            Type::Named(name) if self.enums.contains_key(name) => {
+                let name = name.clone();
+                self.emit_enum_drop_in_place(slot, &name)?;
+            }
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")
@@ -1637,7 +1718,7 @@ impl<'ctx> Codegen<'ctx> {
                 let tuple_type = self.llvm_type(&ty).into_struct_type();
                 for (index, element_type) in elements.iter().enumerate() {
                     let element_type = self.resolve_type(element_type);
-                    if element_type.is_copy() {
+                    if element_type.is_plain_data() {
                         continue;
                     }
                     let element_slot = self

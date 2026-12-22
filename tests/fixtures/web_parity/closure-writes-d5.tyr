@@ -1,0 +1,23 @@
+function main(): void {
+    const names = [
+        "b".repeat(7),
+        "a".repeat(7),
+    ];
+
+    let min = names[0];
+    names.forEach((n) => {
+        if (n.length < 9 && n.includes("a")) {
+            min = n;
+        }
+    });
+    print(min, names);
+    let longest = "";
+
+    for (const n of names) {
+        [1].forEach((i) => {
+            longest = n;
+        });
+    }
+
+    print(longest, names);
+}

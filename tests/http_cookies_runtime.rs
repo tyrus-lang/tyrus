@@ -77,25 +77,27 @@ async function main(): Promise<void> {
             reply.status(HttpStatus.Ok).send({ kept: cookies.length === 2 });
         },
     });
-    try {
-        const server = app.listen(0) onfail {
-            printError(`${server.code}: ${server.message}`);
-            return;
-        };
-        const base: string = `http://127.0.0.1:${server.port()}`;
-        const withCookies: HttpClientResponse = await fetch(`${base}/session`, {
-            headers: [{ name: "cookie", value: "old=1; stale=2; old=3" }],
-        });
-        console.log("status", withCookies.status(), withCookies.text());
-        console.log("set-cookie", withCookies.header("set-cookie") ?? "none");
-        withCookies.close();
-        const without: HttpClientResponse = await fetch(`${base}/session`);
-        console.log("set-cookie", without.header("set-cookie") ?? "none");
-        without.close();
-        await server.close();
-    } catch (error: HttpError) {
-        console.error(error.code);
-    }
+    const server = app.listen(0) onfail {
+        printError(`${server.code}: ${server.message}`);
+        return;
+    };
+    const base: string = `http://127.0.0.1:${server.port()}`;
+    const withCookies: HttpClientResponse = await fetch(`${base}/session`, {
+        headers: [{ name: "cookie", value: "old=1; stale=2; old=3" }],
+    }) onfail {
+        console.error(withCookies.code);
+        return;
+    };
+    console.log("status", withCookies.status(), withCookies.text());
+    console.log("set-cookie", withCookies.header("set-cookie") ?? "none");
+    withCookies.close();
+    const without: HttpClientResponse = await fetch(`${base}/session`) onfail {
+        console.error(without.code);
+        return;
+    };
+    console.log("set-cookie", without.header("set-cookie") ?? "none");
+    without.close();
+    await server.close();
 }
 "#,
     )

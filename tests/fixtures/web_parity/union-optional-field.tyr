@@ -1,0 +1,20 @@
+interface A {
+    kind: "a";
+    t?: string;
+}
+
+interface B {
+    kind: "b";
+    t?: string;
+}
+
+const f = (v: A | B): string => {
+    return v.t ?? "none";
+};
+
+function main(): void {
+    print(f({
+        kind: "a",
+        t: "x" + "y",
+    }), f({ kind: "b" }));
+}

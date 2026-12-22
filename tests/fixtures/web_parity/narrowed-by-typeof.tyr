@@ -1,0 +1,17 @@
+const f = (a: i32 | string, b: i32 | string): string => {
+    if (typeof a === "i32" && typeof b === "string") {
+        return `${a + 1}${b.length}`;
+    }
+
+    if (typeof a === "string" || typeof b === "string") {
+        return "mixed";
+    }
+
+    return `${a + b}`;
+};
+
+function main(): void {
+    print(f(1, "xy"));
+    print(f("a", "q"));
+    print(f(3, 4));
+}

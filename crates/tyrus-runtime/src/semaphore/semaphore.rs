@@ -6,7 +6,7 @@ use tokio::sync::Semaphore as AsyncSemaphore;
 
 use crate::TyrusPromise;
 use crate::executor::executor;
-use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::promise::{tyrus_promise_fulfill_owned, tyrus_promise_pending, tyrus_promise_retain};
 
 pub type TyrusSemaphore = AsyncSemaphore;
 
@@ -60,11 +60,7 @@ pub unsafe extern "C" fn tyrus_semaphore_acquire(
                 as *mut *mut TyrusSemaphorePermit;
             std::ptr::write(boxed, guard_ptr);
             let promise = promise_address as *mut TyrusPromise;
-            tyrus_promise_fulfill(
-                promise,
-                boxed.cast(),
-                Some(crate::async_payload::tyrus_drop_async_box),
-            );
+            tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(drop_unread_permit));
             crate::promise::tyrus_promise_free(promise);
         });
         promise
@@ -94,5 +90,14 @@ pub unsafe extern "C" fn tyrus_semaphore_permit_release(permit: *mut TyrusSemaph
             return;
         }
         drop(Box::from_raw(permit));
+    }
+}
+
+/// Drops the box of a permit whose promise nobody read, such as the one of a
+/// bare `await` or of a cancelled task, and gives back what the permit holds.
+unsafe extern "C" fn drop_unread_permit(payload: *mut c_void) {
+    unsafe {
+        tyrus_semaphore_permit_release(std::ptr::read(payload.cast()));
+        libc::free(payload);
     }
 }

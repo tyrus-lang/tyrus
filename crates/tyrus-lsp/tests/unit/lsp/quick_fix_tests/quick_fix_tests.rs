@@ -1668,7 +1668,7 @@ pub(super) fn a_member_of_an_unimported_native_interface_imports_the_interface()
     let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0609");
     let start = position_to_byte_offset(source, diagnostic.range.start);
     let end = position_to_byte_offset(source, diagnostic.range.end);
-    assert_eq!(&source[start..end], "cores[0].model");
+    assert_eq!(&source[start..end], "model");
     let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
         panic!("expected a code action: {actions:#?}");
     };
@@ -1908,7 +1908,7 @@ pub(super) fn using_a_value_after_moving_one_of_its_fields_borrows_that_field() 
 
 #[test]
 pub(super) fn a_value_captured_by_a_closure_offers_no_borrow() {
-    let source = "const main = (): void => {\n    const label = \"item\" + String(1);\n    const render = (): string => `${label}!`;\n    print(render());\n    print(label);\n};\n";
+    let source = "const main = (): void => {\n    const label = \"item\" + String(1);\n    const render = (): string => `${label}!`;\n    const kept = render;\n    print(kept());\n    print(label);\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let analysis = tyrus_core::analysis::analyze(source);
     let (diagnostic, actions, _) = apply_quick_fix_from(&analysis, source, &uri, "E0382");
@@ -1920,4 +1920,66 @@ pub(super) fn a_value_captured_by_a_closure_offers_no_borrow() {
         )),
         "{actions:#?}"
     );
+}
+
+#[test]
+pub(super) fn calling_a_signal_value_removes_the_parentheses() {
+    let source = "const main = (): void => {\n    const count = 1;\n    print(count() + 1);\n    print(count);\n};\n";
+    let uri = Url::parse("file:///tmp/main.tyr").unwrap();
+    let analysis = tyrus_core::analysis::analyze(source);
+    let (diagnostic, actions, fixed) = apply_quick_fix_from(&analysis, source, &uri, "E0618");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    assert_eq!(start, source.find("count() + 1").unwrap());
+    assert_eq!(actions.len(), 1);
+    assert_eq!(fixed, source.replace("count() + 1", "count + 1"));
+}
+
+#[test]
+pub(super) fn a_misspelled_type_offers_the_type_it_resembles() {
+    for (source, written, similar) in [
+        (
+            "interface User {\n    active: bool;\n}\n",
+            "bool",
+            "boolean",
+        ),
+        (
+            "const shout = (text: stirng): void => {};\n",
+            "stirng",
+            "string",
+        ),
+        (
+            "interface Customer {\n    id: i32;\n}\n\nconst load = (who: Custmer): void => {};\n",
+            "Custmer",
+            "Customer",
+        ),
+    ] {
+        let uri = Url::parse("file:///test.tyr").unwrap();
+        let analysis = analyze(source);
+        assert_eq!(
+            analysis.diagnostics.len(),
+            1,
+            "diagnostics: {:#?}",
+            analysis.diagnostics
+        );
+        let diagnostic = diagnostic_to_lsp(&uri, source, &analysis.diagnostics[0]);
+        let actions = quick_fixes_for_diagnostics(
+            &uri,
+            source,
+            &std::path::PathBuf::from("/test.tyr"),
+            &[],
+            &[],
+            std::slice::from_ref(&diagnostic),
+        );
+        let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+            panic!("actions for `{written}`: {actions:#?}");
+        };
+        assert_eq!(action.title, format!("Replace with `{similar}`"));
+        let edits = &action.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri];
+        let start = source.find(written).unwrap();
+        assert_eq!(
+            edits[0].range,
+            byte_range_to_lsp(source, start..start + written.len())
+        );
+        assert_eq!(edits[0].new_text, similar);
+    }
 }

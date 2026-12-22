@@ -1,0 +1,17 @@
+function main(): void {
+    let p: string[] = [
+        "a" + "1",
+        "b" + "2",
+        "c" + "3",
+    ];
+
+    for (const x of p) {
+        for (let i = 0; i < 20; i += 1) {
+            p.push(x + "b");
+        }
+
+        print(x);
+    }
+
+    print(p.length);
+}

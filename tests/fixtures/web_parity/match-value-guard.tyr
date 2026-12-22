@@ -1,0 +1,6 @@
+function main(): void {
+    for (let i = 0; i < 4; i++) {
+        const name = match i { 0 => "zero", n if (n > 2) => `big ${n}`, 1 => { continue; } _ => "some" };
+        print(name);
+    }
+}

@@ -1,0 +1,14 @@
+function mk(): () => void {
+    const s = ["m".repeat(9)];
+    return () => {
+        let q = s;
+        q.push("z".repeat(7));
+        print(q);
+    };
+}
+
+function main(): void {
+    const f = mk();
+    f();
+    f();
+}

@@ -1,0 +1,18 @@
+const g = async (): Promise<i32> => {
+    return 4;
+};
+
+async function main(): Promise<void> {
+    let m: string[][] = [
+        ["b"],
+        [],
+    ];
+
+    m[1].push("x");
+    const n = await g();
+    m[0].push(n.toString());
+    print(m);
+    let k: i32[][] = [[1]];
+    k[0].push(await g());
+    print(k);
+}

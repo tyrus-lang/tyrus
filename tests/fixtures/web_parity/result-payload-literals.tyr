@@ -1,0 +1,5 @@
+function a(): Result<u16, string> { return Ok(8080); }
+function b(): Result<f64, i64> { return Ok(2.5); }
+function c(): Result<f32, u8> { return Err(3); }
+function d(): Result<i64, string> { return Ok(-5); }
+function main(): void { match (a()) { Ok(v) => { print(v); } Err(e) => {} } match (b()) { Ok(v) => { print(v); } Err(e) => {} } match (c()) { Ok(v) => { print(v); } Err(e) => { print(e); } } match (d()) { Ok(v) => { print(v); } Err(e) => {} } }

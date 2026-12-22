@@ -1,0 +1,28 @@
+// `toSorted`, `splitAt`, `windows`, `flatMap` and `random` built a result that
+// shared its elements with the receiver, or dropped the copy they had made, so
+// an array of interfaces was released twice or never.
+
+interface Row {
+  name: string;
+  tags: string[];
+}
+
+const rows = (): Row[] => ["x", "yy", "zzz"].map((name: string): Row => ({ name: name + "!", tags: [name.repeat(2)] }));
+
+const size = (row: Row): i32 => row.name.length as i32;
+
+const main = (): void => {
+  let seen: i32 = 0;
+  for (let round: i32 = 0; round < 5; round += 1) {
+    const source = rows();
+    const sorted = source.toSorted((left: Row, right: Row): i32 => size(right) - size(left));
+    const [head, tail] = source.splitAt(1);
+    const pairs = source.windows(2);
+    const doubled = source.flatMap((row: Row): Row[] => [row, row]);
+    const picked = source.random();
+    seen += size(sorted[0]) + size(head[0]) + size(tail[1]) + size(pairs[1][0]) + (doubled.length as i32);
+    assert(picked.tags.length === 1, "the picked row keeps its tags");
+    assert(source.length === 3, "the source is untouched");
+  }
+  assert(seen === 95, "every derived array reads its own rows");
+};

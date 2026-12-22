@@ -155,7 +155,6 @@ impl<'ctx> Codegen<'ctx> {
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);
-        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(self.context.bool_type(), result, "predicate_result")
             .map_err(|error| error.to_string())
@@ -170,7 +169,23 @@ impl<'ctx> Codegen<'ctx> {
         let Some(arg) = args.first() else {
             return Ok(view.length.into());
         };
-        match self.count_free_variable(arg) {
+        let is_predicate = match arg.kind() {
+            ExprKind::ArrowFn { .. } => true,
+            ExprKind::Ident(_) => matches!(
+                self.expr_type_hint(arg)
+                    .as_ref()
+                    .map(transparent_codegen_type),
+                Some(Type::Function { .. })
+            ),
+            _ => false,
+        };
+        let predicate = if is_predicate {
+            Some(arg.clone())
+        } else {
+            self.count_free_variable(arg)
+                .map(|name| implicit_count_condition(&name, arg.clone()))
+        };
+        match predicate {
             None => {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let i32_type = self.context.i32_type();
@@ -216,15 +231,14 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap())
             }
-            Some(free_name) => {
+            Some(predicate) => {
                 let available = [
                     view.element_type.clone(),
                     Type::Usize,
                     view.array_type.clone(),
                 ];
-                let synthetic = implicit_count_condition(&free_name, arg.clone());
                 let (callback, callback_params) =
-                    self.emit_callback(&synthetic, &available, &Type::Bool)?;
+                    self.emit_callback(&predicate, &available, &Type::Bool)?;
                 let counter = self.entry_alloca(i64_type, "count_result").unwrap();
                 self.builder
                     .build_store(counter, i64_type.const_zero())
@@ -254,7 +268,6 @@ impl<'ctx> Codegen<'ctx> {
                     this.builder.build_store(counter, next).unwrap();
                     Ok(())
                 })?;
-                self.release_synchronous_closure(callback, false)?;
                 self.builder
                     .build_load(i64_type, counter, "count_result")
                     .map_err(|error| error.to_string())
@@ -474,7 +487,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(index_slot, next_index).unwrap();
         self.builder.build_unconditional_branch(condition).unwrap();
         self.builder.position_at_end(done);
-        self.release_synchronous_closure(callback, false)?;
         let result = self
             .builder
             .build_load(

@@ -43,13 +43,13 @@ impl Codegen<'_> {
                         let ty = self
                             .expr_type_hint(prefix)
                             .map(|ty| self.resolve_type(&ty))?;
-                        ty.is_copy().then(|| (prefix.clone(), ty))
+                        ty.is_plain_data().then(|| (prefix.clone(), ty))
                     })
                     .collect::<Option<Vec<_>>>()?;
                 let guard = (awaited_count == 1)
                     .then(|| conditional_guard_for_await(expression, awaited.span))
                     .flatten();
-                (payload.is_copy() || self.async_owned_value_supported(&payload)).then(|| {
+                (payload.is_plain_data() || self.async_owned_value_supported(&payload)).then(|| {
                     AsyncAwaitSite {
                         outer_index,
                         dependency: dependency.as_ref().clone(),
@@ -227,7 +227,7 @@ impl Codegen<'_> {
                     continue;
                 };
                 let payload = self.resolve_type(&payload);
-                if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                if !payload.is_plain_data() && !self.async_owned_value_supported(&payload) {
                     continue;
                 }
                 let mut prefix_expressions = Vec::new();
@@ -239,7 +239,7 @@ impl Codegen<'_> {
                         let ty = self
                             .expr_type_hint(prefix)
                             .map(|ty| self.resolve_type(&ty))?;
-                        ty.is_copy().then(|| (prefix.clone(), ty))
+                        ty.is_plain_data().then(|| (prefix.clone(), ty))
                     })
                     .collect::<Option<Vec<_>>>()
                 else {

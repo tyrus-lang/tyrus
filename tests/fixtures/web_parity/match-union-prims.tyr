@@ -1,0 +1,10 @@
+type U = string | i32 | boolean;
+function f(u: U): string {
+    match (u) {
+        "a" => { return "A"; }
+        1 => { return "one"; }
+        true => { return "yes"; }
+        _ => { return "other"; }
+    }
+}
+function main(): void { print(f("a"), f("b"), f(1), f(2), f(true), f(false)); }

@@ -1,0 +1,11 @@
+async function main(): Promise<void> {
+    const n = [
+        ["a", "b"],
+        ["c"],
+    ];
+
+    await f();
+    print(n);
+}
+
+const f = async (): Promise<void> => {};

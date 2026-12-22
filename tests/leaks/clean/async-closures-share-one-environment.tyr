@@ -1,0 +1,59 @@
+// An `async` closure keeps its captures in the same counted environment as a
+// synchronous one. Copies of it, calls that overlap, a handler given to
+// `.then` and the functions of `Promise.withResolvers` each hold a reference,
+// and whoever is last releases the captures.
+
+interface Job {
+    run: () => Promise<string>;
+}
+
+const job = (name: string): Job => {
+    const held: string = name.toUpperCase();
+    return {
+        run: async (): Promise<string> => {
+            await Promise.resolve(1);
+            return held;
+        }
+    };
+};
+
+const suffix = (text: string): ((value: string) => string) => {
+    const held: string = text.repeat(2);
+    return (value: string): string => value + held;
+};
+
+const apply = async (work: () => Promise<string>): Promise<string> => {
+    const first = await work();
+    const second = await work();
+    return first + second;
+};
+
+const settle = (text: string): Promise<string> => {
+    const { promise, resolve } = Promise.withResolvers<string>();
+    const again = resolve;
+    resolve(text);
+    again("ignored");
+    return promise;
+};
+
+const main = async (): Promise<void> => {
+    let total: usize = 0;
+    for (let round: i32 = 0; round < 100; round += 1) {
+        const made = job(`job-${round}`);
+        const run = made.run;
+        const texts = await Promise.all([run(), made.run()]);
+        for (const text of texts) {
+            total += text.length;
+        }
+        const twice = await apply(run);
+        total += twice.length;
+
+        const decorated = await Promise.resolve(`v-${round}`).then(suffix("!"));
+        total += decorated.length;
+
+        const settled = await settle(`r-${round}`);
+        total += settled.length;
+    }
+    print(total); // 3340
+    console.log("assert:", 3340);
+};

@@ -1,5 +1,5 @@
 ```tyrus
-import { FsError, metadata } from "tyrus:fs";
+import { FsError, Metadata, metadata } from "tyrus:fs";
 
 match (metadata("/nonexistent")) {
     Ok(info) => { print(info.size); }

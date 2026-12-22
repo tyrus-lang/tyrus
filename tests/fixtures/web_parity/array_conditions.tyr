@@ -1,0 +1,26 @@
+function main(): void {
+    const numbers: i32[] = [1, 2, 3, 2];
+    const big = (value: i32): boolean => {
+        return value > 1;
+    };
+    print(
+        numbers.count(),
+        numbers.count(2),
+        numbers.count(value > 1),
+        numbers.count(big),
+    );
+    print(numbers.count((value) => {
+        return value > 2;
+    }));
+    const [large, small] = numbers.partition(value > 1);
+    print(large, small);
+    print(numbers.filter(value !== 2), numbers.some(value > 2), numbers.every(value > 2));
+    print(numbers.find(value > 1) ?? 0, numbers.findLastIndex(value === 2));
+
+    const words: string[] = ["a", "bb", "cc"];
+    const wanted: usize = 2;
+    print(words.count((word) => {
+        return word.length === wanted;
+    }), words.count("bb"));
+    print("😀éb".search(/b/), "😀éb".indexOf("b"), "abc".search(/z/));
+}

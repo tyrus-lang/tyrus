@@ -57,6 +57,35 @@ pub struct LintDiagnostic {
     pub fix: Option<LintFix>,
 }
 
+/// Writes the fixes of one file, and says what each did. Every range was
+/// measured on `source`, so they are applied together; a fix that overlaps an
+/// earlier one is left for the next time the file is linted.
+pub fn apply_fixes(source: &str, diagnostics: &[LintDiagnostic]) -> (String, Vec<String>) {
+    let mut fixes = diagnostics
+        .iter()
+        .filter_map(|diagnostic| diagnostic.fix.as_ref())
+        .collect::<Vec<_>>();
+    fixes.sort_by_key(|fix| (fix.range.start, fix.range.end));
+    let mut fixed = String::with_capacity(source.len());
+    let mut applied = Vec::new();
+    let mut written = 0;
+    for fix in fixes {
+        let overlaps = fix.range.start < written && !applied.is_empty();
+        let (Some(kept), false) = (source.get(written..fix.range.start), overlaps) else {
+            continue;
+        };
+        if source.get(fix.range.clone()).is_none() {
+            continue;
+        }
+        fixed.push_str(kept);
+        fixed.push_str(&fix.replacement);
+        written = fix.range.end;
+        applied.push(fix.message.clone());
+    }
+    fixed.push_str(&source[written..]);
+    (fixed, applied)
+}
+
 pub fn lex(source: &str) -> Vec<SpannedToken> {
     tyrus_core::lexer::lex_spanned(source)
         .unwrap_or_default()
@@ -171,6 +200,7 @@ fn analyze_module(
     modules: &mut ProjectModules,
 ) -> (DocumentAnalysis, ImportedSymbols) {
     let entry_point = tyrus_core::project::is_entry_module(file);
+    let web_target = tyrus_core::project::is_web_module(file);
     let project_root = tyrus_core::project::find_project_root(file);
     let project_database = project_root
         .as_deref()
@@ -197,6 +227,7 @@ fn analyze_module(
         AnalyzeContext {
             env_schema,
             entry_point,
+            web_target,
             ..AnalyzeContext::default()
         },
     );
@@ -231,11 +262,12 @@ fn analyze_module(
             if imported.is_empty() || (module == "tyrus:db" && imported == "db") {
                 imports.import_native_namespace(module, &import.name);
             } else if !imports.import_native(module, imported, &import.name) {
+                let problem = tyrus_core::module_loader::missing_native_export(module, imported);
                 import_diagnostics.push(import_error(
-                    "E0432",
+                    problem.code,
                     range,
-                    format!("module `{module}` does not export `{imported}`"),
-                    Vec::new(),
+                    problem.message,
+                    problem.help,
                 ));
             }
             continue;
@@ -257,7 +289,7 @@ fn analyze_module(
             import_diagnostics.push(import_error(
                 "E0583",
                 range,
-                format!("cannot resolve module `{module}`"),
+                format!("could not find module `{module}`"),
                 Vec::new(),
             ));
             continue;
@@ -278,23 +310,13 @@ fn analyze_module(
             continue;
         }
         if !imports.import(&import.name, &exports, imported, file, &modules.registry) {
-            import_diagnostics.push(if imported == tyrus_core::ast::DEFAULT_EXPORT {
-                import_error(
-                    "E0432",
-                    range,
-                    format!("module `{module}` has no default export"),
-                    vec![format!(
-                        "add `export default <name>;` to `{module}`, or import a named export instead"
-                    )],
-                )
-            } else {
-                import_error(
-                    "E0432",
-                    range,
-                    format!("module `{module}` does not export `{imported}`"),
-                    Vec::new(),
-                )
-            });
+            let problem = tyrus_core::module_loader::missing_export(&exports, module, imported);
+            import_diagnostics.push(import_error(
+                problem.code,
+                range,
+                problem.message,
+                problem.help,
+            ));
         }
     }
 
@@ -317,6 +339,7 @@ fn analyze_module(
             db_schema,
             db_schema_error: db_schema_error.map(String::as_str),
             db_backend: db_backend.as_ref(),
+            web_target,
             ..imports.context()
         };
         analysis = match contextual_program {

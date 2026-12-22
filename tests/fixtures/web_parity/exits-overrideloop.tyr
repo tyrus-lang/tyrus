@@ -1,0 +1,38 @@
+function f(n: i32): string {
+    for (const i of [1, 2, 3]) {
+        try {
+            if (i < 3) {
+                return `a${i}`;
+            }
+        } catch (e: Error) {
+            print("no");
+        } finally {
+            if (i === n) {
+                continue;
+            }
+
+            if (n === 9) {
+                break;
+            }
+
+            const g = (q: i32): string => {
+                return `g${q}`;
+            };
+            print(g(i));
+
+            for (const z of [1, 2]) {
+                if (z === 2) {
+                    break;
+                }
+            }
+        }
+    }
+
+    return "end";
+}
+
+function main(): void {
+    print(f(1));
+    print(f(0));
+    print(f(9));
+}

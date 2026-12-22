@@ -1,0 +1,20 @@
+function make(p: string): string[] {
+    return [
+        p + "1",
+        p + "2",
+    ];
+}
+
+function main(): void {
+    loop {
+        for (const f of make("r".repeat(20))) {
+            print(f);
+        }
+
+        break;
+    };
+
+    for (let i = make("r".repeat(20)).length; i < 5; i += make("q".repeat(9)).length) {
+        print("k".repeat(4));
+    }
+}

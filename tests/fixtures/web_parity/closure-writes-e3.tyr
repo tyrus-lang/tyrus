@@ -1,0 +1,12 @@
+function main(): void {
+    const s = ["m".repeat(9)];
+    const f = (): usize => {
+        return s.length;
+    };
+    print(f());
+    print(s);
+    const g = (): string => {
+        return s[0];
+    };
+    print(g(), g(), s);
+}

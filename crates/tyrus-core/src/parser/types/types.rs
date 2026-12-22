@@ -91,15 +91,24 @@ impl Parser {
                     && (matches!(self.peek2(), Some(Token::Colon))
                         || (matches!(self.peek2(), Some(Token::Question))
                             && matches!(self.tokens.get(self.pos + 2), Some(Token::Colon))));
+                let mut optional = false;
                 if named {
                     parameter_list_only = true;
                     self.advance();
                     if matches!(self.peek(), Some(Token::Question)) {
                         self.advance();
+                        optional = true;
                     }
                     self.expect(&Token::Colon)?;
                 }
-                params.push(self.parse_type()?);
+                // `(x?: T) => R` receives the same `T?` a function declared
+                // with that parameter does.
+                params.push(match self.parse_type()? {
+                    ty if optional && !matches!(ty, Type::Optional(_)) => {
+                        Type::Optional(Box::new(ty))
+                    }
+                    ty => ty,
+                });
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.advance();
                 } else {
@@ -115,22 +124,9 @@ impl Parser {
                 && params.len() == 1
                 && !parameter_list_only
             {
-                let mut grouped = params.pop().expect("length checked above");
-                let mut array_depth = 0;
-                while matches!(self.peek(), Some(Token::LBracket)) {
-                    array_depth += 1;
-                    if array_depth > MAX_RECURSION_DEPTH {
-                        return Err("type is nested too deeply".to_string());
-                    }
-                    self.advance();
-                    self.expect(&Token::RBracket)?;
-                    grouped = Type::Array(Box::new(grouped));
-                }
-                if allow_optional && matches!(self.peek(), Some(Token::Question)) {
-                    self.advance();
-                    grouped = Type::Optional(Box::new(grouped));
-                }
-                return Ok(grouped);
+                let grouped = params.pop().expect("length checked above");
+                let grouped = self.parse_type_suffixes(grouped, allow_optional)?;
+                return self.parse_type_continuation(grouped);
             }
             self.expect(&Token::Arrow)?;
             let ret = self.parse_type()?;
@@ -163,7 +159,7 @@ impl Parser {
             return Ok(Type::Ref(Box::new(inner)));
         }
 
-        let mut base = if matches!(self.peek(), Some(Token::LBrace)) {
+        let base = if matches!(self.peek(), Some(Token::LBrace)) {
             self.parse_inline_object_type()?
         } else if matches!(self.peek(), Some(Token::LBracket)) {
             self.parse_tuple_type()?
@@ -177,22 +173,41 @@ impl Parser {
             self.parse_base_type()?
         };
 
-        let mut array_depth = 0;
-        while matches!(self.peek(), Some(Token::LBracket)) {
-            array_depth += 1;
-            if array_depth > MAX_RECURSION_DEPTH {
-                return Err("type is nested too deeply".to_string());
+        let base = self.parse_type_suffixes(base, allow_optional)?;
+        self.parse_type_continuation(base)
+    }
+
+    /// The `[]` and `?` after a type, read from left to right: `T[]?` is an
+    /// array that may be absent and `T?[]` an array whose elements may be.
+    fn parse_type_suffixes(
+        &mut self,
+        mut base: Type,
+        allow_optional: bool,
+    ) -> Result<Type, String> {
+        let mut depth = 0;
+        loop {
+            match self.peek() {
+                Some(Token::LBracket) => {
+                    self.advance();
+                    self.expect(&Token::RBracket)?;
+                    base = Type::Array(Box::new(base));
+                }
+                Some(Token::Question) if allow_optional && !matches!(base, Type::Optional(_)) => {
+                    self.advance();
+                    base = Type::Optional(Box::new(base));
+                }
+                _ => return Ok(base),
             }
-            self.advance();
-            self.expect(&Token::RBracket)?;
-            base = Type::Array(Box::new(base));
+            depth += 1;
+            if depth > MAX_RECURSION_DEPTH {
+                return Err(self.fail_nesting("type"));
+            }
         }
+    }
 
-        if allow_optional && matches!(self.peek(), Some(Token::Question)) {
-            self.advance();
-            base = Type::Optional(Box::new(base));
-        }
-
+    /// What may follow a complete type: the other variants of a union, or the
+    /// branches of a conditional type.
+    fn parse_type_continuation(&mut self, mut base: Type) -> Result<Type, String> {
         if matches!(self.peek(), Some(Token::Pipe)) {
             let mut variants = vec![base];
             while matches!(self.peek(), Some(Token::Pipe)) {

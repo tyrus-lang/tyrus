@@ -19,14 +19,17 @@ Like other native modules in Tyrus, an exported interface must be imported by na
 | [`LocationInfo`](./types/locationinfo.md) | Current path, query, and fragment returned by `location`. |
 | [`LinkProps`](./types/linkprops.md) | Destination and click behavior for `Link`. |
 | [`NavLinkProps`](./types/navlinkprops.md) | Destination and active class for `NavLink`. |
-| [`EventTarget`](./types/eventtarget.md) | Common value and checked state exposed by web events. |
+| [`EventTarget`](./types/eventtarget.md) | An element of the page, as events and `queryElement` deliver it. |
 | [`FormEvent`](./types/formevent.md) | Target and control methods for form events. |
 | [`MouseEvent`](./types/mouseevent.md) | Pointer coordinates and control methods for mouse events. |
+| [`PointerEvent`](./types/pointerevent.md) | A mouse event that also says which pointer it came from. |
 | [`KeyboardEvent`](./types/keyboardevent.md) | Key identity and control methods for keyboard events. |
 | [`DragEvent`](./types/dragevent.md) | Drag pointer coordinates, transferred data, and control methods. |
 | [`DataTransfer`](./types/datatransfer.md) | Data carried by a drag operation. |
+| [`WebFile`](./types/webfile.md) | A file the visitor chose or dropped on the page. |
+| [`WebDate`](./types/webdate.md) | A moment in the time zone of the visitor. |
 | [`TouchEvent`](./types/touchevent.md) | Number of active touch points. |
-| [`FocusEvent`](./types/focusevent.md) | Whether the target currently has focus. |
+| [`FocusEvent`](./types/focusevent.md) | Whether the target has focus, and where the focus came from or went to. |
 | [`ShowProps`](./types/showprops.md) | Condition and fallback content for `<Show>`. |
 | [`ForProps`](./types/forprops.md) | Items and fallback content for `<For>`. |
 | [`SwitchProps`](./types/switchprops.md) | Fallback content for `<Switch>`. |

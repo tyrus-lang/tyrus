@@ -1,0 +1,9 @@
+async function w(n: i32): Promise<i32> {
+    return n * 2;
+}
+
+async function main(): Promise<void> {
+    let m: Map<string, i32> = Map();
+    const a = m.getOrInsert("a", await w(3));
+    print(a, m.get("a") ?? 0);
+}

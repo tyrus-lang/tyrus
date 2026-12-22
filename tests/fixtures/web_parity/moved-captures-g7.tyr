@@ -1,0 +1,11 @@
+interface P {
+    tags: string[];
+}
+
+function main(): void {
+    const s = ["m".repeat(9)];
+    const res = [1, 2].map((x): P => {
+        return { tags: s };
+    });
+    print(res.length, res[0].tags, res[1].tags);
+}

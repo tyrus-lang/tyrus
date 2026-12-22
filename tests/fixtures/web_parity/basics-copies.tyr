@@ -1,0 +1,22 @@
+interface P {
+    x: i32;
+    tags: string[];
+}
+
+function main(): void {
+    let a: P = {
+        x: 1,
+        tags: ["a"],
+    };
+
+    let b = { ...a };
+    b.x = 2;
+    b.tags.push("b");
+    print(a.x, a.tags.length, b.x, b.tags.length);
+    let arr: P[] = [{ ...a }, { ...b }];
+    arr[0].x = 9;
+    print(a.x, arr[0].x);
+    let other = [...arr];
+    other[1].x = 77;
+    print(arr[1].x, other[1].x);
+}

@@ -88,7 +88,9 @@ impl TypeChecker {
                     }
                 }
                 let object_ty = self.check_expr(object);
+                let before = self.diagnostics.len();
                 let field_ty = self.check_field_on_value(object_ty, field);
+                self.point_at_the_field(before, expr, field);
                 match (&field_ty, expression_path(expr)) {
                     (ValueType::Known(Type::Optional(inner)), Some(path))
                         if self.path_is_narrowed(&path) =>
@@ -103,7 +105,9 @@ impl TypeChecker {
                 if matches!(object_ty, ValueType::Error) {
                     return ValueType::Error;
                 }
-                let Some(Type::Optional(inner)) = concrete_value_type(&object_ty) else {
+                let receiver = concrete_value_type(&object_ty);
+                let Some(Type::Optional(inner)) = receiver.as_ref().map(transparent_type).cloned()
+                else {
                     self.error(
                         "E0277",
                         format!(

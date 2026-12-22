@@ -1,0 +1,5 @@
+// The frame of an async function keeps and releases the enums it holds.
+enum E { A(string), B }
+async function tick(): Promise<string> { return "t".repeat(5); }
+async function go(e: E): Promise<string> { const a = await tick(); match (e) { E.A(t) => { return t + a; } E.B => { return a; } } }
+async function main(): Promise<void> { print(await go(E.A("r".repeat(6)))); print(await go(E.B)); let k = E.A("k".repeat(3)); print(await tick()); k = E.A("l".repeat(4)); print(await go(k)); const l = [E.A("z".repeat(4))]; print(await tick()); for (const x of l) { match (x) { E.A(t) => { print(t); } E.B => {} } } }

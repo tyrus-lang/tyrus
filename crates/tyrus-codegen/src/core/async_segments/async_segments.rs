@@ -115,6 +115,11 @@ impl<'ctx> Codegen<'ctx> {
         Ok(tested?.into_int_value())
     }
 
+    /// The type of an awaited expression where it is written.
+    fn awaited_type_hint(&mut self, awaited: &Expr) -> Option<Type> {
+        self.knowing_conditions(awaited.span, |codegen| codegen.expr_type_hint(awaited))
+    }
+
     pub(super) fn emit_async_suspend_dependency(
         &mut self,
         poll: FunctionValue<'ctx>,
@@ -125,8 +130,21 @@ impl<'ctx> Codegen<'ctx> {
         expression: &Expr,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let dependency = self.emit_expr(expression)?.into_pointer_value();
-        if matches!(expression.kind(), ExprKind::Ident(identifier) if self.load_var(identifier).is_some_and(|(_, ty)| async_promise_handle(&ty)))
+        // What the expression allocates and the `Promise` does not keep is
+        // released here: the frame leaves this function before any sweep at the
+        // end of the statement could run.
+        self.async_temporaries_tracked += 1;
+        let emitted =
+            self.knowing_conditions(expression.span, |codegen| codegen.emit_expr(expression));
+        self.async_temporaries_tracked -= 1;
+        let dependency = emitted?;
+        self.forget_owned_native_result(dependency);
+        self.discard_owned_native_result();
+        let dependency = dependency.into_pointer_value();
+        if tyrus_core::ast::is_borrowed_place(expression)
+            && self
+                .expr_type_hint(expression)
+                .is_some_and(|ty| async_promise_handle(&self.resolve_type(&ty)))
         {
             let retain = self.declare_libc_fn(
                 "tyrus_promise_retain",
@@ -406,7 +424,7 @@ impl<'ctx> Codegen<'ctx> {
                     Some(self.resolve_type(ty))
                 }
                 AsyncNestedAwaitAction::Binding { .. } => self
-                    .expr_type_hint(&await_site.dependency)
+                    .awaited_type_hint(&await_site.dependency)
                     .and_then(|promise| {
                         promise_payload_type(transparent_codegen_type(&promise)).cloned()
                     })
@@ -421,7 +439,7 @@ impl<'ctx> Codegen<'ctx> {
                     Some(self.resolve_type(ty))
                 }
                 AsyncNestedAwaitAction::Binding { .. } => self
-                    .expr_type_hint(&await_site.dependency)
+                    .awaited_type_hint(&await_site.dependency)
                     .and_then(|promise| {
                         promise_payload_type(transparent_codegen_type(&promise)).cloned()
                     })
@@ -459,7 +477,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => false,
         };
         let awaited_db_result = self
-            .expr_type_hint(&await_site.dependency)
+            .awaited_type_hint(&await_site.dependency)
             .and_then(|promise| match transparent_codegen_type(&promise) {
                 Type::Apply { name, args }
                     if (name == "DbPromise" || (name == "Promise" && forwarded_db_call))
@@ -483,7 +501,7 @@ impl<'ctx> Codegen<'ctx> {
             .map(|ty| self.resolve_type(&ty));
         if let Some(binding_type) = binding_type {
             let mut payload_type = self
-                .expr_type_hint(&await_site.dependency)
+                .awaited_type_hint(&await_site.dependency)
                 .and_then(|promise| {
                     promise_payload_type(transparent_codegen_type(&promise)).cloned()
                 })
@@ -706,7 +724,7 @@ impl<'ctx> Codegen<'ctx> {
                         *switch_id,
                         subject_type,
                         value,
-                        !subject_type.is_copy(),
+                        !subject_type.is_plain_data(),
                         cases,
                         default,
                         *default_index,
@@ -985,7 +1003,7 @@ impl<'ctx> Codegen<'ctx> {
                                     .last()
                                     .and_then(|values| values.get(&awaited.span))
                                     .cloned()
-                                    && !ty.is_copy()
+                                    && !ty.is_plain_data()
                                     && !self.current_block_terminated()
                                 {
                                     self.emit_async_drop_value_in_place(poll, slot, &ty)?;
@@ -1316,7 +1334,7 @@ impl<'ctx> Codegen<'ctx> {
                 return Err("internal: nested switch for...of iterable is not an array".to_string());
             };
             let element_type = self.resolve_type(element_type);
-            if !element_type.is_copy() {
+            if !element_type.is_plain_data() {
                 return Err("internal: nested switch for...of element must be Copy".to_string());
             }
             let data = self
@@ -1820,20 +1838,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_async_cleanup_source_expression(value, subject_type, case_value)?;
             Ok(equals)
         } else {
-            let case_value = if is_integer_type(subject_type) {
-                self.emit_expr_as(case_value, subject_type)?
-            } else {
-                self.emit_expr(case_value)?
-            };
-            Ok(self
-                .builder
-                .build_int_compare(
-                    IntPredicate::EQ,
-                    subject.into_int_value(),
-                    case_value.into_int_value(),
-                    name,
-                )
-                .unwrap())
+            self.emit_literal_match(subject, subject_type, case_value, name)
         }
     }
 
@@ -2299,6 +2304,7 @@ impl<'ctx> Codegen<'ctx> {
         let payload_type = self.resolve_type(payload_type);
         let renamed_body = super::async_shadowing::rename_async_shadowed_locals(params, body);
         let body = renamed_body.as_slice();
+        self.exit_narrowing.learn(params, body);
         let previous_prescan = std::mem::take(&mut self.async_prescan_types);
         for param in params {
             if let ParamPattern::Name(storage_name) = &param.pattern {
@@ -2313,9 +2319,12 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         self.prescan_async_local_types(body);
-        let lowered_body_result = self.lower_async_onfail_body(body, &payload_type);
+        let mut lowered_body = self.lower_async_onfail_body(body, &payload_type);
+        super::async_scope_exit::release_scoped_handles(
+            &self.async_prescan_types,
+            &mut lowered_body,
+        );
         self.async_prescan_types = previous_prescan;
-        let lowered_body = lowered_body_result?;
         let body = lowered_body.as_slice();
         if name == "main" && (!params.is_empty() || !matches!(payload_type, Type::Void)) {
             return Err(
@@ -2344,11 +2353,11 @@ impl<'ctx> Codegen<'ctx> {
             };
             let supported = match &param.pattern {
                 ParamPattern::Array(_) => {
-                    matches!(transparent_codegen_type(&param_type), Type::Array(element) if element.is_copy() || self.async_owned_value_supported(element))
+                    matches!(transparent_codegen_type(&param_type), Type::Array(element) if element.is_plain_data() || self.async_owned_value_supported(element))
                 }
                 ParamPattern::Object(_) => self.async_frame_object(&param_type),
                 ParamPattern::Name(_) => {
-                    param_type.is_copy()
+                    param_type.is_plain_data()
                         || async_promise_handle(&param_type)
                         || async_http_reply_handle(&param_type)
                         || self.async_owned_value_supported(&param_type)
@@ -2437,7 +2446,7 @@ impl<'ctx> Codegen<'ctx> {
                     frame_locals.push((
                         return_storage.clone(),
                         payload_type.clone(),
-                        if payload_type.is_copy() {
+                        if payload_type.is_plain_data() {
                             AsyncLocalStorage::None
                         } else {
                             AsyncLocalStorage::OwnedValue
@@ -2452,7 +2461,7 @@ impl<'ctx> Codegen<'ctx> {
             } = &site.kind
             {
                 let resolved = self.resolve_type(subject_type);
-                if !resolved.is_copy() && !self.async_owned_value_supported(&resolved) {
+                if !resolved.is_plain_data() && !self.async_owned_value_supported(&resolved) {
                     return Err(format!(
                         "error: async switch subject of type `{resolved}` cannot be preserved across a suspending case expression"
                     ));
@@ -2464,7 +2473,7 @@ impl<'ctx> Codegen<'ctx> {
                     frame_locals.push((
                         subject_storage.clone(),
                         resolved.clone(),
-                        if resolved.is_copy() {
+                        if resolved.is_plain_data() {
                             AsyncLocalStorage::None
                         } else {
                             AsyncLocalStorage::OwnedValue
@@ -2525,7 +2534,7 @@ impl<'ctx> Codegen<'ctx> {
                     frame_locals.push((
                         completion.return_storage.clone(),
                         payload_type.clone(),
-                        if payload_type.is_copy() {
+                        if payload_type.is_plain_data() {
                             AsyncLocalStorage::None
                         } else {
                             AsyncLocalStorage::OwnedValue
@@ -2818,15 +2827,11 @@ impl<'ctx> Codegen<'ctx> {
         }
         let drop_symbol = match transparent_codegen_type(value_type) {
             Type::Str => "tyrus_drop_async_string",
-            Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
+            Type::Array(element) if element.is_plain_data() => "tyrus_drop_async_copy_array",
             Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {
                 "tyrus_drop_async_string_array"
             }
-            Type::Array(_)
-            | Type::Optional(_)
-            | Type::Result { .. }
-            | Type::Named(_)
-            | Type::Object(_) => {
+            _ if !value_type.is_plain_data() => {
                 let drop_payload = self.emit_async_object_payload_drop(value_type).unwrap();
                 // `_owned`, not the plain `tyrus_promise_fulfill`: a task
                 // cancelled at the exact moment it settles (`race`/`timeout`

@@ -1,0 +1,2 @@
+const size: i32 = match 3 > 2 { true => 5, false => 6 };
+function main(): void { print(size); }

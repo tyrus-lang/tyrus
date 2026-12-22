@@ -572,6 +572,30 @@ fn accepts_ternary_with_nullish_else_branch() {
 }
 
 #[test]
+fn each_branch_of_a_ternary_only_has_to_fit_the_expected_type() {
+    assert_well_typed(
+        r#"
+            const find = (found: boolean): string? => {
+                if (found) {
+                    return "found";
+                }
+                return;
+            };
+            const run = (ready: boolean): void => {
+                let value: string | i32 = ready ? "yes" : 0;
+                value = ready ? 1 : "no";
+                let name: string? = ready ? find(true) : "none";
+                name = ready ? "none" : find(false);
+                const first = ready ? find(true) : "none";
+                const second = ready ? "none" : find(true);
+                print(value, name ?? "", first ?? "", second ?? "");
+            };
+            run(true);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_interface_typed_objects() {
     assert_well_typed(
         r#"

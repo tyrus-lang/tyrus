@@ -1,0 +1,18 @@
+function f(n: i32): Map<string, i32> {
+    let m: Map<string, i32> = Map();
+    m.set(`k${n}`, n);
+
+    try {
+        return m;
+    } catch (e: Error) {
+        print("no");
+    } finally {
+        print(m.size);
+    }
+
+    return Map();
+}
+
+function main(): void {
+    print(f(1).get("k1") ?? 0);
+}

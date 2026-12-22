@@ -10,6 +10,6 @@ export const example = (): void => {
     const second: Duration = { years: 0, months: 0, weeks: 0, days: 0, hours: 0, minutes: 0, seconds: 1, milliseconds: 0, microseconds: 0, nanoseconds: 0 };
     const later: Instant = match instantAddDuration(epoch, second) { Ok(value) => value, Err(error) => { printError(error.code); return; } };
     const paris: TimeZone = match timeZone("Europe/Paris") { Ok(value) => value, Err(error) => { printError(error.code); return; } };
-    const zoned: ZonedDateTime = instantToZonedDateTime(parsed, paris);
+    const zoned: ZonedDateTime = match instantToZonedDateTime(parsed, paris) { Ok(value) => value, Err(error) => { printError(error.code); return; } };
 };
 ```

@@ -1,0 +1,21 @@
+interface R {
+    n?: i32;
+    s?: string;
+}
+
+function main(): void {
+    const r: R = {
+        n: 3,
+        s: "a" + "b",
+    };
+
+    print(r.n ? r.n + 1 : 0);
+    print(r.s ? r.s : "none");
+    print(r.s ? r.s.length : 0);
+    const k = r.n && r.n > 2;
+    print(k);
+
+    if (r.n && r.n > 2 && r.s && r.s.length === 2) {
+        print(r.s, r.n);
+    }
+}

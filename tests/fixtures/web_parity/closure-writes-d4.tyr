@@ -1,0 +1,32 @@
+interface P {
+    name: string;
+    tags: string[];
+}
+
+function main(): void {
+    let p: P = {
+        name: "n".repeat(8),
+        tags: [],
+    };
+
+    let best: P?;
+
+    const other: P = {
+        name: "o".repeat(8),
+        tags: ["t".repeat(7)],
+    };
+
+    [1, 2].forEach((i) => {
+        p.name = `${i}`.repeat(6);
+        p.tags.push(p.name);
+        best = p.copy();
+    });
+    print(p, best?.name ?? "");
+    ["q"].forEach((q) => {
+        p = {
+            name: q.repeat(5),
+            tags: [q],
+        };
+    });
+    print(p, other);
+}

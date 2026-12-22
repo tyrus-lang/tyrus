@@ -1,0 +1,67 @@
+// A closure is a counted value like a `string`: every array, object, tuple,
+// `Map` and result that keeps one holds its own reference, and reading it back
+// never takes it away from the place that holds it. Here each container is
+// built, read, changed and dropped many times, so a missing release shows up
+// as a leak and an extra one as a read of freed memory.
+
+interface Button {
+    label: string;
+    press: () => string;
+}
+
+interface Form {
+    submit: [() => string, i32];
+    cancel?: () => string;
+}
+
+const shout = (text: string): (() => string) => {
+    const held: string = text.toUpperCase();
+    return (): string => held;
+};
+
+const forward = (text: string): (() => string) => shout(text);
+
+const button = (label: string, press: () => string): Button => ({ label, press });
+
+const describe = (form: Form): string => {
+    const { submit } = form;
+    const cancel = form.cancel;
+    if (cancel) {
+        return submit[0]() + cancel();
+    }
+    return submit[0]();
+};
+
+const main = (): void => {
+    let total: usize = 0;
+    const handlers: Map<string, () => string> = Map();
+    for (let round: i32 = 0; round < 300; round += 1) {
+        let list: (() => string)[] = [shout(`a-${round}`), forward(`b-${round}`)];
+        list.push(shout("pushed"));
+        list[0] = shout("replaced");
+        total += list[0]().length + list[2]().length;
+
+        const made = button(`label-${round}`, shout(`c-${round}`));
+        const press = made.press;
+        total += press().length + made.press().length;
+
+        const pair: [() => string, i32] = [press, round];
+        if (round % 2 === 0) {
+            const copy = pair;
+            total += copy[0]().length;
+        }
+        total += pair[0]().length;
+
+        handlers.set("last", shout(`d-${round}`));
+        const last = handlers.get("last");
+        if (last) {
+            total += last().length;
+        }
+
+        total += describe({ submit: pair, cancel: shout("x") }).length;
+        total += describe({ submit: [shout("only"), 1] }).length;
+        total += [shout("first"), shout("second")][1]().length;
+    }
+    print(total); // 15145
+    console.log("assert:", 15145);
+};

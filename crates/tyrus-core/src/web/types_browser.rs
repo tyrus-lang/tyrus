@@ -7,6 +7,39 @@ pub fn get_element_rect_type() -> Type {
     }
 }
 
+/// The `currentDate` function type: `() -> WebDate`.
+pub fn current_date_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Named("WebDate".to_string())),
+    }
+}
+
+/// The `queryElement` function type: `(selector: string) -> EventTarget?`.
+pub fn query_element_type() -> Type {
+    Type::Function {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Optional(Box::new(Type::Named(
+            "EventTarget".to_string(),
+        )))),
+    }
+}
+
+/// The type of `readFileAsText` and `readFileAsDataUrl`:
+/// `(file: WebFile) -> Promise<Result<string, WebError>>`.
+pub fn read_file_type() -> Type {
+    Type::Function {
+        params: vec![Type::Named("WebFile".to_string())],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Result {
+                success: Box::new(Type::Str),
+                error: Box::new(Type::Named("WebError".to_string())),
+            }],
+        }),
+    }
+}
+
 /// The `animateElement` function type: `(selector: string, keyframesJson: string, optionsJson?: string) -> () => void`.
 pub fn animate_element_type() -> Type {
     Type::Function {

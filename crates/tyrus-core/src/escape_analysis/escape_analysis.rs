@@ -101,21 +101,104 @@ impl ConfinedClosures {
     }
 }
 
+/// A closure bound to a name, and the body the name lives in.
+struct BoundClosure<'a> {
+    name: &'a str,
+    declaration: Span,
+    literal: Span,
+    body: &'a [Stmt],
+}
+
+/// The closures whose environment can stay on the stack.
+///
+/// A closure called from another one is gone with its frame unless the other
+/// stays in it too, so the answer is the largest set that holds together: start
+/// from every candidate and drop the ones that leave until nothing changes.
 pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
-    let mut confined = ConfinedClosures::default();
+    let mut candidates = Vec::new();
     for item in &program.items {
         match item {
             Item::FnDecl { body, is_async, .. } => {
-                confined_in_body(body, &mut confined, *is_async);
+                closures_bound_in(body, &mut candidates, *is_async);
             }
-            Item::Stmt(stmt) => confined_in_nested_bodies(stmt, &mut confined, false),
+            Item::Stmt(stmt) => closures_bound_within(stmt, &mut candidates, false),
             Item::InterfaceDecl { .. }
             | Item::BehaviorInterfaceDecl { .. }
             | Item::TypeAlias { .. }
             | Item::EnumDecl { .. } => {}
         }
     }
+    let function_fields = function_fields(program);
+    let mut literals = candidates
+        .iter()
+        .map(|candidate| candidate.literal)
+        .collect::<HashSet<_>>();
+    loop {
+        let leaving = candidates
+            .iter()
+            .filter(|candidate| literals.contains(&candidate.literal))
+            .filter(|candidate| {
+                let mut walker = Walker {
+                    name: candidate.name,
+                    escaped: false,
+                    in_closure: false,
+                    outlives: false,
+                    surroundings: Some(Surroundings {
+                        confined: &literals,
+                        function_fields: &function_fields,
+                    }),
+                    subject: Subject::Closure,
+                };
+                walker.statements(candidate.body);
+                walker.escaped
+            })
+            .map(|candidate| candidate.literal)
+            .collect::<Vec<_>>();
+        if leaving.is_empty() {
+            break;
+        }
+        for literal in leaving {
+            literals.remove(&literal);
+        }
+    }
+    let mut confined = ConfinedClosures::default();
+    for candidate in candidates {
+        if literals.contains(&candidate.literal) {
+            confined.spans.insert(candidate.declaration);
+            confined.names.push(candidate.name.to_string());
+        }
+    }
+    confined.literals = literals;
     confined
+}
+
+/// The fields of the interfaces of the program that hold a function. A call
+/// such as `store.map(...)` may reach one of them instead of the array method
+/// of that name, and it may keep the closure it receives.
+fn function_fields(program: &Program) -> HashSet<String> {
+    let mut names = HashSet::default();
+    for item in &program.items {
+        match item {
+            Item::InterfaceDecl { fields, .. }
+            | Item::TypeAlias {
+                ty: Type::Object(fields),
+                ..
+            } => names.extend(
+                fields
+                    .iter()
+                    .filter(|field| !field.ty.is_plain_data())
+                    .map(|field| field.name.clone()),
+            ),
+            Item::BehaviorInterfaceDecl { methods, .. } => {
+                names.extend(methods.iter().map(|method| method.name.clone()));
+            }
+            Item::TypeAlias { .. }
+            | Item::EnumDecl { .. }
+            | Item::FnDecl { .. }
+            | Item::Stmt(_) => {}
+        }
+    }
+    names
 }
 
 /// `in_async`: the body belongs to an async function. Its locals that live
@@ -123,32 +206,41 @@ pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
 /// its environment on the stack of the segment that created it, which is gone
 /// once the function suspends; so no closure there is confined, as no array
 /// there is contained.
-fn confined_in_body(body: &[Stmt], confined: &mut ConfinedClosures, in_async: bool) {
+fn closures_bound_in<'a>(body: &'a [Stmt], candidates: &mut Vec<BoundClosure<'a>>, in_async: bool) {
     if !in_async {
         for stmt in body {
-            if let StmtKind::VarDecl { name, value, .. } = stmt.kind()
-                && is_synchronous_closure_literal(value.as_ref())
-                && !leaves_frame(name, body, Subject::Closure)
+            if let StmtKind::VarDecl {
+                name,
+                value: Some(value),
+                ..
+            } = stmt.kind()
+                && is_synchronous_closure_literal(Some(value))
+                && !value.span.is_dummy()
             {
-                confined.spans.insert(stmt.span);
-                if let Some(literal) = value.as_ref() {
-                    confined.literals.insert(literal.span);
-                }
-                confined.names.push(name.clone());
+                candidates.push(BoundClosure {
+                    name,
+                    declaration: stmt.span,
+                    literal: value.span,
+                    body,
+                });
             }
         }
     }
     for stmt in body {
-        confined_in_nested_bodies(stmt, confined, in_async);
+        closures_bound_within(stmt, candidates, in_async);
     }
 }
 
-fn confined_in_nested_bodies(stmt: &Stmt, confined: &mut ConfinedClosures, in_async: bool) {
+fn closures_bound_within<'a>(
+    stmt: &'a Stmt,
+    candidates: &mut Vec<BoundClosure<'a>>,
+    in_async: bool,
+) {
     for nested in nested_bodies(stmt) {
-        confined_in_body(nested, confined, in_async);
+        closures_bound_in(nested, candidates, in_async);
     }
     for (nested, is_async) in expression_bodies(stmt) {
-        confined_in_body(&nested, confined, in_async || is_async);
+        closures_bound_in(nested, candidates, in_async || is_async);
     }
 }
 
@@ -191,6 +283,48 @@ fn collect_assignments(
             let mut inner = declared.clone();
             collect_assignments(nested, &mut inner, assigned);
         }
+        for expr in crate::bounds_check::statement_expressions(stmt) {
+            collect_assignments_within(expr, declared, assigned);
+        }
+    }
+}
+
+/// The assignments of the blocks and closures written inside `expr`.
+fn collect_assignments_within(
+    expr: &Expr,
+    declared: &HashSet<String>,
+    assigned: &mut Vec<(String, Span)>,
+) {
+    let mut collect = |params: &[crate::ast::Param], body: &[Stmt]| {
+        let mut inner = declared.clone();
+        for param in params {
+            inner.extend(
+                param
+                    .pattern
+                    .binding_names()
+                    .iter()
+                    .map(|name| (*name).to_string()),
+            );
+        }
+        collect_assignments(body, &mut inner, assigned);
+    };
+    match expr.kind() {
+        ExprKind::ArrowFn { params, body, .. } => collect(params, body),
+        ExprKind::Loop { body } => collect(&[], body),
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            collect(&[], then_block);
+            if let Some(else_block) = else_block {
+                collect(&[], else_block);
+            }
+        }
+        _ => {}
+    }
+    for child in child_expressions(expr) {
+        collect_assignments_within(child, declared, assigned);
     }
 }
 
@@ -353,7 +487,7 @@ fn analyze_nested_bodies(stmt: &Stmt, contained: &mut ContainedArrays, in_async:
         analyze_body(nested, contained, in_async);
     }
     for (nested, is_async) in expression_bodies(stmt) {
-        analyze_body(&nested, contained, in_async || is_async);
+        analyze_body(nested, contained, in_async || is_async);
     }
 }
 
@@ -379,16 +513,31 @@ pub(crate) fn leaves_frame(name: &str, body: &[Stmt], subject: Subject) -> bool 
         name,
         escaped: false,
         in_closure: false,
+        outlives: false,
+        surroundings: None,
         subject,
     };
     walker.statements(body);
     walker.escaped
 }
 
+/// What is known about the rest of the program while asking about a closure.
+#[derive(Clone, Copy)]
+struct Surroundings<'a> {
+    /// The closure literals that stay in their frame.
+    confined: &'a HashSet<Span>,
+    /// See [`function_fields`].
+    function_fields: &'a HashSet<String>,
+}
+
 struct Walker<'a> {
     name: &'a str,
     escaped: bool,
     in_closure: bool,
+    /// Inside a closure that may run after the frame of `name` is gone.
+    outlives: bool,
+    /// Set when the subject is a closure.
+    surroundings: Option<Surroundings<'a>>,
     subject: Subject,
 }
 
@@ -397,6 +546,31 @@ impl Walker<'_> {
         for statement in statements {
             self.statement(statement);
         }
+    }
+
+    fn closure(&mut self, expr: &Expr, outlives: bool) {
+        let ExprKind::ArrowFn { body, .. } = expr.kind() else {
+            self.expr(expr);
+            return;
+        };
+        let outlives = outlives
+            && !self
+                .surroundings
+                .is_some_and(|known| known.confined.contains(&expr.span));
+        let outer = (self.in_closure, self.outlives);
+        self.in_closure = true;
+        self.outlives |= outlives;
+        self.statements(body);
+        (self.in_closure, self.outlives) = outer;
+    }
+
+    /// Whether `method` is the array method that calls its callback on the
+    /// spot, whatever the type of the receiver.
+    fn runs_callback_on_the_spot(&self, method: &str) -> bool {
+        crate::borrow_checker::is_sync_array_method(method)
+            && self
+                .surroundings
+                .is_some_and(|known| !known.function_fields.contains(method))
     }
 
     fn mention(&mut self, expr: &Expr) {
@@ -534,14 +708,28 @@ impl Walker<'_> {
             ExprKind::TypeAssert { value, .. } => self.expr(value),
             ExprKind::Is { expr, .. } => self.expr(expr),
             ExprKind::OptionalFieldAccess { object, .. } => self.expr(object),
-            ExprKind::OptionalMethodCall { object, args, .. }
-            | ExprKind::MethodCall { object, args, .. } => {
+            ExprKind::OptionalMethodCall {
+                object,
+                method,
+                args,
+                ..
+            }
+            | ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
                 self.expr(object);
-                for arg in args {
-                    self.expr(arg);
+                let on_the_spot = self.runs_callback_on_the_spot(method);
+                for (index, arg) in args.iter().enumerate() {
+                    self.closure(arg, !(on_the_spot && index == 0));
                 }
             }
-            ExprKind::FnCall { args, .. } => {
+            ExprKind::FnCall { callee, args, .. } => {
+                if self.subject == Subject::Closure && self.outlives && callee == self.name {
+                    self.escaped = true;
+                }
                 for arg in args {
                     self.expr(arg);
                 }
@@ -552,12 +740,7 @@ impl Walker<'_> {
                     self.expr(arg);
                 }
             }
-            ExprKind::ArrowFn { body, .. } => {
-                let outer = self.in_closure;
-                self.in_closure = true;
-                self.statements(body);
-                self.in_closure = outer;
-            }
+            ExprKind::ArrowFn { .. } => self.closure(expr, true),
             ExprKind::If {
                 cond,
                 then_block,
@@ -626,9 +809,14 @@ impl Walker<'_> {
             return;
         }
         match statement.kind() {
-            StmtKind::VarDecl { value, .. } => {
+            StmtKind::VarDecl { value, onfail, .. } => {
                 if let Some(value) = value {
                     self.expr(value);
+                }
+                match onfail.as_ref().map(|onfail| &onfail.handler) {
+                    Some(crate::ast::OnFailHandler::Expr(handler)) => self.expr(handler),
+                    Some(crate::ast::OnFailHandler::Block(body)) => self.statements(body),
+                    None => {}
                 }
             }
             StmtKind::Assign { name, value, .. } => {
@@ -699,6 +887,7 @@ impl Walker<'_> {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.expr(expr);
                 for arm in arms {
@@ -734,9 +923,9 @@ impl Walker<'_> {
     }
 }
 
-pub(crate) fn expression_bodies(statement: &Stmt) -> Vec<(Vec<Stmt>, bool)> {
+pub(crate) fn expression_bodies(statement: &Stmt) -> Vec<(&[Stmt], bool)> {
     let mut bodies = Vec::new();
-    let mut collect = |expr: &Expr| collect_expression_bodies(expr, &mut bodies);
+    let mut collect = |expr| collect_expression_bodies(expr, &mut bodies);
     match statement.kind() {
         StmtKind::VarDecl { value, .. } => {
             if let Some(value) = value {
@@ -774,17 +963,17 @@ pub(crate) fn expression_bodies(statement: &Stmt) -> Vec<(Vec<Stmt>, bool)> {
     bodies
 }
 
-fn collect_expression_bodies(expr: &Expr, bodies: &mut Vec<(Vec<Stmt>, bool)>) {
+fn collect_expression_bodies<'a>(expr: &'a Expr, bodies: &mut Vec<(&'a [Stmt], bool)>) {
     match expr.kind() {
-        ExprKind::ArrowFn { body, is_async, .. } => bodies.push((body.clone(), *is_async)),
+        ExprKind::ArrowFn { body, is_async, .. } => bodies.push((body, *is_async)),
         ExprKind::If {
             then_block,
             else_block,
             ..
         } => {
-            bodies.push((then_block.clone(), false));
+            bodies.push((then_block, false));
             if let Some(else_block) = else_block {
-                bodies.push((else_block.clone(), false));
+                bodies.push((else_block, false));
             }
         }
         _ => {}

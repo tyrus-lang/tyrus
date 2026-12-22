@@ -1,0 +1,22 @@
+function main(): void {
+    let v: i32 | string = "x";
+
+    if (typeof v === "string") {
+        v = v + "y";
+        print(v.length);
+        v = 1;
+        print(typeof v);
+    }
+
+    print(v);
+
+    if (typeof v === "i32") {
+        if (v > 0) {
+            v = "a" + "b";
+        }
+
+        print(typeof v);
+    }
+
+    print(v);
+}

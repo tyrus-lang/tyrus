@@ -1,0 +1,39 @@
+function f(n: i32): Result<i32, string> {
+    let x = 1;
+
+    defer {
+        print("defer", x);
+    }
+
+    errdefer {
+        print("err", x);
+    }
+
+    x = 2;
+
+    if (n === 1) {
+        return Err("bad");
+    }
+
+    return Ok(n);
+}
+
+function main(): void {
+    match (f(1)) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print(e);
+        }
+    }
+
+    match (f(2)) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print(e);
+        }
+    }
+}

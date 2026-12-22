@@ -1,0 +1,8 @@
+function main(): void {
+    const names: string[] = ["a", "b"];
+    const all = names.map((name: string): string => { const x = match name { "a" => "first", _ => name + "." }; return x; });
+    print(all);
+    const add = match names.length > 1 { true => 10, false => 20 };
+    const visit = (n: i32): i32 => n + add;
+    print(visit(1));
+}

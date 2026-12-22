@@ -189,14 +189,8 @@ impl TypeChecker {
                         object.span,
                     );
                 }
-                if mutates
-                    && matches!(object.kind(), ExprKind::Ident(name) if self.lookup(name).is_some_and(|symbol| !symbol.mutable))
-                {
-                    self.error_at(
-                        "E0384",
-                        format!("cannot call mutating method `{method}` on immutable array"),
-                        object.span,
-                    );
+                if mutates {
+                    self.refuse_change_through_immutable(object, method);
                 }
                 let result = self.check_array_keyed_sort(element, method, args);
                 return Some(optional_value_type(result, optional_receiver));
@@ -299,13 +293,15 @@ impl TypeChecker {
                     (0, 1, Type::Str, false)
                 }
                 _ => {
-                    self.error(
+                    let help = self.missing_member_help(object_ty, &format!("{method}(...)"));
+                    self.error_with_help(
                         "E0599",
                         format!(
                             "no method named `{method}` for type `{object_ty_display}`",
                             object_ty_display = object_ty.display()
                         ),
                         Some(method),
+                        help,
                     );
                     for arg in args {
                         self.check_expr(arg);
@@ -328,17 +324,7 @@ impl TypeChecker {
                         object.span,
                     );
                 }
-                if let ExprKind::Ident(name) = object.kind()
-                    && self.lookup(name).is_some_and(|symbol| !symbol.mutable)
-                {
-                    self.error_at(
-                        "E0384",
-                        format!(
-                            "cannot call mutating method `{method}` on immutable array `{name}`"
-                        ),
-                        object.span,
-                    );
-                }
+                self.refuse_change_through_immutable(object, method);
             }
             for (index, arg) in args.iter().enumerate() {
                 let actual = self.check_expr(arg);

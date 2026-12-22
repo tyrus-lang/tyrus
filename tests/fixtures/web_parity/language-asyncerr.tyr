@@ -1,0 +1,29 @@
+interface E {
+    message: string;
+}
+
+async function f(n: i32): Promise<Result<i32, string>> {
+    if (n > 1) {
+        return Err("big");
+    }
+
+    return Ok(n);
+}
+
+async function g(n: i32): Promise<Result<i32, string>> {
+    const v: i32 = await f(n)?;
+    return Ok(v + 10);
+}
+
+async function main(): Promise<void> {
+    for (const n of [1, 2]) {
+        match (await g(n)) {
+            Ok(v) => {
+                print(v);
+            }
+            Err(e) => {
+                print(e);
+            }
+        }
+    }
+}

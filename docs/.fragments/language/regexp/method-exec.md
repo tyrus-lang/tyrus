@@ -1,8 +1,8 @@
 ```tyrus
-const match: string[]? = /(c)(at)/.exec("a cat");
+const found: string[]? = /(c)(at)/.exec("a cat");
 
-if (match) {
-    print(match[0]); // cat
-    print(match[1]); // c
+if (found) {
+    print(found[0]); // cat
+    print(found[1]); // c
 }
 ```

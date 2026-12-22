@@ -1,0 +1,33 @@
+interface R {
+    n?: i32;
+    s?: string;
+}
+
+const sleep = async (ms: i32): Promise<string> => {
+    return `${ms}` + "s";
+};
+
+const f = async (r: R, v: i32 | string): Promise<string> => {
+    if (r.n && r.s) {
+        const a = await sleep(r.n);
+        print(a, r.s.length);
+        await sleep(2);
+        return r.s;
+    }
+
+    if (!r.s || typeof v !== "string") {
+        return "none";
+    }
+
+    const z = await sleep(3);
+    return r.s + v + z;
+};
+
+async function main(): Promise<void> {
+    print(await f({
+        n: 1,
+        s: "a" + "b",
+    }, 1));
+    print(await f({ s: "q" + "b" }, "v" + "w"));
+    print(await f({ s: "q" }, 3));
+}

@@ -303,7 +303,7 @@ Removes unused import specifiers when enabled. If all specifiers in an import de
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true`, remove imported names that are not used in values or type positions.
+- `true`, remove imported names that are not used in values or type positions. A name that starts with a capital letter is always kept, because it may be a type that a value needs imported without the code writing its name, such as `HttpServer`.
 - `false`, keep imports exactly as parsed, only formatting their layout.
 
 ---

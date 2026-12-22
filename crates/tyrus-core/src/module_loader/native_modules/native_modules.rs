@@ -281,7 +281,10 @@ pub(crate) fn http_builtins() -> HashMap<String, ExportInfo> {
                     ],
                     ret: Box::new(Type::Apply {
                         name: "Promise".to_string(),
-                        args: vec![Type::Named("HttpClientResponse".to_string())],
+                        args: vec![Type::Result {
+                            success: Box::new(Type::Named("HttpClientResponse".to_string())),
+                            error: Box::new(Type::Named("HttpError".to_string())),
+                        }],
                     }),
                 },
                 interface_fields: None,

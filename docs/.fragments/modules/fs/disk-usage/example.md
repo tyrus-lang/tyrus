@@ -1,8 +1,12 @@
 ```tyrus
-import { diskUsage } from "tyrus:fs";
+import { DiskUsage, FsError, diskUsage } from "tyrus:fs";
 
-const usage = diskUsage(".");
-print(usage.total); // e.g. 500107862016
-print(usage.used); // e.g. 250053931008
-print(usage.free); // e.g. 249850901760
+match (diskUsage(".")) {
+    Ok(usage) => {
+        print(usage.total); // e.g. 500107862016
+        print(usage.used); // e.g. 250053931008
+        print(usage.free); // e.g. 249850901760
+    }
+    Err(error) => { printError(error.code); }
+}
 ```

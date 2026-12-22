@@ -160,6 +160,19 @@ impl TypeChecker {
                 let Some(return_type) = return_type else {
                     return ValueType::Error;
                 };
+                if matches!(return_type, Type::Void)
+                    && let Some(callback) = args.first()
+                {
+                    self.error_at_with_help(
+                        "E3325",
+                        format!("the callback of `{method}` gives no value: it returns `void`"),
+                        callback.span,
+                        vec![format!(
+                            "return the new element from the callback, or use `forEach` in place of `{method}` when there is nothing to collect"
+                        )],
+                    );
+                    return ValueType::Error;
+                }
                 if method == "flatMap" {
                     match return_type {
                         Type::Array(inner) => ValueType::Known(Type::Array(inner)),
@@ -438,15 +451,8 @@ impl TypeChecker {
             }
             "sort" | "toSorted" => {
                 self.require_method_arity(method, args, 0, 1);
-                if method == "sort"
-                    && let ExprKind::Ident(name) = object.kind()
-                    && self.lookup(name).is_some_and(|symbol| !symbol.mutable)
-                {
-                    self.error(
-                        "E0384",
-                        format!("cannot call mutating method `sort` on immutable array `{name}`"),
-                        Some(name),
-                    );
+                if method == "sort" {
+                    self.refuse_change_through_immutable(object, method);
                 }
                 if let Some(callback) = args.first() {
                     self.check_array_callback(
@@ -540,13 +546,17 @@ impl TypeChecker {
         Some(*ret)
     }
 
-    fn implicit_array_predicate(&self, expression: &Expr) -> Option<Expr> {
+    fn implicit_array_predicate(&mut self, expression: &Expr) -> Option<Expr> {
         let mut free: Vec<String> = crate::ast::expr_referenced_identifiers(expression)
             .into_iter()
             .filter(|name| self.lookup(name).is_none())
             .collect();
         free.sort();
-        (free.len() == 1).then(|| implicit_array_predicate(&free[0], expression.clone()))
+        if free.len() != 1 {
+            return None;
+        }
+        self.element_names.insert(expression.span, free[0].clone());
+        Some(implicit_array_predicate(&free[0], expression.clone()))
     }
 
     pub(super) fn require_method_arity(

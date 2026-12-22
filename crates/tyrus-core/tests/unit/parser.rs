@@ -5,10 +5,7 @@ use crate::parser::ParseError;
 use logos::Logos;
 
 fn parse_error_spanned(source: &str) -> ParseError {
-    let spanned = Token::lexer(source)
-        .spanned()
-        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
-        .collect::<Vec<_>>();
+    let spanned = crate::lexer::lex_spanned(source).expect("JSX should lex");
     let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
     let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
     Parser::new_with_ranges(tokens, ranges)
@@ -673,10 +670,7 @@ fn preserves_validator_decorator_argument_ranges() {
             pageSize: i32;
         }
     "#;
-    let spanned = Token::lexer(source)
-        .spanned()
-        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
-        .collect::<Vec<_>>();
+    let spanned = crate::lexer::lex_spanned(source).expect("JSX should lex");
     let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
     let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
     let program = Parser::new_with_ranges(tokens, ranges)
@@ -1210,7 +1204,7 @@ fn parses_member_and_nested_place_assignments() {
     else {
         panic!("expected a field assignment");
     };
-    assert_eq!(field, "field");
+    assert_eq!(field.as_deref(), Some("field"));
     assert!(matches!(op, AssignOp::Assign));
     assert!(matches!(object.kind, ExprKind::Ident(ref name) if name == "obj"));
 
@@ -1223,7 +1217,7 @@ fn parses_member_and_nested_place_assignments() {
     else {
         panic!("expected a nested field assignment");
     };
-    assert_eq!(field, "value");
+    assert_eq!(field.as_deref(), Some("value"));
     assert!(matches!(op, AssignOp::AddAssign));
     assert!(matches!(object.kind, ExprKind::FieldAccess { .. }));
 
@@ -1234,7 +1228,7 @@ fn parses_member_and_nested_place_assignments() {
     else {
         panic!("expected a field assignment on an indexed element");
     };
-    assert_eq!(field, "count");
+    assert_eq!(field.as_deref(), Some("count"));
     assert!(matches!(object.kind, ExprKind::IndexAccess { .. }));
 }
 
@@ -1917,7 +1911,7 @@ fn nested_ternaries_in_branches_parse_in_bounded_time() {
 
 /// A speculation that fails must not decide the `?`: the recursion limit hit
 /// while reading a branch used to be cached as "this is a try", and the real
-/// parse then failed with an unrelated `Expected an expression, found Colon`.
+/// parse then failed with an unrelated error about the `:`.
 #[test]
 fn a_failed_speculation_keeps_the_real_error() {
     let tokens = crate::lexer::lex(&nested_ternary_source(40)).unwrap();
@@ -2295,7 +2289,8 @@ fn function_type_parameters_may_be_named() {
     ));
     assert!(matches!(
         &fields[1].ty,
-        Type::Function { params, .. } if params.as_slice() == [Type::I32, Type::I32]
+        Type::Function { params, .. }
+            if params.as_slice() == [Type::I32, Type::Optional(Box::new(Type::I32))]
     ));
 }
 
@@ -2378,6 +2373,50 @@ fn deeply_nested_input_errors_instead_of_overflowing() {
         .parse_program()
         .expect_err("deep nesting should be rejected");
     assert!(error.message.contains("nested too deeply"), "got: {error}");
+}
+
+#[test]
+fn nesting_past_the_limit_is_reported_where_it_happens() {
+    let source = format!("const x: i32 = {}1{};\n", "(".repeat(40), ")".repeat(40));
+    let error = Parser::from_source(&source)
+        .unwrap()
+        .parse_program()
+        .expect_err("deep nesting should be rejected");
+    assert_eq!(error.code, Some("E3320"));
+    let span = error.span.clone().expect("the error has a place");
+    assert_eq!(&source[span.clone()], "(");
+    assert!(span.start > 40, "{span:?}");
+    assert!(error.help[0].starts_with("at most 32 levels"), "{error:?}");
+}
+
+#[test]
+fn a_long_else_if_chain_is_not_deep() {
+    let branches = (0..300)
+        .map(|index| format!("if (n === {index}) {{ print({index}); }}"))
+        .collect::<Vec<_>>()
+        .join(" else ");
+    let source = format!("const main = (): void => {{ const n = 1; {branches} }};\n");
+    Parser::from_source(&source)
+        .unwrap()
+        .parse_program()
+        .expect("a chain of `else if` is accepted");
+}
+
+#[test]
+fn a_chain_past_the_limit_is_refused_instead_of_overflowing() {
+    for chain in [
+        format!("1{}", " + 1".repeat(6000)),
+        format!("a{}", ".trim()".repeat(6000)),
+        format!("{}0", "c ? 1 : ".repeat(6000)),
+        format!("{}{{ 0; }}", "if (c) { 1; } else ".repeat(6000)),
+    ] {
+        let error = Parser::from_source(&format!("const x = {chain};\n"))
+            .unwrap()
+            .parse_program()
+            .expect_err("a chain this long should be rejected");
+        assert_eq!(error.code, Some("E3320"), "{error:?}");
+        assert!(error.span.is_some(), "{error:?}");
+    }
 }
 
 #[test]
@@ -2701,7 +2740,7 @@ fn parses_optional_semicolon_after_block_match_arm() {
 fn rejects_compact_match_arm_without_semicolon() {
     let tokens = crate::lexer::lex("match (value) { 1 => \"one\" }").unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error.message.contains("Expected Semicolon"), "{error:?}");
+    assert!(error.message.contains("Expected `;`"), "{error:?}");
 }
 
 #[test]
@@ -3180,7 +3219,7 @@ fn a_span_that_would_contradict_its_message_is_not_published() {
         .parse_program()
         .expect_err("the source is deliberately malformed");
     assert!(
-        error.message.contains("Colon"),
+        error.message.contains("found `:`"),
         "unexpected message: {}",
         error.message
     );
@@ -3198,7 +3237,7 @@ fn an_unexpected_token_reads_without_the_option_wrapper() {
         .expect("lexes")
         .parse_program()
         .expect_err("the source is deliberately malformed");
-    assert_eq!(error.message, "Expected an expression, found Semicolon");
+    assert_eq!(error.message, "Expected an expression, found `;`");
 
     let at_end = Parser::from_source("const main = (): void => { console.log(1\n")
         .expect("lexes")
@@ -3784,10 +3823,7 @@ fn parses_jsx_elements_attributes_and_fragments() {
 #[test]
 fn preserves_jsx_text_spacing_and_word_operators() {
     let source = r#"const a = <p>1. Battery Telemetry (getBattery) and Tyrus. Reading</p>;"#;
-    let spanned = Token::lexer(source)
-        .spanned()
-        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
-        .collect::<Vec<_>>();
+    let spanned = crate::lexer::lex_spanned(source).expect("JSX should lex");
     let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
     let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
     let program = Parser::new_with_ranges(tokens, ranges)
@@ -3814,12 +3850,68 @@ fn preserves_jsx_text_spacing_and_word_operators() {
 }
 
 #[test]
+fn jsx_text_is_never_read_as_code() {
+    for (text, expected) in [
+        ("don't stop", "don't stop"),
+        ("a \"quoted", "a \"quoted"),
+        ("a && b || !c", "a && b || !c"),
+        ("http://tyrus.dev // x", "http://tyrus.dev // x"),
+        ("/* no comment */", "/* no comment */"),
+        ("1_000_ 50% 0x a->b", "1_000_ 50% 0x a->b"),
+        ("  two\n   lines  ", " two lines "),
+        ("`tick", "`tick"),
+    ] {
+        let value = initializer_of(&format!("const a = <p>{text}</p>;"));
+        let ExprKind::JsxElement(element) = value.kind() else {
+            panic!("expected JsxElement, got {value:?}");
+        };
+        assert_eq!(
+            element.children,
+            vec![JsxChild::Text(expected.to_string())],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn jsx_text_ends_at_tags_and_expressions_however_they_nest() {
+    let value = initializer_of(
+        r#"const a = <p title="it's">it's {ok && <b class={x > 1 ? "a" : "b"}>isn't</b>} and {[<i>can't</i>, '</p>']}<br/>won't</p>;"#,
+    );
+    let ExprKind::JsxElement(element) = value.kind() else {
+        panic!("expected JsxElement, got {value:?}");
+    };
+    assert_eq!(element.children.len(), 6);
+    assert_eq!(element.children[0], JsxChild::Text("it's ".to_string()));
+    assert_eq!(element.children[2], JsxChild::Text(" and ".to_string()));
+    assert_eq!(element.children[5], JsxChild::Text("won't".to_string()));
+}
+
+#[test]
+fn comparisons_and_type_parameters_open_no_jsx_text() {
+    for source in [
+        "const f = <T>(value: T): T => value; const s = 'a';",
+        "const f = <T extends Named>(value: T): string => 'a';",
+        "const f = <T, U>(a: T, b: U): string => 'a';",
+        "const ok = a < b && c > d; const s = 'x';",
+        "const ok = i++ < n && m > 'a'.length();",
+        "const m: Map<string, i32> = Map(); const s = 'x';",
+        "const ok = call<string>('a') < 3;",
+    ] {
+        let tokens = crate::lexer::lex_spanned(source).expect("the source should lex");
+        assert!(
+            !tokens
+                .iter()
+                .any(|(token, _)| matches!(token, Token::Unrecognized(_))),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn decodes_jsx_named_text_entities() {
     let source = r#"const a = <p>and &amp; &lt; &gt; &quot;</p>;"#;
-    let spanned = Token::lexer(source)
-        .spanned()
-        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
-        .collect::<Vec<_>>();
+    let spanned = crate::lexer::lex_spanned(source).expect("JSX should lex");
     let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
     let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
     let program = Parser::new_with_ranges(tokens, ranges)
@@ -3892,6 +3984,43 @@ fn a_parenthesized_array_of_functions_is_a_return_type() {
 }
 
 #[test]
+fn a_union_may_start_with_a_parenthesized_function_type() {
+    let ret = arrow_return_type("const f = (): (() => string) | string => \"now\";\n");
+    assert!(
+        matches!(&ret, Type::Union(variants)
+            if matches!(variants.as_slice(), [Type::Function { .. }, Type::Str])),
+        "{ret:?}"
+    );
+}
+
+#[test]
+fn an_optional_parameter_of_a_function_type_may_be_absent() {
+    let ret = arrow_return_type(
+        "const f = (): ((count: i32, unit?: string) => string) => (count: i32): string => \"\";\n",
+    );
+    let optional_text = Type::Optional(Box::new(Type::Str));
+    assert!(
+        matches!(&ret, Type::Function { params, .. } if params == &vec![Type::I32, optional_text]),
+        "{ret:?}"
+    );
+}
+
+#[test]
+fn a_type_holding_a_function_is_copied_but_is_not_plain_data() {
+    let function = Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Void),
+    };
+    let tuple = Type::Tuple(vec![function.clone(), Type::I32]);
+    for ty in [&function, &tuple] {
+        assert!(ty.is_copy() && !ty.is_plain_data(), "{ty:?}");
+    }
+    let numbers = Type::Tuple(vec![Type::I32, Type::F64]);
+    assert!(numbers.is_copy() && numbers.is_plain_data());
+    assert!(!Type::Str.is_plain_data());
+}
+
+#[test]
 fn an_unnamed_parameter_function_type_is_still_a_return_type() {
     let ret =
         arrow_return_type("const f = (): (i32) => string => (n: i32): string => String(n);\n");
@@ -3899,4 +4028,114 @@ fn an_unnamed_parameter_function_type_is_still_a_return_type() {
         matches!(&ret, Type::Function { params, ret } if params == &vec![Type::I32] && **ret == Type::Str),
         "{ret:?}"
     );
+}
+
+fn initializer(expression: &str) -> Expr {
+    let source = format!("const value = {expression};\n");
+    let program = Parser::from_source(&source)
+        .unwrap()
+        .parse_program()
+        .unwrap_or_else(|error| panic!("{expression}: {}", error.message));
+    match &program.items[0] {
+        Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl {
+                value: Some(value), ..
+            },
+            ..
+        }) => value.clone(),
+        other => panic!("expected a declaration, found {other:?}"),
+    }
+}
+
+#[test]
+fn a_shift_binds_tighter_than_a_comparison_and_a_range() {
+    for (bare, grouped) in [
+        ("a << b === c", "(a << b) === c"),
+        ("a !== b >> c", "a !== (b >> c)"),
+        ("a < b << c", "a < (b << c)"),
+        ("a << b..c << d", "(a << b)..(c << d)"),
+        ("a << b + c", "a << (b + c)"),
+        ("a & b << c", "a & (b << c)"),
+    ] {
+        assert_eq!(initializer(bare), initializer(grouped), "{bare}");
+    }
+}
+
+#[test]
+fn a_shift_after_a_comparison_survives_the_attempt_to_read_type_arguments() {
+    assert_eq!(initializer("a < b >> c"), initializer("a < (b >> c)"));
+    assert_eq!(initializer("a < b >>> c"), initializer("a < (b >>> c)"));
+}
+
+#[test]
+fn a_ternary_may_start_its_branch_with_a_typed_number_or_an_element() {
+    for expression in [
+        "ready ? 5u8 : 1u8",
+        "ready ? 1.5f32 : 0.5f32",
+        "ready ? 1.5d : 2d",
+        "ready ? <List /> : <Loading />",
+        "ready ? <>a</> : <b>c</b>",
+    ] {
+        assert!(
+            matches!(initializer(expression).kind(), ExprKind::Ternary { .. }),
+            "{expression}"
+        );
+    }
+    assert_eq!(
+        initializer("load()? < limit"),
+        initializer("(load()?) < limit")
+    );
+}
+
+#[test]
+fn a_slash_after_an_unwrap_or_a_propagation_divides() {
+    assert_eq!(initializer("a! / b / c"), initializer("((a!) / b) / c"));
+    assert_eq!(initializer("f()? / b / c"), initializer("((f()?) / b) / c"));
+    assert!(matches!(
+        initializer("a === /x/").kind(),
+        ExprKind::BinOp { right, .. } if matches!(right.kind(), ExprKind::RegexLit { .. })
+    ));
+}
+
+#[test]
+fn a_space_between_children_on_one_line_is_text() {
+    let children = |source: &str| {
+        let value = initializer_of(&format!("const a = {source};"));
+        let ExprKind::JsxElement(element) = value.kind() else {
+            panic!("expected JsxElement, got {value:?}");
+        };
+        element
+            .children
+            .iter()
+            .map(|child| match child {
+                JsxChild::Text(text) => text.clone(),
+                _ => "{}".to_string(),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(children("<p>{first} {last}</p>"), ["{}", " ", "{}"]);
+    assert_eq!(children("<p><b>x</b>  <i>y</i></p>"), ["{}", " ", "{}"]);
+    assert_eq!(children("<p>\n  {first}\n  {last}\n</p>"), ["{}", "{}"]);
+    assert_eq!(children("<Card> {first} </Card>"), ["{}"]);
+}
+
+#[test]
+fn the_suffixes_of_a_type_apply_from_left_to_right() {
+    for spelling in [
+        "usize?[]",
+        "usize[]?",
+        "usize?[]?",
+        "usize?[][]",
+        "(string | i32)[]",
+        "(string | i32)?",
+        "((i32) => string)?[]",
+        "readonly string[]",
+        "(readonly string[])[]",
+    ] {
+        let program = parse(&format!("type Alias = {spelling};"));
+        let Item::TypeAlias { ty, .. } = &program.items[0] else {
+            panic!("expected an alias for {spelling}");
+        };
+        assert_eq!(ty.to_string(), spelling);
+    }
 }

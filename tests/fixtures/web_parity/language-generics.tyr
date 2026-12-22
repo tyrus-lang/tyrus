@@ -1,0 +1,23 @@
+interface Box<T> {
+    v: T;
+}
+
+function wrap<T>(v: T): Box<T> {
+    return { v };
+}
+
+function first<T>(a: T[]): T? {
+    if (a.length === 0) {
+        return;
+    }
+
+    return a[0];
+}
+
+function main(): void {
+    const b = wrap(3.0);
+    print(b.v);
+    print(`${first([7, 8]) ?? 0}`);
+    const e: i32[] = [];
+    print(first(e) ?? -5);
+}

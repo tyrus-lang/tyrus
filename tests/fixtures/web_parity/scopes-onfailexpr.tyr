@@ -1,0 +1,36 @@
+function log(m: string): void {
+    print("log", m);
+}
+
+function f(n: i32): Result<i32, string> {
+    if (n > 1) {
+        return Err("big");
+    }
+
+    return Ok(n);
+}
+
+function g(n: i32): Result<i32, string> {
+    const x = f(n) onfail log(x);
+    return Ok(x + 1);
+}
+
+function main(): void {
+    match (g(1)) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print("E", e);
+        }
+    }
+
+    match (g(2)) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print("E", e);
+        }
+    }
+}

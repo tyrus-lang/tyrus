@@ -10,7 +10,7 @@ const patch: AccountPatch = { email: 42 }; // [!code error]
 ```
 
 ```text
-error[E0308]: type mismatch for `email`: expected `string?`, found `42`
+error[E0308]: type mismatch for `email`: expected `string?`, found `integer literal`
 at /src/main.tyr:8:31
 const patch: AccountPatch = { email: 42 };
                               ^^^^^

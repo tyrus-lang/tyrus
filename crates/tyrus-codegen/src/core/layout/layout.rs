@@ -288,7 +288,7 @@ impl<'ctx> Codegen<'ctx> {
                 EnumPayload::Struct(fields) => {
                     let size: u64 = fields
                         .iter()
-                        .map(|field| self.type_layout(&field.ty).0 as u64)
+                        .map(|field| self.type_layout(&field_storage_type(field)).0 as u64)
                         .sum::<u64>();
                     max_payload_size = max_payload_size.max(size);
                 }

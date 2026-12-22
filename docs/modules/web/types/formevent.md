@@ -5,14 +5,13 @@ description: Target and control methods for form events.
 
 # FormEvent
 
-Synthetic form event passed to `onInput`, `onChange`, and other DOM event handlers:
+Received by `onInput`, `onChange`, `onSubmit`, and the other form handlers:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `target` | `EventTarget` | The DOM element receiving user interaction. |
-| `preventDefault` | `() => void` | Cancels the default browser submission or action. |
-| `stopPropagation` | `() => void` | Prevents bubbling of the event up the DOM tree. |
-
-
+| `target` | [`EventTarget`](./eventtarget.md) | The element the event was dispatched to. |
+| `currentTarget` | [`EventTarget`](./eventtarget.md) | The element whose handler is running. |
+| `preventDefault` | `() => void` | Cancels the default browser action. |
+| `stopPropagation` | `() => void` | Keeps the event from reaching the elements above. |
 
 <!-- @include: ../../../.fragments/modules/web/types/formevent.md -->

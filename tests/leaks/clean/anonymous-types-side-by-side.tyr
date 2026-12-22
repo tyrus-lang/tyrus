@@ -1,0 +1,10 @@
+const main = (): void => {
+    const a: { v: string; }[] = [{ v: "a".toUpperCase() }];
+    const b: { n: i32; w: string; }[] = [{ n: 1, w: "b".toUpperCase() }];
+    const c: { n: i32; }[] = [{ n: 1 }];
+    print(a[0].v, b[0].w, c[0].n);
+    const t: [[i32, string], i32][] = [[[1, "x".toUpperCase()], 2]];
+    const u: [[i32], string][] = [[[1], "y".toUpperCase()]];
+    print(t[0][0][1], u[0][1]);
+    print(t.map((x: [[i32, string], i32]): string => x[0][1]).join(","));
+};

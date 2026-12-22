@@ -1,0 +1,50 @@
+enum C {
+    Red = "red",
+    Blue = "blue",
+}
+
+enum N {
+    A = 5,
+    B = 9,
+}
+
+function nm(c: C): string {
+    match (c) {
+        C.Red => {
+            return "R";
+        }
+        C.Blue => {
+            return "B";
+        }
+    }
+
+    return "?";
+}
+
+async function an(n: N): Promise<string> {
+    match (n) {
+        N.A => {
+            return "a";
+        }
+        N.B => {
+            return "b";
+        }
+    }
+
+    return "?";
+}
+
+async function main(): Promise<void> {
+    print(nm(C.Red), nm(C.Blue));
+    print(await an(N.A));
+    print(await an(N.B));
+    const n: N = N.B;
+
+    match (n) {
+        N.A | N.B => {
+            print("either");
+        }
+    }
+
+    print(C.Blue, N.B as i32);
+}

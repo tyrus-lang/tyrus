@@ -127,7 +127,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => self.emit_expr_as(callback, &callback_type)?,
         };
         self.capture_test_assertions = was_capturing_assertions;
-        let _ = self.pending_closure_drop_fn.take();
+        self.hand_off_closure(closure, callback);
 
         let closure_ty = self.llvm_type(&callback_type).into_struct_type();
         let context = self.heap_alloc(closure_ty.into(), "test.context")?;
@@ -880,7 +880,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(promise_free, &[promise.into()], "")
             .map_err(|error| error.to_string())?;
-        if !payload.is_copy() {
+        if !payload.is_plain_data() {
             self.record_owned_native_result(value, payload.clone());
         }
         Ok((value, payload))

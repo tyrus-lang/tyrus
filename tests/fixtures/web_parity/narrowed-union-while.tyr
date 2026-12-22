@@ -1,0 +1,18 @@
+interface N {
+    v: i32;
+    next?: N[];
+}
+
+function main(): void {
+    let v: i32 | string = 3;
+
+    while (typeof v === "i32") {
+        v = v - 1;
+
+        if (v < 1) {
+            v = "done";
+        }
+    }
+
+    print(v);
+}

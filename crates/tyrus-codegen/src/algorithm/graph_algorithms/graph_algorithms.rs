@@ -1865,7 +1865,6 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             Ok(())
         })?;
-        self.release_synchronous_closure(closure, false)?;
         self.emit_graph_free_collection_array(nodes, node_ty);
         self.emit_graph_free_collection_array(sources, node_ty);
         self.emit_graph_free_collection_array(targets, node_ty);
@@ -2026,7 +2025,6 @@ impl<'ctx> Codegen<'ctx> {
             }
             Ok(())
         })?;
-        self.release_synchronous_closure(closure, false)?;
         self.emit_graph_free_collection_array(nodes, node_ty);
         self.emit_graph_free_collection_array(sources, node_ty);
         self.emit_graph_free_collection_array(targets, node_ty);

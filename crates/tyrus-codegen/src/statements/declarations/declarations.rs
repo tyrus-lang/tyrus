@@ -72,8 +72,11 @@ impl<'ctx> Codegen<'ctx> {
                         alloca
                     };
                     self.store_var(name, alloca, resolved.clone());
-                    if matches!(transparent_codegen_type(&resolved), Type::Optional(_)) {
-                        self.own_unassigned_optional(name, &resolved);
+                    if !matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Map(..) | Type::Set(_)
+                    ) {
+                        self.own_unassigned_value(name, alloca, &resolved)?;
                     }
                     return Ok(());
                 };
@@ -89,7 +92,7 @@ impl<'ctx> Codegen<'ctx> {
                     _ => ty,
                 };
                 if self.binds_mut_ref_alias(name, &ty, value) {
-                    let referent = self.emit_mut_ref_argument(value)?.into_pointer_value();
+                    let referent = self.emit_mut_ref_argument(value, &ty)?.into_pointer_value();
                     self.store_var(name, referent, ty);
                     return Ok(());
                 }
@@ -115,6 +118,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.own_declared_value(stmt.span, name, value, val, &ty)?;
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
+                        self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
                         self.emit_async_cleanup_source_expression(val, &ty, value)?;
                         self.mark_async_frame_value_initialized(name, true);
@@ -134,7 +138,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.transfer_conditionally_owned_result(name, val);
                     }
                     if let Some(concrete) = concrete {
-                        self.store_concrete_type(name, concrete);
+                        self.store_assigned_variant(name, &variants, concrete);
                     }
                     self.store_var(name, alloca, ty);
                 } else {
@@ -145,7 +149,7 @@ impl<'ctx> Codegen<'ctx> {
                         .map_or_else(|| self.entry_alloca(llvm_ty, name), Ok)?;
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
-                    let val = self.copy_field_read_through_reference(name, value, val, &ty)?;
+                    let val = self.copy_field_the_source_keeps(name, value, val, &ty)?;
                     self.take_field_moved_by_declaration(name, value, val, &ty)?;
                     let optional = matches!(transparent_codegen_type(&ty), Type::Optional(_));
                     let (mut val, mut owns_copy) = if optional {
@@ -288,16 +292,7 @@ impl<'ctx> Codegen<'ctx> {
                     // Declining here leaves the box leaking exactly as it did
                     // before this fix, which is what it takes to keep this to
                     // a leak and not a second corruption in the same file.
-                    let value_is_boxed_here =
-                        matches!(transparent_codegen_type(&ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
-                            && !self
-                                .expr_type_hint(value)
-                                .map(|hint| self.resolve_type(&hint))
-                                .is_some_and(|hint| {
-                                    matches!(transparent_codegen_type(&hint), Type::Optional(_))
-                                })
-                            && self.pending_owned_native_results.is_empty();
+                    let value_is_boxed_here = self.owes_new_box(value, &ty, 0);
                     if value_is_boxed_here {
                         self.record_owned_native_result_with(
                             val,
@@ -309,8 +304,28 @@ impl<'ctx> Codegen<'ctx> {
                         (val, owns_copy) =
                             self.own_declared_value(stmt.span, name, value, val, &ty)?;
                     }
+                    // A string the frame releases is the binding's own: one read
+                    // from a place that keeps its value is copied.
+                    if self.async_frame_string_ownership(name).is_some()
+                        && !matches!(value.kind(), ExprKind::StrLit(_))
+                        && !self.async_owned_string_expression(value)
+                    {
+                        val = self.own_tracked_value(val, &ty)?;
+                    }
+                    if self.async_frame_string_array_ownership(name).is_some()
+                        && self.async_string_array_ownership_mode(value).is_none()
+                    {
+                        val = self.own_tracked_value(val, &ty)?;
+                    }
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
-                    if self.async_frame_owns_value(name) {
+                    if self.async_frame_owns_value(name)
+                        && self.moves_without_copy(&ty)
+                        && !matches!(value.kind(), ExprKind::Await(_) | ExprKind::Try(_))
+                    {
+                        let owned = self.take_moved_ownership(value, val);
+                        self.builder.build_store(alloca, val).unwrap();
+                        self.set_async_frame_value_initialized(name, owned);
+                    } else if self.async_frame_owns_value(name) {
                         let moved_from_awaited_result = matches!(value.kind(),
                             ExprKind::Try(inner) if matches!(inner.kind(),
                                 ExprKind::Ident(source) if source.starts_with("await#"))
@@ -326,11 +341,18 @@ impl<'ctx> Codegen<'ctx> {
                         // `find` boxes a shallow copy of an element the array
                         // still owns, and claims only the box: the slot gets a
                         // clone of the element, and the box alone is freed.
+                        // So does a box built here around a value read from a
+                        // place, which keeps its own.
+                        let boxes_a_place = value_is_boxed_here
+                            && matches!(transparent_codegen_type(&ty), Type::Optional(inner)
+                                if !inner.is_plain_data())
+                            && tyrus_core::ast::is_borrowed_place(value);
                         let borrowed_element_box =
                             matches!(optional_plan, Some(crate::ReleasePlan::Value))
-                                && matches!(value.kind(),
+                                && (boxes_a_place
+                                    || matches!(value.kind(),
                             ExprKind::MethodCall { method, .. }
-                                if matches!(method.as_str(), "find" | "findLast"));
+                                if matches!(method.as_str(), "find" | "findLast")));
                         let moved_owned_optional = optional_plan.is_some() && !borrowed_element_box;
                         if borrowed_element_box {
                             self.emit_async_clone_value_into(alloca, val, &ty)?;
@@ -403,13 +425,13 @@ impl<'ctx> Codegen<'ctx> {
                     if matches!(
                         value.kind(),
                         ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
-                    ) && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
+                    ) && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_plain_data())
                         && !self.array_literal_on_stack
                     {
                         self.mark_owned_synchronous_value(name);
                     }
                     if let Some(ownership) = self.async_frame_string_ownership(name) {
-                        let owned = self.async_owned_string_expression(value);
+                        let owned = !matches!(value.kind(), ExprKind::StrLit(_));
                         self.builder
                             .build_store(
                                 ownership,
@@ -418,11 +440,8 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     if let Some(ownership) = self.async_frame_string_array_ownership(name) {
-                        let mode = self.async_string_array_ownership_mode(value).ok_or_else(|| {
-                            format!(
-                                "error: mutable async string-array local `{name}` requires an initializer with known element ownership"
-                            )
-                        })?;
+                        // Anything else was copied above, elements included.
+                        let mode = self.async_string_array_ownership_mode(value).unwrap_or(2);
                         self.builder
                             .build_store(ownership, self.context.i8_type().const_int(mode, false))
                             .unwrap();
@@ -432,27 +451,6 @@ impl<'ctx> Codegen<'ctx> {
                         && !throws.is_empty()
                     {
                         self.throwing_closures.insert(name.clone());
-                    }
-                    if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
-                        if !self.closure_env_on_stack {
-                            self.mark_owned_closure(name);
-                        }
-                    } else if self
-                        .expr_type_hint(value)
-                        .map(|hint| self.resolve_type(&hint))
-                        .is_some_and(|hint| {
-                            matches!(transparent_codegen_type(&hint), Type::Function { .. })
-                        })
-                    {
-                        if !matches!(
-                            value.kind(),
-                            ExprKind::FnCall { .. }
-                                | ExprKind::MethodCall { .. }
-                                | ExprKind::CallValue { .. }
-                        ) {
-                            self.emit_closure_retain(val);
-                        }
-                        self.mark_owned_dynamic_closure(name);
                     }
                 }
                 self.discard_owned_native_result();

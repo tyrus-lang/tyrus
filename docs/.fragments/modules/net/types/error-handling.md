@@ -1,5 +1,5 @@
 ```tyrus
-import { NetError, UdpSocket, udpBind } from "tyrus:net";
+import { NetError, UdpPacket, UdpSocket, udpBind } from "tyrus:net";
 
 async function useClosedSocket(): Promise<Result<void, NetError>> {
     const socket: UdpSocket = (await udpBind("127.0.0.1:0"))?;

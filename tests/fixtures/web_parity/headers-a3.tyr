@@ -1,0 +1,12 @@
+function make(p: string): string {
+    return p + "1";
+}
+
+function main(): void {
+    let i = 0;
+
+    while (make("r".repeat(i as usize)).length < 4) {
+        print("x".repeat(3));
+        i += 1;
+    }
+}

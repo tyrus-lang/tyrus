@@ -1,0 +1,32 @@
+interface P {
+    flag: boolean;
+    n: i64;
+    t: string[];
+    o?: i32;
+}
+
+enum S {
+    Batch(P),
+    Pair(i32, string),
+    Dot,
+}
+
+const f = (s: S): string => {
+    const r = match s {
+        S.Batch { n, t } => `${n} ${t.join("-")}`,
+        S.Pair(a, b) => b,
+        S.Dot => "d",
+    };
+
+    return r;
+};
+
+function main(): void {
+    const p: P = {
+        flag: true,
+        n: 70000000000,
+        t: ["q", "r"],
+    };
+
+    print(f(S.Batch(p)), f(S.Dot), f(S.Pair(1, "z")));
+}

@@ -1,0 +1,63 @@
+// Comparing optionals and unions leaves both sides with their owner and
+// releases a side that was built for the comparison.
+
+enum Level {
+    Low,
+    High,
+}
+
+type Direction = "asc" | "desc";
+type Value = i32 | string | boolean;
+
+interface Options {
+    limit?: i32;
+    name?: string;
+    direction?: Direction;
+}
+
+function numbers(left: i32?, right: i32?): void {
+    print(left === right, left !== right, left === 1);
+}
+
+function texts(left: string?, right: string?): void {
+    print(left === right, left === "a");
+}
+
+function values(left: Value, right: Value): boolean {
+    return left === right;
+}
+
+function level(value: Level?): void {
+    print(value === Level.Low, value === Level.High);
+}
+
+function main(): void {
+    let nothing: i32?;
+    numbers(1, 1);
+    numbers(1, 2);
+    numbers(1, nothing);
+    numbers(nothing, nothing);
+
+    let silence: string?;
+    texts("a", "a");
+    texts("a" + "b", "ab");
+    texts("", silence);
+    texts(silence, silence);
+
+    let unset: Level?;
+    level(Level.Low);
+    level(unset);
+
+    const left: Options = { limit: 1, direction: "asc" };
+    const right: Options = { limit: 1, name: "a" };
+    print(left.limit === right.limit, left.name === right.name, right.name === "a");
+    print(left.direction === "asc", left.direction !== "desc", right.direction === "asc");
+
+    print(
+        values(1, 1),
+        values(1, 2),
+        values("a", "a"),
+        values("a", 1),
+        values(true, true),
+    );
+}

@@ -125,6 +125,8 @@ pub fn array_method_allocates(method: &str) -> bool {
             | "shift"
             | "find"
             | "findLast"
+            | "toggle"
+            | "toggleAll"
     )
 }
 

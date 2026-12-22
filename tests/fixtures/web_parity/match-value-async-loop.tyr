@@ -1,0 +1,2 @@
+async function step(n: i32): Promise<Result<string[], string>> { if (n > 1) { return Ok(["s" + n.toString()]); } return Err("e"); }
+async function main(): Promise<void> { for (let i = 0; i < 4; i++) { const list = match await step(i) { Ok(v) => v, Err(e) => { print(e); continue; } }; await step(1); print(list, i); } }

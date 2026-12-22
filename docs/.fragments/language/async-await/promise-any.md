@@ -1,7 +1,7 @@
 ```tyrus
 async function primarySource(): Promise<string> {
     const error: Error = { message: "primary down", code: "ERR_PRIMARY_DOWN" };
-    throw error;
+    return Promise.reject<string>(error);
 }
 
 async function fallbackSource(): Promise<string> {

@@ -1,0 +1,7 @@
+async function load(id: i32): Promise<Result<string, string>> { if (id === 0) { return Err("none"); } return Ok("item " + id.toString()); }
+async function show(id: i32): Promise<string> {
+    const item = match await load(id) { Ok(item) => item, Err(error) => { return "error " + error; } };
+    const next: string = match (await load(id + 1)) { Ok(value) => value + "!", Err(error) => error };
+    return item + " then " + next;
+}
+async function main(): Promise<void> { print(await show(0)); print(await show(4)); }

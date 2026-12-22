@@ -84,6 +84,8 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_load(self.llvm_type(element), pointer, "array_random_value")
                         .map_err(|error| error.to_string())?;
+                    // The box only carried the element out of the runtime.
+                    self.emit_array_buffer_release(pointer)?;
                     if matches!(transparent_codegen_type(element), Type::Str) {
                         Ok(self.emit_string_clone(
                             value.into_struct_value(),
@@ -158,30 +160,8 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_int_value();
                 self.emit_abort_if_negative(status, method, "array.method")?;
-                if !self.resolve_type(element).is_copy() {
-                    let clone_element = self.emit_array_element_clone(element)?;
-                    let own_elements = self.declare_libc_fn(
-                        "tyrus_array_own_elements",
-                        &[pointer.into(), i64_type.into(), pointer.into()],
-                        Some(i32_type.into()),
-                    );
-                    let status = self
-                        .builder
-                        .build_call(
-                            own_elements,
-                            &[
-                                output.into(),
-                                element_size.into(),
-                                clone_element.as_global_value().as_pointer_value().into(),
-                            ],
-                            "array_random_own_elements",
-                        )
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_int_value();
-                    self.emit_abort_if_negative(status, method, "array.method")?;
+                if !self.resolve_type(element).is_plain_data() {
+                    self.emit_array_own_elements(output, element, method)?;
                 }
                 self.builder
                     .build_load(llvm_array_type, output, "array_random_result")

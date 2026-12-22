@@ -40,15 +40,23 @@ pub struct TyrusPromise {
     settled: Condvar,
 }
 
+const AWAITED_TWICE: &str = "this `Promise` was already awaited through another binding, field or element; a `Promise` can only be awaited once";
+
 struct PromiseData {
     state: PromiseState,
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
+    /// Whoever awaits a Promise takes its value, so a second `await` finds
+    /// nothing to read.
+    taken: bool,
     error: Option<Box<PromiseError>>,
     waiters: Vec<Waiter>,
     pending_thrown: Option<Arc<ThrownCell>>,
     cancel_requested: Option<CString>,
     cancel_hook: Option<(TyrusPromiseCancelHook, *mut c_void, TyrusPromiseDrop)>,
+    /// What the functions of `Promise.withResolvers` share, released with the
+    /// Promise they settle.
+    resolver: Option<crate::promise_capability::PromiseResolver>,
 }
 
 /// One reference to a pending Promise, released whenever the holder goes away.
@@ -159,17 +167,23 @@ struct Waiter {
 }
 
 impl TyrusPromise {
+    pub(crate) fn keep_resolver(&self, resolver: crate::promise_capability::PromiseResolver) {
+        promise_data(self).resolver = Some(resolver);
+    }
+
     fn pending() -> Self {
         Self {
             data: Mutex::new(PromiseData {
                 state: PromiseState::Pending,
                 value: ptr::null_mut(),
                 drop_value: None,
+                taken: false,
                 error: None,
                 waiters: Vec::new(),
                 pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
+                resolver: None,
             }),
             settled: Condvar::new(),
         }
@@ -181,11 +195,13 @@ impl TyrusPromise {
                 state: PromiseState::Fulfilled,
                 value,
                 drop_value,
+                taken: false,
                 error: None,
                 waiters: Vec::new(),
                 pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
+                resolver: None,
             }),
             settled: Condvar::new(),
         }
@@ -197,11 +213,13 @@ impl TyrusPromise {
                 state: PromiseState::Rejected,
                 value: ptr::null_mut(),
                 drop_value: None,
+                taken: false,
                 error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
                 pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
+                resolver: None,
             }),
             settled: Condvar::new(),
         }
@@ -213,11 +231,13 @@ impl TyrusPromise {
                 state: PromiseState::Cancelled,
                 value: ptr::null_mut(),
                 drop_value: None,
+                taken: false,
                 error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
                 pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
+                resolver: None,
             }),
             settled: Condvar::new(),
         }
@@ -470,8 +490,9 @@ pub unsafe extern "C" fn tyrus_promise_cancelled(message: TyrusString) -> *mut T
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mut TyrusPromise {
     unsafe {
-        let _ = promise_ref(promise);
-        Arc::increment_strong_count(promise);
+        if !promise.is_null() {
+            Arc::increment_strong_count(promise);
+        }
         promise
     }
 }
@@ -750,15 +771,29 @@ pub(crate) unsafe fn tyrus_promise_take_payload(
     promise: *mut TyrusPromise,
 ) -> (*mut c_void, TyrusPromiseDrop) {
     unsafe {
+        take_payload_once(promise).unwrap_or_else(|| {
+            crate::panic::abort_with(
+                TyrusString::literal(AWAITED_TWICE),
+                "tyrus: promise awaited twice",
+            )
+        })
+    }
+}
+
+/// The payload of a fulfilled promise, null when it carries none, and `None`
+/// when someone else already took it.
+unsafe fn take_payload_once(promise: *mut TyrusPromise) -> Option<(*mut c_void, TyrusPromiseDrop)> {
+    unsafe {
         let mut data = promise_data(promise_ref(promise));
         if data.state != PromiseState::Fulfilled || data.value.is_null() {
-            return (ptr::null_mut(), None);
+            return (!data.taken).then_some((ptr::null_mut(), None));
         }
+        data.taken = true;
         let drop_value = data.drop_value.take();
-        (
+        Some((
             std::mem::replace(&mut data.value, ptr::null_mut()),
             drop_value,
-        )
+        ))
     }
 }
 
@@ -1124,7 +1159,7 @@ mod tests {
         unsafe {
             let taken = tyrus_promise_take_value(promise);
             assert_eq!((*taken.cast::<DropTrackedI32>()).value, 42);
-            assert!(tyrus_promise_take_value(promise).is_null());
+            assert!(take_payload_once(promise).is_none());
             tyrus_promise_free(promise);
             assert_eq!(drops.load(Ordering::SeqCst), 0);
             drop(Box::from_raw(taken.cast::<DropTrackedI32>()));

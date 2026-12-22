@@ -1,0 +1,21 @@
+async function w(n: i32): Promise<i32> {
+    return n * 2;
+}
+
+async function main(): Promise<void> {
+    const a: i32 = await w(2);
+    print(a);
+    const all = await Promise.all([
+        w(1),
+        w(2),
+        w(3),
+    ]);
+    print(all);
+    let t: i32 = 0;
+
+    for (const n of [1, 2, 3]) {
+        t += await w(n);
+    }
+
+    print(t);
+}

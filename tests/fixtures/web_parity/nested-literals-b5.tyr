@@ -1,0 +1,8 @@
+function main(): void {
+    for (const r of [
+        [1, 2],
+        [3],
+    ]) {
+        print(r);
+    }
+}

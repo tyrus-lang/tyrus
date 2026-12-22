@@ -13,7 +13,7 @@ const invalid: Example = { withdrawal: 5.0 }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@nonPositive()` failed for `withdrawal`: value must be non-positive
+error[E3165]: `@nonPositive()` failed for `withdrawal`: value must be non-positive
 at /src/main.tyr:6:40
 const invalid: Example = { withdrawal: 5.0 };
                                        ^^^

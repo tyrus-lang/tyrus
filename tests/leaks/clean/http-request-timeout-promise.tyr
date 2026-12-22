@@ -32,16 +32,14 @@ import { createRouter, fetch, HttpError, HttpReply, HttpRouter, HttpServer, Http
 import { sleepAsync } from "tyrus:task";
 
 async function requestOnce(url: string): Promise<i32> {
-    try {
-        const response = await fetch.get(url);
-        const timedOut: boolean = response.status() === 503 || response.status() === 504;
-        response.close();
-        return timedOut ? 1 : 0;
-    } catch (error: HttpError) {
+    const response = await fetch.get(url) onfail {
         // A connection cut by the timeout counts as the same outcome: what this
         // measures is the memory, and the request not completing is the point.
         return 1;
-    }
+    };
+    const timedOut: boolean = response.status() === 503 || response.status() === 504;
+    response.close();
+    return timedOut ? 1 : 0;
 }
 
 /// A loop of its own, because a loop that awaits cannot sit inside a `try`.

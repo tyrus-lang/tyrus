@@ -1,0 +1,14 @@
+function Map2(): i32 {
+    return 1;
+}
+
+function main(): void {
+    const Math: i32 = 2;
+    const Object: string = "o";
+    const h: f64 = 1.0;
+    const window: i32 = 4;
+    print(Math, Object, h, window, Map2());
+    const arguments2: i32 = 1;
+    const console2: i32 = 5;
+    print(arguments2 + console2);
+}

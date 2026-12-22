@@ -173,6 +173,7 @@ pub(super) fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             expr,
             arms,
             default,
+            ..
         } => {
             validate_codegen_expr(expr)?;
             for arm in arms {

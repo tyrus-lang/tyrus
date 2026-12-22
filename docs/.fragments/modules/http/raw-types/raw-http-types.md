@@ -31,9 +31,7 @@ app.get("/health", {
     },
 });
 
-try {
-    app.listen(3333);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
+const server = app.listen(3333) onfail {
+    printError(`${server.code}: ${server.message}`);
+};
 ```

@@ -227,8 +227,8 @@ function main(): void {
         String::from_utf8_lossy(&build.stderr)
     );
     assert!(
-        project.emitted_ir().contains("ternary.result.owned.path"),
-        "a ternary with one owned arm must carry a runtime ownership bit"
+        project.emitted_ir().contains("owned.copy"),
+        "a ternary with one arm that allocates must own the value of both"
     );
     let run = project.run();
     assert!(

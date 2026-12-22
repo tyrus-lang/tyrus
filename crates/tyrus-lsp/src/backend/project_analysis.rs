@@ -200,13 +200,19 @@ impl Backend {
                 if imported.is_empty() || (source == "tyrus:db" && imported == "db") {
                     imports.import_native_namespace(source, &import.name);
                 } else if !imports.import_native(source, imported, &import.name) {
+                    let problem =
+                        tyrus_core::module_loader::missing_native_export(source, imported);
                     analysis.diagnostics.push(AnalysisDiagnostic {
-                        code: "E0432".to_string(),
-                        range: import_range.clone(),
+                        code: problem.code.to_string(),
+                        range: if problem.names_the_module() {
+                            import_range.clone()
+                        } else {
+                            import.declaration.clone()
+                        },
                         severity: DiagnosticSeverity::Error,
-                        message: format!("module `{source}` does not export `{imported}`"),
+                        message: problem.message,
                         related: Vec::new(),
-                        help: Vec::new(),
+                        help: problem.help,
                     });
                 }
                 continue;
@@ -256,7 +262,7 @@ impl Backend {
                     code: "E0583".to_string(),
                     range: import_range.clone(),
                     severity: DiagnosticSeverity::Error,
-                    message: format!("cannot resolve module `{source}`"),
+                    message: format!("could not find module `{source}`"),
                     related: Vec::new(),
                     help: Vec::new(),
                 });
@@ -281,6 +287,21 @@ impl Backend {
             let exports = self
                 .module_exports(&target_uri, &target, &target_source, import_depth, state)
                 .await;
+            if import_depth == 0
+                && let Some(cycle) = import_cycle(state.dependency_updates, uri, &target_uri)
+            {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E3323".to_string(),
+                    range: import_range.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: format!("circular module import: {cycle}"),
+                    related: Vec::new(),
+                    help: vec![
+                        "move what the files share into a module that imports neither of them"
+                            .to_string(),
+                    ],
+                });
+            }
             if imported.is_empty() {
                 imports.import_namespace(
                     &import.name,
@@ -297,24 +318,13 @@ impl Backend {
                 &document_path,
                 &state.modules.registry,
             ) {
-                let is_default_only_import = exports.is_default_only(imported);
-                let (message, help) = if is_default_only_import {
-                    (
-                        format!(
-                            "module `{source}` exports `{imported}` as default, not as a named export"
-                        ),
-                        vec![format!(
-                            "remove the braces and import the default export: `import {imported} from \"{source}\";`"
-                        )],
-                    )
-                } else {
-                    (
-                        format!("module `{source}` does not export `{imported}`"),
-                        Vec::new(),
-                    )
-                };
+                let tyrus_core::module_loader::ImportProblem {
+                    code,
+                    message,
+                    help,
+                } = tyrus_core::module_loader::missing_export(&exports, source, imported);
                 analysis.diagnostics.push(AnalysisDiagnostic {
-                    code: "E0432".to_string(),
+                    code: code.to_string(),
                     range: import.declaration.clone(),
                     severity: DiagnosticSeverity::Error,
                     message,
@@ -574,7 +584,7 @@ impl Backend {
         progress_token: Option<ProgressToken>,
     ) -> (Vec<IndexedExport>, Vec<ObjectInterfaceCandidate>) {
         let index_started = std::time::Instant::now();
-        let mut exports = Self::filter_indexed_exports(&native_exports(), prefix);
+        let mut exports = Self::filter_indexed_exports(native_exports(), prefix);
         let workspace_root = self.workspace_root_for_export_index(for_file).await;
         let Some(root) = workspace_root else {
             return (exports, Vec::new());
@@ -1180,6 +1190,57 @@ impl Backend {
         }
         sections.join("\n\n")
     }
+}
+
+/// The files from `importer` through `imported` and back to `importer`, when
+/// importing one leads back to the other.
+fn import_cycle(
+    dependencies: &HashMap<Url, HashSet<Url>>,
+    importer: &Url,
+    imported: &Url,
+) -> Option<String> {
+    let mut pending = vec![vec![imported.clone()]];
+    let mut seen: HashSet<Url> = std::iter::once(imported.clone()).collect();
+    while let Some(route) = pending.pop() {
+        let last = route.last()?;
+        if last == importer {
+            let root = importer
+                .to_file_path()
+                .ok()
+                .and_then(|file| tyrus_core::project::find_project_root(&file));
+            let shown = |file: &Url| {
+                let Ok(path) = file.to_file_path() else {
+                    return file.to_string();
+                };
+                root.as_ref()
+                    .and_then(|root| path.strip_prefix(root).ok())
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            };
+            return Some(
+                std::iter::once(importer)
+                    .chain(&route)
+                    .map(shown)
+                    .collect::<Vec<_>>()
+                    .join(" -> "),
+            );
+        }
+        let mut next = dependencies
+            .get(last)
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        next.sort_unstable();
+        for file in next {
+            if seen.insert(file.clone()) {
+                let mut longer = route.clone();
+                longer.push(file.clone());
+                pending.push(longer);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

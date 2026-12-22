@@ -3,7 +3,7 @@ interface TopologicalSortKahnInfo {
     order: usize[];
     processedVertexCount: usize;
     examinedEdgeCount: usize;
-    cycleDetected: bool;
+    cycleDetected: boolean;
     initialIndegrees: usize[];
     indegreeDecrementCount: usize;
     maxQueueSize: usize;

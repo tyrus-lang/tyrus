@@ -24,9 +24,9 @@ config.name = "web"; // [!code error]
 
 ```text
 error[E2542]: cannot assign to readonly property `name`
-at /src/main.tyr:18:1
+at /src/main.tyr:2:8
 config.name = "web";
-^^^^^^^^^^^^^^^^^^^^
+       ^^^^
 ```
 :::
 
@@ -40,9 +40,9 @@ config.endpoint.port = 9090; // [!code error]
 
 ```text
 error[E2541]: cannot assign to `port` through a readonly value
-at /src/main.tyr:18:1
+at /src/main.tyr:2:17
 config.endpoint.port = 9090;
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                ^^^^
 ```
 :::
 

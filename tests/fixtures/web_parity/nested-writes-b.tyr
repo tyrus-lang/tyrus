@@ -1,0 +1,10 @@
+function main(): void {
+    let m: i32[][] = [
+        [],
+        [1],
+    ];
+
+    m[0].push(5);
+    m[1].push(6);
+    print(m);
+}

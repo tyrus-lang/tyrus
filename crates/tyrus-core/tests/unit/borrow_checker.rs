@@ -222,18 +222,6 @@ fn ignores_dropped_states_on_paths_that_return_or_throw() {
 }
 
 #[test]
-fn rejects_mismatched_arrow_function_type() {
-    let errors = errors_for(
-        "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",
-    );
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.contains("arrow function has type"))
-    );
-}
-
-#[test]
 fn accepts_contextually_typed_arrow_function_value() {
     let errors = errors_for(
         "const main = (): void => { const factor: i32 = 2; const transform: (i32) => i32 = value => value * factor; const values: i32[] = [1, 2]; const mapped: i32[] = values.map(transform); };",

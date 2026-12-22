@@ -1,0 +1,23 @@
+enum E {
+    A(string),
+    B,
+}
+
+function main(): void {
+    const l = [
+        E.A("a".repeat(5)),
+        E.B,
+    ];
+
+    const r = l.filter((e) => {
+        match (e) {
+            E.A(t) => {
+                return true;
+            }
+            E.B => {
+                return false;
+            }
+        }
+    });
+    print(r.length);
+}

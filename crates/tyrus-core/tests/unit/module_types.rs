@@ -6,7 +6,7 @@ fn foreign(name: &str, exported: Option<&str>) -> ForeignType {
         module: "./shapes".to_string(),
         exported: exported.map(str::to_string),
         fields: None,
-        is_unit_enum: false,
+        enum_payloads: None,
     }
 }
 

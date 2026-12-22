@@ -6,47 +6,47 @@ interface SessionClaims {
 }
 
 // Password hashing
-match (await argon2.hash("my-password")) {
-    Ok(hash) => {
-        match (await argon2.verify(hash, "my-password")) {
-            Ok(valid) => { print(valid); } // true
-            Err(error) => { printError(error.code); } // ERR_CRYPTO_ARGON2_*
-        }
-        match (argon2.needsRehash(hash)) {
-            Ok(migrate) => { print(migrate); } // false
-            Err(error) => { printError(error.code); } // ERR_CRYPTO_ARGON2_INVALID_HASH
-        }
+async function checkPassword(password: string): Promise<void> {
+    const hash = await argon2.hash(password) onfail {
+        printError(hash.code); // ERR_CRYPTO_ARGON2_*
+        return;
+    };
+    const valid = await argon2.verify(hash, password) onfail {
+        printError(valid.code); // ERR_CRYPTO_ARGON2_*
+        return;
+    };
+    print(valid); // true
+    match (argon2.needsRehash(hash)) {
+        Ok(migrate) => { print(migrate); } // false
+        Err(error) => { printError(error.code); } // ERR_CRYPTO_ARGON2_INVALID_HASH
     }
-    Err(error) => { printError(error.code); } // ERR_CRYPTO_ARGON2_*
 }
 
 // JWT HMAC requires at least 32 bytes of secret material.
-try {
+function readSession(): void {
     const key: string = "0123456789abcdef0123456789abcdef";
-    const inputClaims: SessionClaims = { role: "reader" };
-    const signed: Result<string, CryptoError> = jwt.sign(inputClaims, key, { algorithm: "HS384", expiresIn: "1h", subject: "123" });
-    match (signed) {
-        Ok(token) => {
-            const verified: Result<SessionClaims, CryptoError> = jwt.verify<SessionClaims>(token, key, { algorithms: ["HS384"], subject: "123" });
-            match (verified) {
-                Ok(claims) => {
-                    print(claims.role); // reader
-                }
-                Err(error) => { printError(error.code); } // ERR_CRYPTO_*
-            }
-        }
+    const claims: SessionClaims = { role: "reader" };
+    const token = jwt.sign(claims, key, { algorithm: "HS384", expiresIn: "1h", subject: "123" }) onfail {
+        printError(token.code); // ERR_CRYPTO_*
+        return;
+    };
+    match (jwt.verify<SessionClaims>(token, key, { algorithms: ["HS384"], subject: "123" })) {
+        Ok(session) => { print(session.role); } // reader
         Err(error) => { printError(error.code); } // ERR_CRYPTO_*
     }
-} catch (error: Error) {
-    printError(error.message);
 }
 
 // Secure random
-const id: string = rand.uuidv7();
-try {
-    const bytes: u8[] = rand.randomBytes(32);
-    print(bytes.length);
-} catch (error: Error) {
-    printError(error.message);
+function randomKey(): void {
+    match (rand.randomBytes(32)) {
+        Ok(bytes) => { print(bytes.length); } // 32
+        Err(error) => { printError(error.code); } // ERR_CRYPTO_*
+    }
 }
+
+const main = async (): Promise<void> => {
+    await checkPassword("my-password");
+    readSession();
+    randomKey();
+};
 ```

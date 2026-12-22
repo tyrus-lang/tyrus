@@ -1,0 +1,25 @@
+interface P {
+    xs: i32[];
+    m: i32[][];
+}
+
+function main(): void {
+    let xs = [1, 2];
+    let i = 1;
+    xs[0]++;
+    xs[i]--;
+    ++xs[i];
+    print(xs);
+
+    let p: P = {
+        xs: [4],
+        m: [[1]],
+    };
+
+    p.xs[0]++;
+    p.m[0][0]++;
+    print(p.xs, p.m);
+    const old = xs[0]++;
+    print(old, xs[0]);
+    print(--xs[0]);
+}

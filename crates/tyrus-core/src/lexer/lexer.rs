@@ -2,6 +2,14 @@ use crate::ast::{DecimalLiteral, FloatLiteral, Type};
 use logos::Logos;
 use std::ops::Range;
 
+#[path = "jsx_regions/jsx_regions.rs"]
+mod jsx_regions;
+#[path = "templates/templates.rs"]
+mod templates;
+#[path = "token_text/token_text.rs"]
+mod token_text;
+pub(crate) use templates::interpolation_end;
+
 pub(crate) fn decode_string_content(source: &str) -> String {
     let mut decoded = String::new();
     let chars = source.chars().collect::<Vec<_>>();
@@ -133,8 +141,9 @@ fn decode_float(s: &str) -> Result<FloatLiteral, ()> {
         return Err(());
     }
     if !s.contains(['e', 'E']) {
-        let integer_digits = s.split('.').next().unwrap_or("").len();
-        if integer_digits > 15 {
+        // A whole part this long may not have an exact value.
+        let integer = s.split('.').next().unwrap_or("").trim_start_matches('0');
+        if integer.len() > 15 && format!("{:.0}", value.trunc()) != integer {
             return Err(());
         }
     }
@@ -567,10 +576,7 @@ pub enum Token {
     #[regex(r"'([^'\\]|\\.)*'", |lex| decode_quoted_string(lex.slice()))]
     StringLit(String),
 
-    #[regex(r"`([^`\\]|\\.)*`", |lex| {
-        let s = lex.slice();
-        s[1..s.len() - 1].to_string()
-    })]
+    #[token("`", templates::lex_template)]
     TemplateLit(String),
 
     RegexLit(RegexLiteral),
@@ -874,9 +880,13 @@ fn lex_spanned_controlled(
     let cancelled =
         || cancellation.is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire));
     let mut lexer = Token::lexer(source).spanned().peekable();
-    let mut tokens = Vec::new();
+    // Where the text the lexer is reading starts in `source`.
+    let mut base = 0;
+    let mut regions = jsx_regions::JsxRegions::default();
+    let mut tokens: Vec<(Token, Range<usize>)> = Vec::new();
     let mut cursor = 0;
     while let Some((result, range)) = lexer.next() {
+        let range = base + range.start..base + range.end;
         if cancelled() {
             return Err(LexControlError::Cancelled);
         }
@@ -903,27 +913,21 @@ fn lex_spanned_controlled(
                         };
                         tokens.push((token, range.start..end));
                         cursor = end;
-                        while lexer
-                            .peek()
-                            .is_some_and(|(_, next_range)| next_range.start < end)
-                        {
-                            lexer.next();
-                        }
+                        // What the literal holds is not code: a quote in it must not
+                        // open a string that runs past its end.
+                        base = end;
+                        lexer = Token::lexer(&source[base..]).spanned().peekable();
                         continue;
                     }
                     _ => {}
                 }
                 if matches!(token, Token::Slash)
-                    && can_start_regex_literal(tokens.last().map(|(token, _)| token))
+                    && can_start_regex_literal(&tokens)
                     && let Some((literal, end)) = scan_regex_literal(source, range.start)
                 {
                     tokens.push((Token::RegexLit(literal), range.start..end));
-                    while lexer
-                        .peek()
-                        .is_some_and(|(_, next_range)| next_range.start < end)
-                    {
-                        lexer.next();
-                    }
+                    base = end;
+                    lexer = Token::lexer(&source[base..]).spanned().peekable();
                     cursor = end;
                     continue;
                 }
@@ -941,7 +945,30 @@ fn lex_spanned_controlled(
                     .into());
                 }
                 cursor = range.end;
-                tokens.push((token, range));
+                let next = regions.follow(source, &tokens, &token, &range);
+                if matches!(next, jsx_regions::Next::Continue) {
+                    tokens.push((token, range));
+                    continue;
+                }
+                let ends_tag = matches!(next, jsx_regions::Next::EndTag);
+                cursor = range.start + 1;
+                tokens.push(if ends_tag {
+                    (Token::Gt, range.start..cursor)
+                } else {
+                    (token, range)
+                });
+                if matches!(regions.text_or_continue(), jsx_regions::Next::Text) {
+                    let end = jsx_regions::text_end(source, cursor);
+                    let text = &source[cursor..end];
+                    // A line break between children is layout; a space on one
+                    // line, as in `{first} {last}`, is text.
+                    if !text.trim().is_empty() || (!text.is_empty() && !text.contains('\n')) {
+                        tokens.push((Token::Unrecognized(text.to_string()), cursor..end));
+                    }
+                    cursor = end;
+                }
+                base = cursor;
+                lexer = Token::lexer(&source[base..]).spanned().peekable();
             }
             Err(()) => {
                 if source
@@ -968,11 +995,7 @@ fn lex_spanned_controlled(
                 }
                 let regex = match tokens.last().cloned() {
                     Some((Token::Slash, slash_range))
-                        if can_start_regex_literal(
-                            tokens
-                                .get(tokens.len().saturating_sub(2))
-                                .map(|(token, _)| token),
-                        ) =>
+                        if can_start_regex_literal(&tokens[..tokens.len() - 1]) =>
                     {
                         scan_regex_literal(source, slash_range.start)
                             .map(|(literal, end)| (literal, slash_range, end))
@@ -1010,7 +1033,7 @@ fn lex_spanned_controlled(
                     cursor = range.end;
                     while lexer
                         .peek()
-                        .is_some_and(|(_, next_range)| next_range.start < cursor)
+                        .is_some_and(|(_, next_range)| base + next_range.start < cursor)
                     {
                         lexer.next();
                     }
@@ -1018,12 +1041,8 @@ fn lex_spanned_controlled(
                 };
                 tokens.pop();
                 tokens.push((Token::RegexLit(literal), slash_range.start..end));
-                while lexer
-                    .peek()
-                    .is_some_and(|(_, next_range)| next_range.start < end)
-                {
-                    lexer.next();
-                }
+                base = end;
+                lexer = Token::lexer(&source[base..]).spanned().peekable();
                 cursor = end;
             }
         }
@@ -1045,9 +1064,12 @@ impl From<LexError> for LexControlError {
     }
 }
 
-fn can_start_regex_literal(previous: Option<&Token>) -> bool {
+fn can_start_regex_literal(tokens: &[(Token, Range<usize>)]) -> bool {
+    if ends_an_operand(tokens) {
+        return false;
+    }
     matches!(
-        previous,
+        tokens.last().map(|(token, _)| token),
         None | Some(
             Token::LParen
                 | Token::LBracket
@@ -1073,8 +1095,39 @@ fn can_start_regex_literal(previous: Option<&Token>) -> bool {
                 | Token::Caret
                 | Token::Ampersand
                 | Token::Tilde
+                | Token::EqEqEq
+                | Token::NotEqEq
+                | Token::In
+                | Token::Typeof
+                | Token::PipeOperator
+                | Token::Ellipsis
+                | Token::Semicolon
         )
     )
+}
+
+/// Whether the last token is the `!` or the `?` of `value!` and `load()?`, which
+/// is written against the operand it belongs to. A `/` after it divides.
+fn ends_an_operand(tokens: &[(Token, Range<usize>)]) -> bool {
+    let [
+        ..,
+        (operand, operand_range),
+        (Token::Bang | Token::Question, mark_range),
+    ] = tokens
+    else {
+        return false;
+    };
+    operand_range.end == mark_range.start
+        && matches!(
+            operand,
+            Token::Ident(_)
+                | Token::RParen
+                | Token::RBracket
+                | Token::Bang
+                | Token::Question
+                | Token::IntLit(_)
+                | Token::FloatLit(_)
+        )
 }
 
 fn scan_regex_literal(source: &str, start: usize) -> Option<(RegexLiteral, usize)> {

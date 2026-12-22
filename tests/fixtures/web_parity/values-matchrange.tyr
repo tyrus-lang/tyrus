@@ -1,0 +1,19 @@
+function main(): void {
+    const t = 1 < 2 <= 2;
+    print(t);
+    const l = loop {
+        break 42;
+    };
+    print(l);
+    const arr = [0; 3];
+    print(arr);
+
+    const b = [
+        ...arr,
+        1,
+    ];
+
+    print(b);
+    print(~5, 2 ** 10, 7 % -3);
+    print("é".charCodeAt(0), "aé".charAt(1), "abc".charAt(9));
+}

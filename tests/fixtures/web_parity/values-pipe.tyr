@@ -1,0 +1,12 @@
+function dbl(n: i32): i32 {
+    return n * 2;
+}
+
+function add(n: i32, m: i32): i32 {
+    return n + m;
+}
+
+function main(): void {
+    print(3 |> dbl);
+    print(3 |> add(%, 4));
+}

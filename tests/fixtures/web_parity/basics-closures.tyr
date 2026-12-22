@@ -1,0 +1,28 @@
+function counter(): () => i32 {
+    const n: i32 = 2;
+    return (): i32 => {
+        return n + 1;
+    };
+}
+
+function main(): void {
+    const c = counter();
+    c();
+    c();
+    print(c());
+    const d = counter();
+    print(d());
+
+    const fs: ((i32) => i32)[] = [
+        (x: i32): i32 => {
+            return x + 1;
+        },
+        (x: i32): i32 => {
+            return x * 10;
+        },
+    ];
+
+    for (const f of fs) {
+        print(f(4));
+    }
+}

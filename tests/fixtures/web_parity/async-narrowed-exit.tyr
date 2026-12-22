@@ -1,0 +1,23 @@
+const sleep = async (ms: i32): Promise<string> => {
+    return `${ms}` + "s";
+};
+
+const f = async (a?: i32, b?: string): Promise<string> => {
+    if (!a || !b) {
+        return "none";
+    }
+
+    await sleep(1);
+
+    if (a > 0 && b.length > 1) {
+        await sleep(1);
+        print(a + 1);
+    }
+
+    return `${a}${b}`;
+};
+
+async function main(): Promise<void> {
+    print(await f(1, "xy" + "z"));
+    print(await f(1));
+}

@@ -180,9 +180,7 @@ pub fn resolve_import_path_in_project(
             .resolve(root, source)?
             .ok_or_else(|| format!("import alias `{source}` is not defined in tyrus.json"));
     }
-    Err(format!(
-        "unsupported module `{source}`; use a relative path, an import alias, or a `tyrus:` module"
-    ))
+    Err(format!("unsupported module `{source}`"))
 }
 
 fn validate_import_alias(key: &str, destination: &str) -> Result<(), String> {
@@ -290,9 +288,13 @@ fn resolve_candidate_path(mut candidate: PathBuf, source: &str) -> Result<PathBu
             candidate.set_extension("tyr");
         }
     }
-    candidate
-        .canonicalize()
-        .map_err(|error| format!("could not resolve module `{source}`: {error}"))
+    candidate.canonicalize().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("could not find module `{source}`")
+        } else {
+            format!("could not resolve module `{source}`: {error}")
+        }
+    })
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -621,6 +623,20 @@ fn indented_json(value: &serde_json::Value, spaces: usize) -> String {
     let json = serde_json::to_string_pretty(value).unwrap();
     let indent = " ".repeat(spaces);
     json.replace('\n', &format!("\n{indent}"))
+}
+
+/// Whether `file` is code a browser runs. The tests of a web project run
+/// natively.
+#[must_use]
+pub fn is_web_module(file: &Path) -> bool {
+    let is_test = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".test.tyr"));
+    !is_test
+        && find_project_root(file)
+            .and_then(|root| load_project(&root).ok())
+            .is_some_and(|config| config.project.target.as_deref() == Some("web"))
 }
 
 pub fn is_entry_module(file: &Path) -> bool {

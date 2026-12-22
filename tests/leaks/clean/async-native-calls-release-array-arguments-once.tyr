@@ -1,0 +1,93 @@
+// `joinAll`, `race` and `connectWebSocket` read an array written in the call.
+// The call gave the array back and the statement that made it did so again, a
+// double free that corrupted the heap long after the call.
+
+import { HttpError, connectWebSocket } from "tyrus:http";
+import { joinAll, race, sleepAsync, spawn } from "tyrus:task";
+
+async function one(): Promise<string> {
+    await sleepAsync(1);
+    return "one".toUpperCase();
+}
+
+const batch = async (): Promise<void> => {
+    const a = spawn(async (): Promise<string> => {
+        return "x".repeat(20);
+    });
+    const r: string[] =
+        await joinAll([
+            a,
+            spawn(one),
+            spawn(async (): Promise<string> => {
+                return "z".repeat(3);
+            }),
+        ]);
+    print(r.join("-"));
+    const w: string = await race([
+        spawn(one),
+        spawn(async (): Promise<string> => {
+            await sleepAsync(80);
+            return "slow".toUpperCase();
+        }),
+    ]);
+    print(w);
+
+    const l: string[] = await joinAll([
+        spawn(one),
+        spawn(one),
+    ]);
+    print(l.length);
+    const all: string[] = await Promise.all([
+        one(),
+        one(),
+    ]);
+    print(all.join(","));
+    const name: string = "chat";
+    const s = await connectWebSocket(`ws://127.0.0.1:${1}/echo`, [
+        name,
+        `v${2}`,
+    ]);
+
+    match (s) {
+        Ok(v) => {
+            print("ok");
+        }
+        Err(e) => {
+            print(e.code);
+        }
+    }
+
+    const names: string[] = [
+        "a",
+        name.toUpperCase(),
+    ];
+
+    const s2 = await connectWebSocket("ws://127.0.0.1:1/echo", names);
+
+    match (s2) {
+        Ok(v) => {
+            print("ok");
+        }
+        Err(e) => {
+            print(e.code, names[1]);
+        }
+    }
+
+    let maybe: string[]?;
+    const s3 = await connectWebSocket("ws://127.0.0.1:1/echo", maybe);
+
+    match (s3) {
+        Ok(v) => {
+            print("ok");
+        }
+        Err(e) => {
+            print(e.code);
+        }
+    }
+
+    await sleepAsync(120);
+};
+
+async function main(): Promise<void> {
+    await batch();
+}

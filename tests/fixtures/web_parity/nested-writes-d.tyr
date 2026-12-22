@@ -1,0 +1,13 @@
+function main(): void {
+    let m = [
+        [1],
+        [2],
+    ];
+
+    m[0].push(5);
+    m[1].sort();
+    m[0].reverse();
+    print(m);
+    const last = m[0].pop();
+    print(last ?? 0, m);
+}

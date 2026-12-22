@@ -170,6 +170,16 @@ pub(crate) fn push_refined_diagnostic(
     {
         range = precise;
     }
+    if diagnostic.code == "E3325"
+        && diagnostic.subject.as_deref() == Some("void")
+        && let Some(written) = tokens.iter().find(|token| {
+            token.token == Token::TyVoid
+                && token.range.start >= range.start
+                && token.range.end <= range.end
+        })
+    {
+        range = written.range.clone();
+    }
     if diagnostic.code == "E0428"
         && message.contains("more than once")
         && let Some(subject) = &diagnostic.subject
@@ -206,7 +216,7 @@ pub(crate) fn push_refined_diagnostic(
         range = precise;
     }
     if diagnostic.code == "E3296"
-        && let Some(annotation) = locate_async_return_annotation_before(tokens, range.start)
+        && let Some(annotation) = locate_enclosing_async_return_annotation(tokens, range.start)
     {
         related.push(AnalysisRelatedInformation {
             range: annotation,
@@ -287,7 +297,7 @@ pub(crate) fn push_refined_diagnostic(
         {
             range = await_range;
         }
-        if let Some(annotation) = locate_async_return_annotation_before(tokens, range.start) {
+        if let Some(annotation) = locate_enclosing_async_return_annotation(tokens, range.start) {
             related.push(AnalysisRelatedInformation {
                 range: annotation,
                 message: "this async function is lowered as a resumable state machine".to_string(),
@@ -472,6 +482,12 @@ pub(crate) fn push_refined_diagnostic(
     }
     if help.is_empty() && !diagnostic.help.is_empty() {
         help.extend(diagnostic.help.iter().cloned());
+    }
+    if help.is_empty()
+        && diagnostic.code == "E0308"
+        && let Some(hint) = deferred_value_help(&message)
+    {
+        help.push(hint);
     }
     if help.is_empty()
         && let Some(hint) = common_help(diagnostic.code, diagnostic.subject.as_deref())

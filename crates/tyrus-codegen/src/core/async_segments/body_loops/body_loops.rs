@@ -197,6 +197,7 @@ impl<'ctx> Codegen<'ctx> {
             let _ = loop_body;
             if *first_in_body {
                 self.push_scope();
+                self.apply_condition_narrowing(cond, true);
             }
             self.push_loop_control(update, after);
             for statement in before {
@@ -293,6 +294,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             if *first_in_body {
                 self.push_scope();
+                self.apply_condition_narrowing(cond, true);
             }
             self.push_loop_control(condition, after);
             for statement in before {
@@ -465,6 +467,11 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     }
                     self.builder.position_at_end(loop_body);
+                    if let AsyncControlContext::While { condition, .. }
+                    | AsyncControlContext::For { condition, .. } = context
+                    {
+                        self.apply_condition_narrowing(condition, true);
+                    }
                     self.push_loop_control(loop_continue, loop_after);
                     let outer_before = match context {
                         AsyncControlContext::While { before, .. }

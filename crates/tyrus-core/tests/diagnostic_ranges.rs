@@ -9,6 +9,102 @@ const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
+            "E3206: an alias that only names itself again never ends",
+            r#"type Loop<T> = Loop<T[]>;
+
+const first = (value: i32): i32 => value;
+
+const second = (value: Loop<i32>): void => {
+    print(first(1));
+};
+"#,
+        ),
+        (
+            "E0599: only the unknown method is reported, not the callback it was given",
+            r#"const longest = (names: string[]): string => {
+    return names.maxBy(name => name.length) ?? "";
+};
+"#,
+        ),
+        (
+            "E0609: a field whose type depends on the variant names each type",
+            r#"interface Plain {
+    title: string;
+}
+
+interface Numbered {
+    title: i32;
+}
+
+const show = (value: Plain | Numbered): void => {
+    print(value.title);
+};
+"#,
+        ),
+        (
+            "E0308: a field that differs between the variants cannot be assigned",
+            r#"interface Circle {
+    kind: "circle";
+    size?: i32;
+}
+
+interface Square {
+    kind: "square";
+    size: i32;
+}
+
+const grow = (shape: &mut Circle | Square): void => {
+    shape.size = 2;
+    shape.kind = "square";
+};
+"#,
+        ),
+        (
+            "E0308: a loop may repeat what a condition around it settled",
+            r#"const shrink = (count: i32): i32? => {
+    if (count > 1) {
+        return count - 1;
+    }
+
+    return;
+};
+
+const main = (): void => {
+    let left: i32? = 3;
+
+    if (left) {
+        while (true) {
+            print(left);
+            left = shrink(left);
+        }
+    }
+};
+"#,
+        ),
+        (
+            "E0282: the parameter that nothing types, used after its declaration",
+            r#"const main = (): void => {
+    const show = (first: i32, value) => { print(first); print(value); };
+    show(1, 2);
+};
+"#,
+        ),
+        (
+            "E0412: a misspelled type is reported once, not at each value given to it",
+            r#"interface User {
+    name: strin;
+}
+
+const greet = (count: number): void => {};
+
+const main = (): void => {
+    const user: User = { name: "Ada" };
+    print(user.name);
+    greet(1);
+};
+"#,
+        ),
+        (
             "E3313: missing JSX accessible name and keyboard alternative",
             r#"const Search = () => (
     <>
@@ -367,6 +463,254 @@ const main = (): void => {
     match (command) {
         Command.Move(position) => { console.log(1); }
         Command.Quit => { console.log(0); }
+    }
+};
+"#,
+        ),
+        (
+            "E0412: an unknown type is reported once, at its name",
+            r#"const show = (count: i32, title: Title): Label => {
+    const text: string = "Title";
+    const parts: Part[] = [];
+    return parts;
+};
+
+const main = (): void => {
+    print("ok");
+};
+"#,
+        ),
+        (
+            "E0425: `Ok` outside the result of a function",
+            r#"const main = (): void => {
+    const value: Result<i32, string> = Ok(1);
+    print("ok");
+};
+"#,
+        ),
+        (
+            "E0369: comparing enums that hold values",
+            r#"enum Shape {
+    Circle(i32),
+    Dot,
+}
+
+const main = (): void => {
+    const shape = Shape.Dot;
+    print(shape === Shape.Dot);
+};
+"#,
+        ),
+        (
+            "E0310: iterating over objects without a type",
+            r#"const main = (): void => {
+    for (const point of [{ x: 1 }, { x: 2 }]) {
+        print(point.x);
+    }
+};
+"#,
+        ),
+        (
+            "E0436: writing to a field of a closure's copy",
+            r#"interface Counter {
+    value: i32;
+}
+
+const start = (): (() => void) => {
+    let counter: Counter = { value: 1 };
+    return () => {
+        counter.value = 2;
+    };
+};
+
+const main = (): void => {
+    start()();
+};
+"#,
+        ),
+        (
+            "E0382: borrowing a value that was moved",
+            r#"const count = (names: &string[]): usize => names.length;
+
+const main = (): void => {
+    const names: string[] = ["a"];
+    const total = names.length;
+    const kept = names;
+    print(kept, total, count(&names));
+};
+"#,
+        ),
+        (
+            "E0506: changing a collection that a reference still reads",
+            r#"const main = (): void => {
+    let names: string[] = ["a"];
+    const add = (): void => {
+        names.push("c");
+    };
+    print(names);
+    const first = &names;
+    names.push("b");
+    add();
+    print(first);
+};
+"#,
+        ),
+        (
+            "E0506: changing a collection from its own callback",
+            r#"interface Report {
+    names: string[];
+    total: i32;
+}
+
+const main = (): void => {
+    let report: Report = { names: ["a"], total: 0 };
+    const add = (): void => {
+        report.names.push("c");
+    };
+    report.names.forEach((name) => {
+        report.total += 1;
+        report.names.push(name);
+        add();
+    });
+};
+"#,
+        ),
+        (
+            "W0002: an arm that never runs",
+            r#"enum Shape {
+    Circle(i32),
+    Dot,
+}
+
+const main = (): void => {
+    const shape = Shape.Circle(1);
+    match (shape) {
+        Shape.Circle(radius) => { print(radius); }
+        Shape.Dot => { print("dot"); }
+        Shape.Circle(_) => { print("again"); }
+    }
+};
+"#,
+        ),
+        (
+            "E0368: a compound assignment to a map entry",
+            r#"const main = (): void => {
+    let counts: Map<string, i32> = {};
+    counts["a"] += 1;
+    print(counts.size);
+};
+"#,
+        ),
+        (
+            "errors inside the interpolations of a template",
+            r#"const main = (): void => {
+    const count = 2;
+    print(`total: ${count +} items`);
+};
+"#,
+        ),
+        (
+            "E0425: a pattern that names an unknown variant or enum",
+            r#"enum Shape {
+    Circle(i32),
+    Dot,
+}
+
+const main = (): void => {
+    const shape = Shape.Dot;
+    match (shape) {
+        Shape.Circle(radius) => { print(radius); }
+        Shape.Dot => { print("dot"); }
+        Shape.Square => { print("square"); }
+        Form.Dot => { print("form"); }
+    }
+};
+"#,
+        ),
+        (
+            "E0609 and E3292: object patterns over the payload of a variant",
+            r#"enum Event {
+    Moved({ count: i32 }),
+    Pair(i32, string),
+}
+
+const main = (): void => {
+    const event = Event.Pair(1, "a");
+    match (event) {
+        Event.Moved({ total }) => { print("moved"); }
+        Event.Pair({ first }) => { print("pair"); }
+    }
+};
+"#,
+        ),
+        (
+            "E0382: a text used after a kept closure captured it",
+            r#"const keep = (name: string): (() => string) => {
+    const read = (): string => name;
+    print(name);
+    return read;
+};
+const main = (): void => { print(keep("a")()); };
+"#,
+        ),
+        (
+            "parse: `readonly` written after `const`",
+            r#"const main = (): void => {
+    const readonly limit: i32 = 1;
+};
+"#,
+        ),
+        (
+            "parse: a model table that is not a literal",
+            r#"const table = 1;
+
+@model(table)
+interface User {
+    id: i64;
+}
+"#,
+        ),
+        (
+            "parse: two decorators that cannot repeat",
+            r#"@model("users")
+interface User {
+    @id
+    @id
+    id: i64;
+}
+"#,
+        ),
+        (
+            "parse: a field name that is a number",
+            r#"interface User {
+    1: string;
+}
+"#,
+        ),
+        (
+            "parse: a second default clause",
+            r#"const main = (): void => {
+    switch (1) {
+        default: { break; }
+        default: { break; }
+    }
+};
+"#,
+        ),
+        (
+            "E0609: reading a field of a value that may be absent",
+            r#"interface Inner {
+    text: string;
+}
+
+interface Outer {
+    inner?: Inner;
+}
+
+const main = (): void => {
+    let outer: Outer = {};
+    if (outer.inner) {
+        print(outer.inner.text);
     }
 };
 "#,

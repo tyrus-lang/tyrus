@@ -22,7 +22,7 @@ type Bad = Pick<User, "id" | "missing">; // [!code error]
 ```
 
 ```text
-error[utility-unknown-key]: `missing` is not a property of the type given to `Pick`
+error[E3212]: `missing` is not a property of the type given to `Pick`
 at /src/main.tyr:1:1
 interface User {
 ^

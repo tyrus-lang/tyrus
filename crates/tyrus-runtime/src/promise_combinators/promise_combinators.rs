@@ -596,7 +596,7 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
     unsafe {
-        if element_size == 0 || result_size == 0 {
+        if result_size == 0 {
             return crate::tyrus_promise_reject(TyrusString::literal(
                 "Promise.allSettled requires sized payloads",
             ));

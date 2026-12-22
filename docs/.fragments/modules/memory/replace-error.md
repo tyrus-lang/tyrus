@@ -20,5 +20,5 @@ at /src/main.tyr:6:50
     const oldText: string = replace(destination, source);
                                                  ^^^^^^ value moved here; borrow `source` instead if it must remain usable
 help: borrow `source` at the move site if it must remain usable later
-help: for example: `const oldText: &string = &source;`
+help: for example: `&source`
 ```

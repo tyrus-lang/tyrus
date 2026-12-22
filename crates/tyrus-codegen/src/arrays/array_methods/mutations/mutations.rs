@@ -17,12 +17,10 @@ impl<'ctx> Codegen<'ctx> {
             array_slot,
             element_size,
             owns_string_elements,
-            appends_owned_string_elements,
             ..
         } = receiver;
         match method {
             "push" | "unshift" => {
-                let owns_string_elements = appends_owned_string_elements;
                 let owns_elements = self.array_owns_elements(element);
                 let symbol = if owns_string_elements {
                     format!("tyrus_array_{method}_owned_string")

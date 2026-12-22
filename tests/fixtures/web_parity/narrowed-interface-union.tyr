@@ -1,0 +1,48 @@
+interface A {
+    kind: "a";
+    n: i32;
+}
+
+interface B {
+    kind: "b";
+    t: string;
+}
+
+interface C {
+    kind: "c";
+    t: string;
+}
+
+type U = A | B | C;
+
+const f = (v?: U): string => {
+    if (v && v.kind === "a") {
+        return `${v.n}`;
+    }
+
+    if (!v || v.kind === "a") {
+        return "no";
+    }
+
+    return v.t;
+};
+
+const g = (v: &U): string => {
+    if (v.kind === "a") {
+        return "ref";
+    }
+
+    return v.t;
+};
+
+const h = (v: U): string => {
+    return v.kind === "a" ? `${v.n}` : v.kind === "b" ? v.t + "b" : v.t;
+};
+
+function main(): void {
+    print(f({ kind: "a", n: 1 }), f({ kind: "c", t: "cc" }));
+    print(f());
+    const u: U = { kind: "b", t: "tt" };
+    print(g(&u), h(u), h({ kind: "a", n: 4 }));
+    print(u.kind);
+}

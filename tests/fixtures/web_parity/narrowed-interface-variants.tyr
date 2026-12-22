@@ -1,0 +1,76 @@
+interface A {
+    kind: "a";
+    n: i32;
+}
+
+interface B {
+    kind: "b";
+    t: string;
+}
+
+interface C {
+    kind: "c";
+    t: string;
+}
+
+type U = A | B | C;
+
+const mk = (i: i32): U => {
+    if (i === 0) {
+        return { kind: "a", n: 5 };
+    }
+
+    if (i === 1) {
+        return {
+            kind: "b",
+            t: "p" + "q",
+        };
+    }
+
+    return {
+        kind: "c",
+        t: "r" + "s",
+    };
+};
+
+const f = (v: U): string => {
+    if (v.kind !== "a" && v.t.length > 1) {
+        return v.t;
+    }
+
+    if (v.kind === "b" || v.kind === "c") {
+        return "short";
+    }
+
+    return `${v.n}`;
+};
+
+function main(): void {
+    for (let i = 0; i < 3; i++) {
+        print(f(mk(i)));
+        const u = mk(i);
+        print(u.kind === "a" ? "is a" : u.t);
+
+        if (!(u.kind === "a")) {
+            print(u.t);
+        }
+    }
+
+    const all = [
+        mk(0),
+        mk(1),
+        mk(2),
+    ];
+
+    for (const u of all) {
+        if (u.kind === "a") {
+            print(u.n);
+        } else {
+            print(u.t);
+        }
+    }
+
+    print(all.filter((u: U): boolean => {
+        return u.kind !== "a" && u.t === "pq";
+    }).length);
+}

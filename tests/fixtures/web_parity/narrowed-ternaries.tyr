@@ -1,0 +1,15 @@
+const f = (a: i32 | string): string => {
+    return typeof a === "string" ? a + "!" : `${a + 1}`;
+};
+
+const g = (a: i32 | string): i32 => {
+    return typeof a === "string" ? 0 : a;
+};
+
+const h = (a: i32 | string): boolean => {
+    return typeof a === "string" && a.length > 1;
+};
+
+function main(): void {
+    print(f(1), f("a" + "b"), g(4), g("x"), h("xy"), h(3));
+}

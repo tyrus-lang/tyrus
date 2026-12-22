@@ -1,0 +1,19 @@
+enum E {
+    A(string),
+    B,
+}
+
+function main(): void {
+    const [h, w] = [
+        E.A("h".repeat(3)),
+        E.B,
+    ];
+
+    match (h) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+}

@@ -130,12 +130,11 @@ fn run(name: &str, source: &str) -> String {
 /// refusal cannot be confused with a connection that failed on its own.
 const PROBE: &str = r#"
 const probe = async (label: string, url: string): Promise<void> => {
-    try {
-        const response = await fetch.get(url);
-        console.log(`${label}: reached ${response.status()}`);
-    } catch (error: HttpError) {
-        console.log(`${label}: ${error.code}`);
-    }
+    const response = await fetch.get(url) onfail {
+        console.log(`${label}: ${response.code}`);
+        return;
+    };
+    console.log(`${label}: reached ${response.status()}`);
 };
 "#;
 
@@ -269,19 +268,18 @@ import {{ createRouter, fetch, FetchPolicyOptions, HttpError, HttpRouter }} from
 const main = async (): Promise<void> => {{
     const app: HttpRouter = createRouter();
     app.fetchPolicy({{ allow: ["localhost"], denyPrivate: true }});
-    try {{
-        const response = await fetch.get("http://localhost:{port}/hello");
-        console.log(`exempt: ${{response.text()}}`);
-    }} catch (error: HttpError) {{
-        console.log(`exempt: ${{error.code}}`);
+    match (await fetch.get("http://localhost:{port}/hello")) {{
+        Ok(response) => {{
+            console.log(`exempt: ${{response.text()}}`);
+        }}
+        Err(error) => {{ console.log(`exempt: ${{error.code}}`); }}
     }}
-    try {{
-        // The same server, named by the address the exemption does not cover.
-        const other = await fetch.get("http://127.0.0.1:{port}/hello");
-        console.log(`literal: reached ${{other.status()}}`);
-    }} catch (error: HttpError) {{
-        console.log(`literal: ${{error.code}}`);
-    }}
+    // The same server, named by the address the exemption does not cover.
+    const other = await fetch.get("http://127.0.0.1:{port}/hello") onfail {{
+        console.log(`literal: ${{other.code}}`);
+        return;
+    }};
+    console.log(`literal: reached ${{other.status()}}`);
 }};
 "#
         ),

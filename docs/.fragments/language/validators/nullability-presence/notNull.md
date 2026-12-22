@@ -1,30 +1,19 @@
 ```tyrus
 interface Example {
     @notNull()
-    requiredField: string?;
+    nickName?: string;
 }
 
-const valid: Example = { requiredField: "hello" };
+function main(): void {
+    const valid: Example = { nickName: "Ada" };
+    print(valid.nickName ?? ""); // Ada
+
+    const invalid: Example = {};
+}
 ```
 
-::: danger error
-```tyrus
-const invalid: Example = { requiredField: null }; // [!code error]
-```
+The omitted field stops the program when the object is built:
 
 ```text
-error[unhandled-throw]: validation of field `requiredField` may throw `ValidationError`; catch it or add `throws ValidationError` to the enclosing function
-at /src/main.tyr:6:43
-const invalid: Example = { requiredField: null };
-                                          ^^^^
-error[validator-decorations-failed]: `@notNull()` failed for `requiredField`: value must not be null
-at /src/main.tyr:6:43
-const invalid: Example = { requiredField: null };
-                                          ^^^^
-error[E0308]: type mismatch for `requiredField`: expected `string?`, found `null`
-at /src/main.tyr:6:28
-const invalid: Example = { requiredField: null };
-                           ^^^^^^^^^^^^^
-help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
+uncaught exception: ValidationError: `@notNull()` failed for `nickName`: value must not be null
 ```
-:::

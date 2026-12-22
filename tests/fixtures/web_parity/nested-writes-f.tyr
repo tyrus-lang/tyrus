@@ -1,0 +1,16 @@
+function main(): void {
+    let m: string[][] = [["b", "a"]];
+    m[0].sort();
+    print(m);
+    m[0].fill("q");
+    print(m);
+    m[0].splice(0, 1, "k", "l");
+    print(m);
+    const p = m[0].pop();
+    print(p ?? "-", m);
+    m[0].reverse();
+    print(m);
+    m[0].unshift("u" + "v");
+    m[0].shift();
+    print(m);
+}

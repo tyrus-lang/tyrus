@@ -1,0 +1,13 @@
+const f = (a: i32): i32 => {
+    return a;
+};
+
+const pick = (f: () => i32): i32 => {
+    return f();
+};
+
+function main(): void {
+    print(pick(() => {
+        return 3;
+    }), f(2));
+}

@@ -13,6 +13,8 @@ pub struct ResolveDiag {
     pub subject: Option<String>,
 }
 
+const RECURSION_LIMIT: &str = "E3206";
+
 struct InterfaceDef {
     type_params: Vec<TypeParam>,
     extends: Vec<Type>,
@@ -238,13 +240,36 @@ impl GenericDefs {
     }
 
     pub fn resolve(&self, ty: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
-        self.resolve_depth(ty, diags, 0)
+        let reported = diags.len();
+        let resolved = self.resolve_depth(ty, diags, 0);
+        if diags[reported..]
+            .iter()
+            .any(|diag| diag.code == RECURSION_LIMIT)
+        {
+            // The limit is met deep inside types nobody wrote, once per branch:
+            // one report about the type that was asked for says all of it.
+            let subject = first_type_name(ty);
+            let mut position = 0;
+            diags.retain(|diag| {
+                position += 1;
+                position <= reported || diag.code != RECURSION_LIMIT
+            });
+            diags.push(ResolveDiag {
+                code: RECURSION_LIMIT,
+                message: match &subject {
+                    Some(name) => format!("type `{name}` never ends: it keeps naming itself"),
+                    None => "type resolution exceeded the recursion limit".to_string(),
+                },
+                subject,
+            });
+        }
+        resolved
     }
 
     fn resolve_depth(&self, ty: &Type, diags: &mut Vec<ResolveDiag>, depth: usize) -> Type {
         if depth > 64 {
             diags.push(ResolveDiag {
-                code: "E3206",
+                code: RECURSION_LIMIT,
                 message: "type resolution exceeded the recursion limit".to_string(),
                 subject: None,
             });
@@ -388,6 +413,12 @@ impl GenericDefs {
             "DeepPartial" => return self.deep_partial(&args, diags),
             "Require" => return self.require_fields(&args, diags),
             "AtLeastOne" => return self.at_least_one(&args, diags),
+            "PromiseSettledResult" => {
+                if !self.check_utility_arity(name, &args, 1, diags) {
+                    return Type::Unknown;
+                }
+                return crate::type_checker::promise_settled_result(args[0].clone());
+            }
             "HttpReply" if args.len() == 1 => {
                 return Type::Apply {
                     name: name.to_string(),
@@ -549,13 +580,16 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Result" if args.len() == 2 => {
-                if matches!(args[1], Type::Optional(_)) {
+                if let Type::Optional(error) = &args[1] {
                     diags.push(ResolveDiag {
                         code: "E3072",
-                        message: "`Result<T, E>` does not accept an optional error type; place absence in the success type, as in `Result<Optional<T, void>, E>`".to_string(),
+                        message: "`Result<T, E>` does not accept an optional error type; place absence in the success type, as in `Result<T?, E>`".to_string(),
                         subject: Some(name.to_string()),
                     });
-                    return Type::Unknown;
+                    return Type::Result {
+                        success: Box::new(args[0].clone()),
+                        error: error.clone(),
+                    };
                 }
                 return Type::Result {
                     success: Box::new(args[0].clone()),
@@ -758,65 +792,13 @@ impl GenericDefs {
         // `Readonly<T>` result is structural, but it can receive a `T` value
         // without a conversion, so it must preserve that exact ABI order.
         if matches!(modifier, Modifier::Readonly) {
-            self.readonly_storage_order(&mut fields);
+            crate::storage_layout::storage_order(&mut fields, &|name| {
+                self.interfaces
+                    .get(name)
+                    .map(|definition| definition.fields.as_slice())
+            });
         }
         Type::Object(fields)
-    }
-
-    fn readonly_storage_order(&self, fields: &mut [Field]) {
-        fields.sort_by_key(|field| {
-            let mut seen = HashSet::default();
-            let (align, size) = self.readonly_storage_weight(field, &mut seen);
-            std::cmp::Reverse((align, size))
-        });
-    }
-
-    fn readonly_storage_weight(&self, field: &Field, seen: &mut HashSet<String>) -> (u32, u32) {
-        if field.optional {
-            return (8, 8);
-        }
-        self.readonly_type_storage_weight(&field.ty, seen)
-    }
-
-    fn readonly_type_storage_weight(&self, ty: &Type, seen: &mut HashSet<String>) -> (u32, u32) {
-        match ty {
-            Type::Readonly(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
-                self.readonly_type_storage_weight(inner, seen)
-            }
-            Type::Bool | Type::I8 | Type::U8 => (1, 1),
-            Type::I16 | Type::U16 => (2, 2),
-            Type::I32 | Type::U32 | Type::F32 | Type::Char => (4, 4),
-            Type::I64 | Type::U64 | Type::F64 | Type::Isize | Type::Usize => (8, 8),
-            Type::I128 | Type::U128 | Type::F128 => (16, 16),
-            Type::Decimal => (16, 32),
-            Type::Array(_) => (8, 24),
-            Type::Str | Type::Regex => (8, 16),
-            Type::Tuple(elements) => elements.iter().fold((1, 0), |(align, size), element| {
-                let (element_align, element_size) =
-                    self.readonly_type_storage_weight(element, seen);
-                (align.max(element_align), size + element_size)
-            }),
-            Type::Object(fields) => fields.iter().fold((1, 0), |(align, size), field| {
-                let (field_align, field_size) = self.readonly_storage_weight(field, seen);
-                (align.max(field_align), size + field_size)
-            }),
-            Type::Named(name) => {
-                if !seen.insert(name.clone()) {
-                    return (8, 8);
-                }
-                self.interfaces.get(name).map_or((8, 8), |definition| {
-                    definition
-                        .fields
-                        .iter()
-                        .fold((1, 0), |(align, size), field| {
-                            let (field_align, field_size) =
-                                self.readonly_storage_weight(field, seen);
-                            (align.max(field_align), size + field_size)
-                        })
-                })
-            }
-            _ => (8, 8),
-        }
     }
 
     fn deeply_readonly(ty: Type) -> Type {
@@ -1143,7 +1125,7 @@ impl GenericDefs {
         diags.push(ResolveDiag {
             code: "E3211",
             message: format!("`{name}` requires an object type, found `{arg}`"),
-            subject: None,
+            subject: Some(name.to_string()),
         });
         Type::Unknown
     }
@@ -1330,7 +1312,7 @@ impl GenericDefs {
             diags.push(ResolveDiag {
                 code: "E3207",
                 message: format!("`keyof` requires an object type, found `{inner}`"),
-                subject: None,
+                subject: Some("keyof".to_string()),
             });
             return Type::Never;
         };
@@ -2191,6 +2173,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             expr,
             arms,
             default,
+            ..
         } => {
             normalize_expr(expr, defs, diags);
             for arm in arms {
@@ -2408,3 +2391,34 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
 #[cfg(test)]
 #[path = "tests/tests.rs"]
 mod tests;
+
+/// The name of the first type with arguments inside `ty`, or its first name.
+fn first_type_name(ty: &Type) -> Option<String> {
+    fn find(ty: &Type, applied: bool) -> Option<String> {
+        match ty {
+            Type::Apply { name, .. } => Some(name.clone()),
+            Type::Named(name) if !applied => Some(name.clone()),
+            Type::Array(inner)
+            | Type::Readonly(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::Optional(inner)
+            | Type::Set(inner)
+            | Type::KeyOf(inner) => find(inner, applied),
+            Type::Tuple(types) | Type::Union(types) => {
+                types.iter().find_map(|inner| find(inner, applied))
+            }
+            Type::Result { success, error } => {
+                find(success, applied).or_else(|| find(error, applied))
+            }
+            Type::Map(key, value) => find(key, applied).or_else(|| find(value, applied)),
+            Type::Function { params, ret } => params
+                .iter()
+                .chain(std::iter::once(ret.as_ref()))
+                .find_map(|inner| find(inner, applied)),
+            Type::Object(fields) => fields.iter().find_map(|field| find(&field.ty, applied)),
+            _ => None,
+        }
+    }
+    find(ty, true).or_else(|| find(ty, false))
+}

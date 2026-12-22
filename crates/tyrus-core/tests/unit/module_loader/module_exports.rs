@@ -282,7 +282,7 @@ fn export_star_forwards_named_exports_but_never_the_default() {
     assert!(load_program(&root.join("named.tyr"), None).is_ok());
     let error = load_program(&root.join("defaulted.tyr"), None).unwrap_err();
     assert!(
-        error.contains("does not export `default`"),
+        error.contains("has no default export"),
         "`export *` must not forward the default, got: {error}"
     );
     fs::remove_dir_all(root).unwrap();

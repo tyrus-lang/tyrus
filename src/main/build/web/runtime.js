@@ -47,6 +47,18 @@ function createOwner(parent = currentOwner) {
     return owner;
 }
 
+/**
+ * The owner of the component an element belongs to. A component kept by a list
+ * replaces the owner of its output on every render, and what one of its event
+ * handlers starts has to outlive that.
+ */
+function componentOwnerOf(owner) {
+    for (let current = owner; current; current = current.parent) {
+        if (current.component && !current.component.disposed) return current.component;
+    }
+    return owner;
+}
+
 function disposeOwner(owner) {
     if (!owner || owner.disposed) return;
     owner.disposed = true;
@@ -143,7 +155,8 @@ function setOwnedDomHandler(target, eventName, handler, owner, boundary, suspens
     if (!record) {
         record = { handler, owner, boundary, suspense, listener: null };
         record.listener = function (...args) {
-            return runWithOwner(record.owner, record.boundary, record.suspense, () => {
+            if (record.owner && record.owner.disposed) return;
+            return runWithOwner(componentOwnerOf(record.owner), record.boundary, record.suspense, () => {
                 try {
                     const result = record.handler.apply(this, args);
                     if (result && typeof result.then === "function") {
@@ -224,6 +237,12 @@ function restoreDomFocus(container, snapshot) {
     }
 }
 
+function setDomClass(dom, value, isSvg) {
+    const text = String(value ?? "");
+    if (isSvg) dom.setAttribute("class", text);
+    else dom.className = text;
+}
+
 function patchKeyedDomNode(previous, nextNode, owner) {
     if (!previous || !nextNode || previous.nodeType !== nextNode.nodeType) return nextNode;
     if (previous.nodeType === 3) {
@@ -234,7 +253,9 @@ function patchKeyedDomNode(previous, nextNode, owner) {
         || __tyrus_dom_unpatchable.has(previous) || __tyrus_dom_unpatchable.has(nextNode)) return nextNode;
 
     transferOwnedDomHandlers(nextNode, previous, owner);
-    previous.className = nextNode.className;
+    // The class of an SVG element is read only here; it travels with the
+    // attributes below.
+    if (typeof previous.className !== "object") previous.className = nextNode.className;
     if (previous.style && nextNode.style) {
         previous.style.cssText = nextNode.style.cssText;
         if (!nextNode.style.cssText) Object.assign(previous.style, nextNode.style);
@@ -286,15 +307,13 @@ function renderRetainedNestedComponent(vnode, namespace) {
         instance = {
             tag: vnode.tag,
             owner,
-            slot: document.createElement("span"),
+            slot: slotElement("tyrus-component-slot", namespace),
             state: { signals: [], signalCursor: 0, signalCount: null, owner, hasRendered: false },
             props: vnode.props || {},
             childrenProps: vnode.children || [],
             children: new Map(),
             bump,
         };
-        instance.slot.className = "tyrus-component-slot";
-        instance.slot.style.display = "contents";
         __tyrus_dom_unpatchable.add(instance.slot);
         const parentEffect = currentEffect;
         const previousNestedContext = currentNestedComponentContext;
@@ -309,6 +328,7 @@ function renderRetainedNestedComponent(vnode, namespace) {
                 const nestedChildren = new Map();
                 const nestedContext = { previous: instance.children, next: nestedChildren, cursor: 0 };
                 const outputOwner = createOwner(currentOwner);
+                outputOwner.component = instance.owner;
                 instance.state.signalCursor = 0;
                 instance.state.renderComputation = currentEffect;
                 currentOwner = outputOwner;
@@ -2546,6 +2566,67 @@ export function formatDateTime(epochMs, locale, dateStyle) {
     } catch (e) {
         return new Date(val).toISOString();
     }
+}
+
+export function formatDate(epochMs, locale, dateStyle) {
+    const val = Number(epochMs) || 0;
+    try {
+        const loc = locale ? String(locale) : undefined;
+        const style = (dateStyle && String(dateStyle)) || "medium";
+        return new Intl.DateTimeFormat(loc, { dateStyle: style }).format(new Date(val));
+    } catch (e) {
+        return new Date(val).toISOString().slice(0, 10);
+    }
+}
+
+export function currentDate() {
+    const now = new Date();
+    const pad = (value, width) => String(value).padStart(width, "0");
+    return {
+        year: now.getFullYear(),
+        month: now.getMonth() + 1,
+        day: now.getDate(),
+        weekday: now.getDay() || 7,
+        hour: now.getHours(),
+        minute: now.getMinutes(),
+        second: now.getSeconds(),
+        isoDate: `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1, 2)}-${pad(now.getDate(), 2)}`,
+        epochMs: now.getTime(),
+    };
+}
+
+export function queryElement(selector) {
+    if (typeof document === "undefined") return undefined;
+    try {
+        return document.querySelector(String(selector)) ?? undefined;
+    } catch (_) {
+        return undefined;
+    }
+}
+
+function __tyrusReadFile(file, method) {
+    if (typeof FileReader === "undefined") {
+        return Promise.resolve(__tyrusWebErr({ code: "ERR_WEB_FILE_READ_UNSUPPORTED", message: "Reading files is not supported by this browser." }));
+    }
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        const fail = (error) => resolve(__tyrusWebErr({ code: "ERR_WEB_FILE_READ_FAILED", message: __tyrusWebErrorMessage(error) }));
+        reader.onload = () => resolve(__tyrusWebOk(String(reader.result ?? "")));
+        reader.onerror = () => fail(reader.error);
+        try {
+            reader[method](file);
+        } catch (error) {
+            fail(error);
+        }
+    });
+}
+
+export function readFileAsText(file) {
+    return __tyrusReadFile(file, "readAsText");
+}
+
+export function readFileAsDataUrl(file) {
+    return __tyrusReadFile(file, "readAsDataURL");
 }
 
 export function formatRelativeTime(value, unit, locale) {
@@ -7379,7 +7460,7 @@ export function renderToString(vnode) {
     if (vnode.tag === For || vnode.__isFor) {
         const eachProp = vnode.props ? vnode.props.each : [];
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
-        const renderItem = typeof vnode.children[0] === "function" ? vnode.children[0] : null;
+        const renderItem = rowRenderer(vnode);
         const raw = typeof eachProp === "function" ? eachProp() : eachProp;
         const items = Array.isArray(raw) ? raw : [];
         if (items.length === 0) {
@@ -7402,7 +7483,7 @@ export function renderToString(vnode) {
         }
         const window = calculateVirtualWindow(items.length, itemHeight, height, 0, overscan);
         if (items.length * itemHeight > 2147483647) throw new Error("VirtualFor total content height exceeds the supported pixel range");
-        const renderItem = typeof vnode.children?.[0] === "function" ? vnode.children[0] : null;
+        const renderItem = rowRenderer(vnode);
         if (!renderItem) throw new Error("VirtualFor requires a render function child");
         if (items.length === 0) return props.fallback === undefined ? "" : renderToString(props.fallback);
         const visible = items.slice(window.startIndex, window.endIndex);
@@ -7425,6 +7506,10 @@ export function renderToString(vnode) {
             }
         }
         return fallbackProp !== undefined && fallbackProp !== null ? renderToString(fallbackProp) : "";
+    }
+    if (vnode.tag === Match || vnode.__isMatch) {
+        // A Match only means something to the Switch that reads it.
+        return "";
     }
     if (vnode.tag === ErrorBoundary || vnode.__isErrorBoundary) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -7524,7 +7609,7 @@ async function __tyrusWebRequestJson(method, url, body, signal, codePrefix) {
     let serialized;
     if (method !== "GET" && method !== "DELETE") {
         try {
-            serialized = JSON.stringify(body);
+            serialized = JSON.stringify(body, __tyrus_js_json_value);
             if (typeof serialized !== "string") {
                 return __tyrusWebErr({ code: `ERR_WEB_${codePrefix}_SERIALIZE`, message: "The request body is not JSON-serializable." });
             }
@@ -7586,6 +7671,40 @@ export function rawHtml(html) {
     };
 }
 
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const SVG_TEXT_TAGS = new Set(["text", "tspan", "textPath"]);
+
+/** An element that takes no part in the layout and holds what can change. A
+ * browser draws nothing of an HTML element inside a drawing, so there it is one
+ * of the drawing. */
+function slotElement(className, namespace) {
+    let slot;
+    if (namespace === null) {
+        slot = document.createElement("span");
+        slot.style.display = "contents";
+    } else {
+        slot = document.createElementNS(SVG_NAMESPACE, namespace === "svg-text" ? "tspan" : "g");
+    }
+    if (className) setDomClass(slot, className, namespace !== null);
+    return slot;
+}
+
+/** The function a list calls for each of its rows. */
+function rowRenderer(vnode) {
+    const child = vnode.children?.[0];
+    if (typeof child !== "function") return null;
+    return child.__tyrusLive ? child() : child;
+}
+
+/** A value written between tags. Where a component runs once, it is read again
+ * whenever a signal it depends on changes; a component that runs again on every
+ * change reads it on the spot. */
+export function __tyrus_live(read) {
+    if (currentComponentState) return read();
+    read.__tyrusLive = true;
+    return read;
+}
+
 export function render(vnode, namespace = null) {
     if (vnode === null || vnode === undefined || vnode === false) {
         return document.createTextNode("");
@@ -7598,12 +7717,11 @@ export function render(vnode, namespace = null) {
         return frag;
     }
     if (typeof vnode === "function") {
-        const container = document.createElement("span");
-        container.className = "tyrus-reactive-slot";
-        container.style.display = "contents";
+        const container = slotElement("tyrus-reactive-slot", namespace);
         __tyrus_dom_unpatchable.add(container);
+        let reads = 0;
         let renderGeneration = 0;
-        effect(() => {
+        const dispose = effect(() => {
             const generation = ++renderGeneration;
             const previousBoundary = currentErrorBoundary;
             if (typeof vnode.__tyrusErrorBoundary === "function") {
@@ -7611,15 +7729,14 @@ export function render(vnode, namespace = null) {
             }
             try {
                 const next = vnode();
-                if (next && next.__isVNode) {
-                    const nextDom = render(next);
+                reads = currentEffect.dependencies.size;
+                if (typeof next === "function" || (next && next.__isVNode)) {
+                    const nextDom = render(next, namespace);
                     if (generation === renderGeneration) container.replaceChildren(nextDom);
                 } else if (Array.isArray(next)) {
-                    const listContainer = document.createElement("span");
-                    listContainer.className = "tyrus-list-slot";
-                    listContainer.style.display = "contents";
+                    const listContainer = slotElement("tyrus-list-slot", namespace);
                     for (const item of next) {
-                        listContainer.appendChild(render(item));
+                        listContainer.appendChild(render(item, namespace));
                     }
                     if (generation === renderGeneration) container.replaceChildren(listContainer);
                 } else {
@@ -7631,6 +7748,12 @@ export function render(vnode, namespace = null) {
                 currentErrorBoundary = previousBoundary;
             }
         });
+        if (vnode.__tyrusLive && reads === 0) {
+            // Nothing it read can change, so its content needs no slot.
+            const content = document.createDocumentFragment();
+            content.append(...container.childNodes);
+            return content;
+        }
         return container;
     }
     if (typeof vnode !== "object" || !vnode.__isVNode) {
@@ -7651,17 +7774,15 @@ export function render(vnode, namespace = null) {
                 return childrenList.length === 1 ? childrenList[0] : childrenList;
             }
             return fallbackProp !== undefined ? fallbackProp : null;
-        });
+        }, namespace);
     }
     if (vnode.tag === For || vnode.__isFor) {
         const listProps = vnode.props || {};
         const fallbackProp = listProps.fallback;
         const keyBy = listProps.keyBy;
-        const renderItem = typeof vnode.children[0] === "function" ? vnode.children[0] : null;
+        const renderItem = rowRenderer(vnode);
         const listOwner = createOwner(currentOwner);
-        const wrapper = document.createElement("span");
-        wrapper.className = "tyrus-list-slot";
-        wrapper.style.display = "contents";
+        const wrapper = slotElement("tyrus-list-slot", namespace);
         let records = new Map();
         let fallbackOwner = null;
         let isEmpty = null;
@@ -7753,6 +7874,7 @@ export function render(vnode, namespace = null) {
                             version();
                             if (component.outputOwner) disposeOwner(component.outputOwner);
                             const outputOwner = createOwner(componentOwner);
+                            outputOwner.component = componentOwner;
                             component.outputOwner = outputOwner;
                             const previousOwner = currentOwner;
                             const previousEffect = currentEffect;
@@ -7776,7 +7898,7 @@ export function render(vnode, namespace = null) {
                                 currentNestedComponentContext = nestedContext;
                                 let renderedSuccessfully = false;
                                 try {
-                                    const nextDom = render(componentVNode);
+                                    const nextDom = render(componentVNode, namespace);
                                     patchKeyedComponentDom(record.slot, nextDom, outputOwner);
                                     renderedItem = record.slot.firstChild;
                                     for (const [childIndex, child] of nestedContext.previous) {
@@ -7803,7 +7925,7 @@ export function render(vnode, namespace = null) {
                         currentOwner = ownerBeforeComponent;
                     }
                 } else {
-                    renderedItem = render(itemVNode);
+                    renderedItem = render(itemVNode, namespace);
                 }
                 if (!component) record.slot.replaceChildren(renderedItem);
                 record.item = item;
@@ -7850,7 +7972,7 @@ export function render(vnode, namespace = null) {
                     currentEffect = null;
                     try {
                         const fallback = fallbackProp !== undefined ? fallbackProp : null;
-                        wrapper.replaceChildren(render(fallback));
+                        wrapper.replaceChildren(render(fallback, namespace));
                     } finally {
                         currentOwner = prevOwner;
                         currentEffect = prevEffect;
@@ -7871,8 +7993,7 @@ export function render(vnode, namespace = null) {
                 const item = items[index];
                 let record = records.get(key);
                 if (!record) {
-                    const slot = document.createElement("span");
-                    slot.style.display = "contents";
+                    const slot = slotElement("", namespace);
                     record = { key, item, index, slot, owner: createOwner(listOwner), renderOwner: null, component: null };
                     try {
                         renderRecord(record, item, index);
@@ -7911,7 +8032,7 @@ export function render(vnode, namespace = null) {
         const overscan = props.overscan === undefined ? 3 : Number(props.overscan);
         const keyBy = props.keyBy;
         const fallback = props.fallback;
-        const renderItem = typeof vnode.children?.[0] === "function" ? vnode.children[0] : null;
+        const renderItem = rowRenderer(vnode);
         if (!Number.isSafeInteger(itemHeight) || itemHeight <= 0 || itemHeight > 2147483647 || !Number.isSafeInteger(height) || height <= 0 || height > 2147483647 || !Number.isSafeInteger(overscan) || overscan < 0 || overscan > 1000) {
             throw new Error("VirtualFor requires positive integer itemHeight and height, and an integer overscan from 0 to 1000");
         }
@@ -7995,7 +8116,12 @@ export function render(vnode, namespace = null) {
                 }
             }
             return fallbackProp !== undefined ? fallbackProp : null;
-        });
+        }, namespace);
+    }
+    if (vnode.tag === Match || vnode.__isMatch) {
+        // Rendering a Match on its own would call Match again and recurse
+        // until the stack runs out; only the Switch that reads it renders it.
+        return document.createTextNode("");
     }
     if (vnode.tag === ErrorBoundary || vnode.__isErrorBoundary) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -8009,10 +8135,10 @@ export function render(vnode, namespace = null) {
                     try {
                         return fallbackProp(err, () => setError(null));
                     } catch (e2) {
-                        return document.createTextNode(String(err));
+                        return String(err);
                     }
                 }
-                return fallbackProp !== undefined ? fallbackProp : document.createTextNode(String(err));
+                return fallbackProp !== undefined ? fallbackProp : String(err);
             }
             const prevBoundary = currentErrorBoundary;
             currentErrorBoundary = boundary;
@@ -8026,7 +8152,7 @@ export function render(vnode, namespace = null) {
             }
         };
         boundaryRender.__tyrusErrorBoundary = boundary;
-        return render(boundaryRender);
+        return render(boundaryRender, namespace);
     }
     if (vnode.tag === Suspense || vnode.__isSuspense) {
         const fallbackProp = vnode.props ? vnode.props.fallback : null;
@@ -8048,12 +8174,8 @@ export function render(vnode, namespace = null) {
             }
         };
 
-        const wrapper = document.createElement("span");
-        wrapper.className = "tyrus-suspense-slot";
-        wrapper.style.display = "contents";
-        const contentContainer = document.createElement("span");
-        contentContainer.className = "tyrus-suspense-content";
-        contentContainer.style.display = "contents";
+        const wrapper = slotElement("tyrus-suspense-slot", namespace);
+        const contentContainer = slotElement("tyrus-suspense-content", namespace);
         const prevSuspense = currentSuspense;
         currentSuspense = suspenseCtx;
         let disposeContent = () => {};
@@ -8061,7 +8183,7 @@ export function render(vnode, namespace = null) {
             const rawChildren = childrenList.length === 1 ? childrenList[0] : childrenList;
             createRoot((dispose) => {
                 disposeContent = dispose;
-                contentContainer.appendChild(render(rawChildren));
+                contentContainer.appendChild(render(rawChildren, namespace));
             });
         } finally {
             currentSuspense = prevSuspense;
@@ -8088,14 +8210,12 @@ export function render(vnode, namespace = null) {
             if (pendingCount() > 0) {
                 if (visibleKind === "fallback") return;
                 if (visibleKind === "content") wrapper.replaceChildren();
-                fallbackContainer = document.createElement("span");
-                fallbackContainer.className = "tyrus-suspense-fallback";
-                fallbackContainer.style.display = "contents";
+                fallbackContainer = slotElement("tyrus-suspense-fallback", namespace);
                 const fallbackNode = typeof fallbackProp === "function" ? fallbackProp() : fallbackProp;
                 if (fallbackNode !== undefined && fallbackNode !== null) {
                     createRoot((dispose) => {
                         disposeFallback = dispose;
-                        fallbackContainer.appendChild(render(fallbackNode));
+                        fallbackContainer.appendChild(render(fallbackNode, namespace));
                     });
                 }
                 wrapper.replaceChildren(fallbackContainer);
@@ -8158,13 +8278,14 @@ export function render(vnode, namespace = null) {
                 };
             }
             return null;
-        });
+        }, namespace);
     }
     if (typeof vnode.tag === "function") {
         if (currentNestedComponentContext && currentComponentState) {
             return renderRetainedNestedComponent(vnode, namespace);
         }
         const componentOwner = createOwner(currentOwner);
+        componentOwner.component = componentOwner;
         const prevOwner = currentOwner;
         const prev = currentEffect;
         const prevRouteOutlet = __tyrus_current_route_outlet;
@@ -8190,9 +8311,9 @@ export function render(vnode, namespace = null) {
         }
     }
     const tag = vnode.tag || "div";
-    const isSvg = namespace === "http://www.w3.org/2000/svg" || tag === "svg";
+    const isSvg = namespace !== null || tag === "svg";
     const dom = isSvg
-        ? document.createElementNS("http://www.w3.org/2000/svg", tag)
+        ? document.createElementNS(SVG_NAMESPACE, tag)
         : document.createElement(tag);
     for (const [key, value] of Object.entries(vnode.props)) {
         if (key === "ref" && typeof value === "function") {
@@ -8241,7 +8362,7 @@ export function render(vnode, namespace = null) {
                         dom.classList.toggle(cls, Boolean(enabled));
                     }
                 } else if (key === "class" || key === "className") {
-                    dom.className = val ?? "";
+                    setDomClass(dom, val, isSvg);
                 } else if (key === "style" && typeof val === "object") {
                     Object.assign(dom.style, val);
                 } else if (key === "value") {
@@ -8267,8 +8388,7 @@ export function render(vnode, namespace = null) {
                 dom.classList.toggle(cls, Boolean(enabled));
             }
         } else if (key === "class" || key === "className") {
-            if (isSvg) dom.setAttribute("class", value);
-            else dom.className = value;
+            setDomClass(dom, value, isSvg);
         } else if (key === "style" && typeof value === "object") {
             Object.assign(dom.style, value);
         } else if (key === "value") {
@@ -8283,8 +8403,12 @@ export function render(vnode, namespace = null) {
             dom.setAttribute(key, String(value));
         }
     }
+    let childNamespace = null;
+    if (isSvg && tag !== "foreignObject") {
+        childNamespace = SVG_TEXT_TAGS.has(tag) ? "svg-text" : "svg";
+    }
     for (const child of vnode.children) {
-        dom.appendChild(render(child, isSvg && tag !== "foreignObject" ? "http://www.w3.org/2000/svg" : null));
+        dom.appendChild(render(child, childNamespace));
     }
     return dom;
 }
@@ -9074,6 +9198,11 @@ export const __tyrus_web_crypto_digest = cryptoDigest;
 export const __tyrus_web_crypto_random_bytes = cryptoRandomBytes;
 export const __tyrus_web_format_number = formatNumber;
 export const __tyrus_web_format_date_time = formatDateTime;
+export const __tyrus_web_format_date = formatDate;
+export const __tyrus_web_current_date = currentDate;
+export const __tyrus_web_query_element = queryElement;
+export const __tyrus_web_read_file_as_text = readFileAsText;
+export const __tyrus_web_read_file_as_data_url = readFileAsDataUrl;
 export const __tyrus_web_format_relative_time = formatRelativeTime;
 export const __tyrus_web_get_device_pixel_ratio = getDevicePixelRatio;
 export const __tyrus_web_is_touch_device = isTouchDevice;

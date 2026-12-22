@@ -1,0 +1,128 @@
+interface Row {
+    cells: i32[];
+    name: string;
+}
+
+interface Grid {
+    rows: Row[];
+}
+
+interface Pair {
+    pair: [i32, string];
+}
+
+interface Store {
+    items: i32[];
+    count: i32;
+}
+
+function grow(store: &mut Store): i32 {
+    for (let index = 0; index < 100; index += 1) {
+        store.items.push(index);
+    }
+
+    return 42;
+}
+
+function later(): Promise<string> {
+    return Promise.resolve("later");
+}
+
+async function assignAfterAwait(): Promise<void> {
+    let row: Row = {
+        cells: [1],
+        name: "a",
+    };
+
+    let names: string[] = ["a", "b"];
+    names[0] = await later();
+    names[1] += "c";
+    row.cells[0] += 3;
+    print(names, row.cells, row.name);
+}
+
+function appendTo(row: &mut Row, values: &mut i32[]): void {
+    row.name += "c";
+    values[0] += 3;
+}
+
+function settledOnce(): void {
+    let numbers: i32[] = [1, 2];
+    let calls: i32 = 0;
+    const next = (): i32 => {
+        calls += 1;
+        return 0;
+    };
+    numbers[next()] += 1;
+    print(numbers, calls);
+}
+
+async function main(): Promise<void> {
+    let numbers: i32[] = [1, 2, 3];
+    numbers[0] += 10;
+    numbers[1] *= 5;
+    numbers[2] -= 1;
+    print(numbers);
+
+    let texts: string[] = ["a", "b"];
+    texts[0] += "x";
+    texts[1] = texts[0] + "y";
+    texts[1] += texts[0];
+    print(texts);
+
+    let flags: boolean[] = [true, false];
+    flags[0] &&= false;
+    flags[1] ||= true;
+    print(flags);
+
+    let grid: Grid = { rows: [
+        {
+            cells: [1, 2],
+            name: "a",
+        },
+        {
+            cells: [3],
+            name: "b",
+        },
+    ] };
+    grid.rows[0].cells[1] = 9;
+    grid.rows[1].cells[0] += 4;
+    grid.rows[1].name += "!";
+    grid.rows[0] = {
+        cells: [7],
+        name: "new",
+    };
+    print(grid.rows[0].cells, grid.rows[0].name, grid.rows[1].cells, grid.rows[1].name);
+
+    let counts: Map<string, i32> = { };
+    counts["a"] = 1;
+    counts["a"] = (counts["a"] ?? 0) + 1;
+    print(counts["a"] ?? 0);
+    settledOnce();
+
+    let holder: Pair = { pair: [1, "a"] };
+    holder.pair[0] += 2;
+    holder.pair[1] = "zz";
+    print(holder.pair[0], holder.pair[1]);
+
+    let row: Row = {
+        cells: [],
+        name: "a",
+    };
+
+    let values: i32[] = [1];
+    appendTo(&mut row, &mut values);
+    print(row.name, values);
+
+    let store: Store = {
+        items: [1],
+        count: 0,
+    };
+
+    store.items[0] = grow(&mut store);
+    store.count = grow(&mut store);
+    print(store.items[0], store.items.length, store.count);
+    print(grow(&mut store), store.items.length);
+
+    await assignAfterAwait();
+}

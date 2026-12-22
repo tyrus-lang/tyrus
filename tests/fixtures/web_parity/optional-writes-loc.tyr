@@ -1,0 +1,25 @@
+interface P {
+    name: string;
+    n: i32;
+    tags: string[];
+}
+
+function main(): void {
+    let p: P? = { name: "a" + "b", n: 1, tags: ["x"] };
+    if (p) {
+        p.name = "q" + "w";
+        p.name += "e";
+        p.n += 1;
+        p.tags.push("y" + "z");
+        p.tags[0] = "k" + "l";
+        print(p);
+    }
+    print(p?.name ?? "-", p?.n ?? 0);
+
+    let xs: i32[]? = [1, 2];
+    if (xs) {
+        xs[0] = 9;
+        xs.push(4);
+        print(xs);
+    }
+}

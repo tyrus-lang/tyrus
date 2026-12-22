@@ -19,14 +19,17 @@ Como nos outros módulos nativos do Tyrus, uma interface exportada deve ser impo
 | [`LocationInfo`](./types/locationinfo.md) | Caminho, query e fragmento atuais retornados por `location`. |
 | [`LinkProps`](./types/linkprops.md) | Destino e comportamento de clique de `Link`. |
 | [`NavLinkProps`](./types/navlinkprops.md) | Destino e classe ativa de `NavLink`. |
-| [`EventTarget`](./types/eventtarget.md) | Valor e estado marcado expostos por eventos web. |
+| [`EventTarget`](./types/eventtarget.md) | Um elemento da página, como os eventos e `queryElement` o entregam. |
 | [`FormEvent`](./types/formevent.md) | Alvo e métodos de controle dos eventos de formulário. |
 | [`MouseEvent`](./types/mouseevent.md) | Coordenadas e métodos de controle dos eventos de mouse. |
+| [`PointerEvent`](./types/pointerevent.md) | Um evento de mouse que também diz de qual ponteiro veio. |
 | [`KeyboardEvent`](./types/keyboardevent.md) | Identificação da tecla e métodos de controle dos eventos de teclado. |
 | [`DragEvent`](./types/dragevent.md) | Coordenadas do ponteiro, dados transferidos e métodos de controle do arraste. |
 | [`DataTransfer`](./types/datatransfer.md) | Dados transportados por uma operação de arraste. |
+| [`WebFile`](./types/webfile.md) | Um arquivo que o visitante escolheu ou soltou na página. |
+| [`WebDate`](./types/webdate.md) | Um momento no fuso horário do visitante. |
 | [`TouchEvent`](./types/touchevent.md) | Quantidade de pontos de toque ativos. |
-| [`FocusEvent`](./types/focusevent.md) | Indica se o alvo está com foco. |
+| [`FocusEvent`](./types/focusevent.md) | Se o alvo tem foco, e de onde o foco veio ou para onde foi. |
 | [`ShowProps`](./types/showprops.md) | Condição e conteúdo alternativo de `<Show>`. |
 | [`ForProps`](./types/forprops.md) | Itens e conteúdo alternativo de `<For>`. |
 | [`SwitchProps`](./types/switchprops.md) | Conteúdo alternativo de `<Switch>`. |

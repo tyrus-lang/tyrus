@@ -1,0 +1,65 @@
+// The frame of an async function owns a `Trie` or a router the same way.
+
+import { Trie } from "tyrus:algorithm";
+import { HttpRouter, createRouter } from "tyrus:http";
+
+function make(word: string): Trie {
+    const t = Trie();
+    t.insert(word);
+    return t;
+}
+
+function pass(t: Trie): Trie {
+    return t;
+}
+
+function setup(app: HttpRouter): HttpRouter {
+    return app;
+}
+
+async function later(x: boolean): Promise<void> {
+    const app = createRouter();
+    const same = setup(app);
+    const t = make("async");
+    const p = pass(t);
+    let q = Trie();
+    q.insert("q");
+    await Promise.resolve(1);
+    print(t.search("async"), p.search("async"), q.search("q"));
+    q = make("q2");
+    print(q.search("q2"));
+    const moved = t;
+    await Promise.resolve(2);
+    print(moved.search("async"));
+
+    if (x) {
+        const inner = make("inner");
+        await Promise.resolve(3);
+        print(inner.search("inner"));
+        q = inner;
+    }
+
+    print(q.search("inner"));
+
+    for (let i: i32 = 0; i < 3; i += 1) {
+        const each = make(`w${i}`);
+        await Promise.resolve(i);
+        print(each.search(`w${i}`));
+
+        if (i === 1) {
+            continue;
+        }
+    }
+
+    make("dropped");
+    let r = createRouter();
+    r = createRouter();
+    await Promise.resolve(1);
+    const late = make("late");
+    print(late.search("late"));
+}
+
+async function main(): Promise<void> {
+    await later(true);
+    await later(false);
+}

@@ -55,6 +55,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(crate) fn mark_async_frame_value_initialized(&mut self, name: &str, initialized: bool) {
+        let initialized = self
+            .context
+            .bool_type()
+            .const_int(u64::from(initialized), false);
+        self.set_async_frame_value_initialized(name, initialized);
+    }
+
+    /// The frame releases the slot of `name` only when `owned` holds at run time.
+    pub(crate) fn set_async_frame_value_initialized(&mut self, name: &str, owned: IntValue<'ctx>) {
         let Some(slot) = self
             .async_frame_owned_initialization
             .last()
@@ -63,14 +72,7 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return;
         };
-        self.builder
-            .build_store(
-                slot,
-                self.context
-                    .bool_type()
-                    .const_int(u64::from(initialized), false),
-            )
-            .unwrap();
+        self.builder.build_store(slot, owned).unwrap();
     }
 
     pub(super) fn mark_async_frame_slot_uninitialized(&mut self, slot: PointerValue<'ctx>) {
@@ -289,7 +291,7 @@ impl<'ctx> Codegen<'ctx> {
             // callee's frame outlives the call, so reading `values[i]` after
             // the caller's release was a use-after-free. Cloning like every
             // sibling case gives the frame a buffer of its own.
-            if !element.is_copy() && !string_elements {
+            if !element.is_plain_data() && !string_elements {
                 self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
                 return Ok(());
             }
@@ -386,14 +388,16 @@ impl<'ctx> Codegen<'ctx> {
         }
         match transparent_codegen_type(ty) {
             Type::Array(element) => {
-                !element.is_copy() && !matches!(transparent_codegen_type(element), Type::Str)
+                !element.is_plain_data() && !matches!(transparent_codegen_type(element), Type::Str)
             }
-            Type::Optional(inner) => !inner.is_copy(),
+            Type::Optional(inner) => !inner.is_plain_data(),
+            Type::Function { .. } => true,
+            Type::Named(name) if self.enum_owns_payload(name) => true,
             Type::Map(_, _)
             | Type::Set(_)
             | Type::Result { .. }
             | Type::Union(_)
-            | Type::Tuple(_) => !ty.is_copy() && self.async_owned_value_supported(ty),
+            | Type::Tuple(_) => !ty.is_plain_data() && self.async_owned_value_supported(ty),
             _ => false,
         }
     }

@@ -7,6 +7,8 @@ impl TypeChecker {
             cancellation: None,
             exhaustive_matches: HashSet::default(),
             confined_closures: crate::escape_analysis::ConfinedClosures::default(),
+            exit_narrowing: crate::exit_narrowing::ExitNarrowing::default(),
+            restored_types: vec![Vec::new()],
             array_callback_literal: false,
             item_span: None,
             span_stack: Vec::new(),
@@ -23,7 +25,13 @@ impl TypeChecker {
             validate_db_schema: true,
             db_models: HashMap::default(),
             expression_types_by_span: HashMap::default(),
+            extension_calls: HashMap::default(),
+            element_names: HashMap::default(),
+            assignment_targets: HashMap::default(),
+            thrown_failures: HashSet::default(),
+            settled_results: HashSet::default(),
             arrow_signatures: HashMap::default(),
+            match_declaration: None,
             user_validators: HashMap::default(),
             entry_point: false,
             pending_entry_point_return_check: None,
@@ -37,6 +45,7 @@ impl TypeChecker {
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             onfail_bindings: Vec::new(),
+            pattern_bindings: Vec::new(),
             resolved_bindings: Vec::new(),
             interfaces,
             data_interfaces: HashSet::default(),
@@ -49,6 +58,8 @@ impl TypeChecker {
             type_param_names: Vec::new(),
             enums: HashMap::default(),
             fn_param_metadata: HashMap::default(),
+            local_functions: vec![HashMap::default()],
+            omitted_arguments: HashMap::default(),
             fn_body_metadata: HashMap::default(),
             extension_methods: Vec::new(),
             behavior_targets: HashMap::default(),
@@ -58,6 +69,7 @@ impl TypeChecker {
             control_stack: Vec::new(),
             try_catch_type: Vec::new(),
             awaited_operand: None,
+            settled_calls: HashSet::default(),
             try_body_suspends: Vec::new(),
             try_catch_suspends: Vec::new(),
             try_finally_suspends: Vec::new(),
@@ -73,6 +85,7 @@ impl TypeChecker {
             joined_handle_names: vec![HashMap::default()],
             awaited_promise_names: vec![HashMap::default()],
             mutex_guard_names: vec![HashSet::default()],
+            signal_setters: vec![HashSet::default()],
             http_routes: vec![Vec::new()],
         }
     }
@@ -231,7 +244,7 @@ impl TypeChecker {
                 self.user_validators.insert(
                     name.clone(),
                     Type::Function {
-                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        params: params.iter().map(Param::received_type).collect(),
                         ret: Box::new(ret_type.clone()),
                     },
                 );
@@ -240,6 +253,16 @@ impl TypeChecker {
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
         self.confined_closures = crate::escape_analysis::analyze_confined_closures(program);
+        for item in &program.items {
+            match item {
+                Item::FnDecl { params, body, .. } => self.exit_narrowing.learn(params, body),
+                Item::Stmt(statement) => {
+                    self.exit_narrowing
+                        .learn(&[], std::slice::from_ref(statement));
+                }
+                _ => {}
+            }
+        }
         self.check_entry_point(program);
         self.fn_throws.extend(import_throws.clone());
         self.interfaces
@@ -436,6 +459,7 @@ impl TypeChecker {
         }
         self.register_declared_types(program);
         self.register_imports(program, import_types);
+        self.refuse_types_holding_themselves(program);
         self.register_function_symbols(program);
         for item in &program.items {
             return_if_cancelled!();
@@ -494,8 +518,10 @@ impl TypeChecker {
         self.check_entry_point_inferred_return();
         self.report_unused_imports();
         return_if_cancelled!();
-        self.diagnostics
-            .extend(crate::definite_assignment::check(program));
+        self.diagnostics.extend(crate::definite_assignment::check(
+            program,
+            &self.exhaustive_matches,
+        ));
         let resolved_symbols = self
             .scopes
             .first()
@@ -514,7 +540,18 @@ impl TypeChecker {
             expressions: self.expressions,
             contextual_parameters: self.contextual_parameters,
             arrow_signatures: self.arrow_signatures,
+            omitted_arguments: self.omitted_arguments,
+            settled_types: crate::web_target::SettledTypes {
+                expressions: self.expression_types_by_span,
+                extensions: self.extension_calls,
+                element_names: self.element_names,
+                assignments: self.assignment_targets,
+                interfaces: self.interfaces,
+                thrown_failures: self.thrown_failures,
+                settled_results: self.settled_results,
+            },
             onfail_bindings: self.onfail_bindings,
+            pattern_bindings: self.pattern_bindings,
             resolved_symbols,
             resolved_bindings: self.resolved_bindings,
         }
@@ -621,6 +658,7 @@ impl TypeChecker {
                             kind: SymbolKind::Variable,
                             used: false,
                             array_len: None,
+                            narrowed: None,
                         },
                     );
                 }
@@ -1009,7 +1047,18 @@ impl TypeChecker {
                         name, metadata.field, metadata.column, model.table
                     ),
                     metadata.span,
-                    vec!["correct the `@column` mapping or update the schema snapshot".to_string()],
+                    vec![
+                        if model.timestamps
+                            && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+                        {
+                            format!(
+                                "`@model` adds `{}` to every record; create the column and run `tyrus db introspect`, or leave the automatic timestamps out with `@model(\"{}\", {{ timestamps: false }})`",
+                                metadata.field, model.table
+                            )
+                        } else {
+                            "correct the `@column` mapping or update the schema snapshot".to_string()
+                        },
+                    ],
                 );
                 continue;
             };
@@ -1153,10 +1202,10 @@ impl TypeChecker {
                 self.error_at_with_help(
                     "E3304",
                     format!(
-                        "model `{name}` uses `@timestamps`, but trigger `{trigger_name}` is missing from the schema snapshot"
+                        "model `{name}` has automatic timestamps, but trigger `{trigger_name}` is missing from the schema snapshot"
                     ),
                     model.span,
-                    vec!["generate and apply a migration from the Model with `@timestamps`, then run `tyrus db introspect`".to_string()],
+                    vec!["generate and apply a migration from the model, then run `tyrus db introspect`; without automatic timestamps, write `{ timestamps: false }` in its `@model`".to_string()],
                 );
             }
         }
@@ -1297,6 +1346,7 @@ impl TypeChecker {
                             kind: SymbolKind::Import,
                             used: false,
                             array_len: None,
+                            narrowed: None,
                         },
                     );
                 }
@@ -1339,7 +1389,7 @@ impl TypeChecker {
                     if *is_async {
                         self.async_fns.insert(name.clone());
                     }
-                    let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
+                    let parameter_types = params.iter().map(Param::received_type).collect();
                     let symbol_return = if *is_async && matches!(ret_type, Type::Infer) {
                         promise_of(Type::Infer)
                     } else {
@@ -1365,6 +1415,7 @@ impl TypeChecker {
                             kind: SymbolKind::Function,
                             used: false,
                             array_len: None,
+                            narrowed: None,
                         },
                     );
                 }
@@ -1399,6 +1450,7 @@ impl TypeChecker {
                             mutable: *mutable,
                             kind: SymbolKind::Variable,
                             used: false,
+                            narrowed: None,
                             array_len: value
                                 .as_ref()
                                 .and_then(|value| array_literal_len(ty, value)),

@@ -1,5 +1,6 @@
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use crate::collections::HashSet;
+use crate::span::Span;
 use crate::type_checker::{CheckDiagnostic, CheckSeverity};
 
 pub const USE_BEFORE_ASSIGN: &str = "E0381";
@@ -22,7 +23,20 @@ fn is_empty_constructible_collection(ty: &Type) -> bool {
     }
 }
 
-pub fn check(program: &Program) -> Vec<CheckDiagnostic> {
+/// The name written `skipped` bytes after the start of what `span` covers.
+fn leading_name(span: Span, name: &str, skipped: usize) -> Span {
+    if span.is_dummy() {
+        return span;
+    }
+    let start = span.start + skipped;
+    Span {
+        start,
+        end: start + name.len(),
+    }
+}
+
+/// `exhaustive` holds the `match` statements in which some arm always runs.
+pub fn check(program: &Program, exhaustive: &HashSet<Span>) -> Vec<CheckDiagnostic> {
     let mut out = Vec::new();
     let top_level: Vec<&Stmt> = program
         .items
@@ -32,26 +46,31 @@ pub fn check(program: &Program) -> Vec<CheckDiagnostic> {
             _ => None,
         })
         .collect();
-    analyze_body_and_nested(&top_level, &mut out);
+    analyze_body_and_nested(&top_level, exhaustive, &mut out);
 
     for item in &program.items {
         if let Item::FnDecl { body, .. } = item {
-            analyze_body_and_nested(&body.iter().collect::<Vec<_>>(), &mut out);
+            analyze_body_and_nested(&body.iter().collect::<Vec<_>>(), exhaustive, &mut out);
         }
     }
     out
 }
 
-fn analyze_body_and_nested(body: &[&Stmt], out: &mut Vec<CheckDiagnostic>) {
-    Analyzer::new().run(body, out);
+fn analyze_body_and_nested(
+    body: &[&Stmt],
+    exhaustive: &HashSet<Span>,
+    out: &mut Vec<CheckDiagnostic>,
+) {
+    Analyzer::new(exhaustive).run(body, out);
     for statement in body {
         for_each_closure_body(statement, &mut |closure_body| {
-            analyze_body_and_nested(&closure_body.iter().collect::<Vec<_>>(), out);
+            analyze_body_and_nested(&closure_body.iter().collect::<Vec<_>>(), exhaustive, out);
         });
     }
 }
 
-struct Analyzer {
+struct Analyzer<'a> {
+    exhaustive: &'a HashSet<Span>,
     deferred: Vec<String>,
     deferred_set: HashSet<String>,
     excluded: HashSet<String>,
@@ -59,9 +78,10 @@ struct Analyzer {
     reported: HashSet<String>,
 }
 
-impl Analyzer {
-    fn new() -> Self {
+impl<'a> Analyzer<'a> {
+    fn new(exhaustive: &'a HashSet<Span>) -> Self {
         Self {
+            exhaustive,
             deferred: Vec::new(),
             deferred_set: HashSet::default(),
             excluded: HashSet::default(),
@@ -143,14 +163,14 @@ impl Analyzer {
             StmtKind::Assign { name, op, value } => {
                 self.reads(value, assigned, out);
                 if !matches!(op, crate::ast::AssignOp::Assign) {
-                    self.read_name(name, assigned, out);
+                    self.read_name(name, leading_name(statement.span, name, 0), assigned, out);
                 }
                 assigned.insert(name.clone());
                 self.ever_assigned.insert(name.clone());
                 false
             }
             StmtKind::IndexAssign { name, index, value } => {
-                self.read_name(name, assigned, out);
+                self.read_name(name, leading_name(statement.span, name, 0), assigned, out);
                 self.reads(index, assigned, out);
                 self.reads(value, assigned, out);
                 false
@@ -277,6 +297,7 @@ impl Analyzer {
                 expr,
                 arms,
                 default,
+                result,
             } => {
                 self.reads(expr, assigned, out);
                 let mut paths: Vec<(HashSet<String>, bool)> = Vec::new();
@@ -294,10 +315,15 @@ impl Analyzer {
                         let diverged = self.block(&refs(default_body), &mut state, out);
                         paths.push((state, diverged));
                     }
+                    None if result.is_some() || self.exhaustive.contains(&statement.span) => {}
                     None => paths.push((assigned.clone(), false)),
                 }
                 let (merged, diverged) = merge_paths(paths, assigned);
                 *assigned = merged;
+                // An arm without a value has been refused where it is written.
+                if let Some(result) = result {
+                    assigned.insert(crate::match_results::temporary(&result.name));
+                }
                 diverged
             }
             StmtKind::TryCatch {
@@ -365,6 +391,7 @@ impl Analyzer {
     fn read_name(
         &mut self,
         name: &str,
+        span: Span,
         assigned: &HashSet<String>,
         out: &mut Vec<CheckDiagnostic>,
     ) {
@@ -378,18 +405,18 @@ impl Analyzer {
                 severity: CheckSeverity::Warning,
                 message: format!("`{name}` is used before being assigned a value"),
                 subject: Some(name.to_string()),
-                help: Vec::new(),
-                prefer_declaration: true,
+                help: vec![format!("assign a value to `{name}` before reading it")],
+                prefer_declaration: span.is_dummy(),
                 related: Vec::new(),
-                span: None,
+                span: (!span.is_dummy()).then_some(span),
             });
         }
     }
 
     fn reads(&mut self, expr: &Expr, assigned: &HashSet<String>, out: &mut Vec<CheckDiagnostic>) {
         match expr.kind() {
-            ExprKind::Ident(name) => self.read_name(name, assigned, out),
-            ExprKind::Borrow { name, .. } => self.read_name(name, assigned, out),
+            ExprKind::Ident(name) => self.read_name(name, expr.span, assigned, out),
+            ExprKind::Borrow { name, .. } => self.read_name(name, expr.span, assigned, out),
             ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => {}
             ExprKind::Not(inner)
             | ExprKind::Neg(inner)
@@ -496,7 +523,12 @@ impl Analyzer {
             | ExprKind::Topic => {}
             ExprKind::JsxElement(elem) => {
                 if elem.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
-                    self.read_name(&elem.tag, assigned, out);
+                    self.read_name(
+                        &elem.tag,
+                        leading_name(elem.span, &elem.tag, 1),
+                        assigned,
+                        out,
+                    );
                 }
                 for attr in &elem.attributes {
                     if let Some(crate::ast::JsxAttributeValue::Expr(expr)) = &attr.value {

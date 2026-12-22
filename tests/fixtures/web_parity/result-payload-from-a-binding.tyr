@@ -1,0 +1,2 @@
+function f(s: string): Result<string | i32, string> { const t = s + "z"; if (s === "q") { return Ok(t); } return Err(t); }
+function main(): void { match (f("q")) { Ok(v) => { if (typeof v === "string") { print(v); } } Err(e) => {} } match (f("w")) { Ok(v) => { } Err(e) => { print(e); } } }

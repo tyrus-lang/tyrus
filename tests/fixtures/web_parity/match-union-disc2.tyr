@@ -1,0 +1,10 @@
+type R = { tag: "s"; data: string } | { tag: "e"; code: i32; message: string };
+function f(r: R): string {
+    match (r) {
+        { tag: "s", data } => { return data; }
+        ({ tag: "e", code, message }) if (code === 404) => { return `n${message}`; }
+        ({ tag: "e", code: 500 }) => { return `five`; }
+        { tag: "e", message } => { return message; }
+    }
+}
+function main(): void { print(f({ tag: "s", data: "d" }), f({ tag: "e", code: 404, message: "m" }), f({ tag: "e", code: 500, message: "m" }), f({ tag: "e", code: 1, message: "k" })); }

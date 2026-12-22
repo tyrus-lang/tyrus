@@ -97,6 +97,10 @@ A namespace import binds every export at once. Names out of scope are simply abs
 
 Reaching for `token.sign` from `src/main.tyr` fails the same way any name the module does not export fails.
 
+The namespace also names the exported types and the variants of exported enums:
+
+<!-- @include: ../.fragments/language/visibility/namespace-types.md -->
+
 ## Types keep their identity
 
 A type is the declaration that created it, not the name a file writes. Two files can each export a `Point`, and they stay two different types wherever their values go. An import may rename either one with `as`, and the new name still means the same type.

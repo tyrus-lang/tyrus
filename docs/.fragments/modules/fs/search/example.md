@@ -1,5 +1,5 @@
 ```tyrus
-import { FsError, search } from "tyrus:fs";
+import { FsError, SearchOptions, search } from "tyrus:fs";
 
 match (search("*.txt", { recursive: true, maxResults: 100 })) {
     Ok(matches) => { print(matches.length); } // 2

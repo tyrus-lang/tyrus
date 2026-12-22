@@ -377,15 +377,6 @@ fn invalid_programs_are_rejected_by_the_front_end_and_not_by_the_backend() {
             r#"import { readFileSync } from "tyrus:fs";
                const main = (): void => { const e: string = "utf8"; console.log(readFileSync("a.txt", e)); };"#,
         ),
-        (
-            "capture-from-two-functions-out",
-            r#"const triple = (a: i32): (i32) => (i32) => i32 => {
-                   return (b: i32): (i32) => i32 => {
-                       return (c: i32): i32 => a + b + c;
-                   };
-               };
-               const main = (): void => { console.log(triple(1)(2)(3)); };"#,
-        ),
     ];
     for (label, source) in invalid {
         match rejected_by_front_end(label, source) {
@@ -404,11 +395,11 @@ fn invalid_programs_are_rejected_by_the_front_end_and_not_by_the_backend() {
 }
 
 #[test]
-fn async_locals_the_frame_cannot_adopt_are_diagnosed_by_the_front_end() {
-    // A non-Copy array local that lives across an `await` is adopted by the
-    // frame only from a literal or a call to a module-level function. The
-    // front end once accepted any initializer, and a native call, a method
-    // call or a local closure reached code generation and failed there.
+fn async_locals_reach_code_generation_from_every_producer() {
+    // A non-Copy array local that lives across an `await` belongs to the frame
+    // whoever produced it. The front end once refused a native call, a method
+    // and a local closure, because code generation could only adopt a literal
+    // or the result of a module-level function.
     let prelude = r#"
         import { CpuInfo, cpus } from "tyrus:os";
         import { sleepAsync } from "tyrus:task";
@@ -459,8 +450,8 @@ fn async_locals_the_frame_cannot_adopt_are_diagnosed_by_the_front_end() {
         }
     }
     assert_eq!(
-        reached_codegen, 3,
-        "the declared-function, wrapped-native-call and literal forms must reach code generation"
+        reached_codegen, 6,
+        "every producer must reach code generation"
     );
 }
 

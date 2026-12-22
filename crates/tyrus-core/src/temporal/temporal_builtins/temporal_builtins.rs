@@ -361,6 +361,62 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
             ),
         ),
         (
+            "timeZone".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_timezone_from_result",
+                vec![Type::Str],
+                Type::Named("TimeZone".to_string()),
+            ),
+        ),
+        (
+            "plainDateUntilWithOptions".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_untilWithOptions_result",
+                rounded_difference_parameters("PlainDate"),
+                Type::Named("Duration".to_string()),
+            ),
+        ),
+        (
+            "plainDateSinceWithOptions".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_plainDate_sinceWithOptions_result",
+                rounded_difference_parameters("PlainDate"),
+                Type::Named("Duration".to_string()),
+            ),
+        ),
+        (
+            "plainTimeUntilWithOptions".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_untilWithOptions_result",
+                rounded_difference_parameters("PlainTime"),
+                Type::Named("Duration".to_string()),
+            ),
+        ),
+        (
+            "plainTimeSinceWithOptions".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_plainTime_sinceWithOptions_result",
+                rounded_difference_parameters("PlainTime"),
+                Type::Named("Duration".to_string()),
+            ),
+        ),
+        (
+            "plainDateTimeUntilWithOptions".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_untilWithOptions_result",
+                rounded_difference_parameters("PlainDateTime"),
+                Type::Named("Duration".to_string()),
+            ),
+        ),
+        (
+            "plainDateTimeSinceWithOptions".to_string(),
+            temporal_result_function(
+                "__tyrus_temporal_plainDateTime_sinceWithOptions_result",
+                rounded_difference_parameters("PlainDateTime"),
+                Type::Named("Duration".to_string()),
+            ),
+        ),
+        (
             "durationRound".to_string(),
             temporal_result_function(
                 "__tyrus_temporal_duration_round_result",
@@ -778,4 +834,17 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
     ]
     .into_iter()
     .collect()
+}
+
+/// The two values, the largest and the smallest unit, the increment and the
+/// rounding mode.
+fn rounded_difference_parameters(value: &str) -> Vec<Type> {
+    vec![
+        Type::Named(value.to_string()),
+        Type::Named(value.to_string()),
+        Type::Str,
+        Type::Str,
+        Type::I64,
+        Type::Str,
+    ]
 }

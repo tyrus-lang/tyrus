@@ -454,10 +454,11 @@ pub(super) fn cmd_new(
     write_target_sources(root, target, tailwind);
     write_test_scaffold(root, target);
     if matches!(target, Target::Web) {
-        for (path, formatted) in tyrus_fmt::format_project(root).unwrap_or_else(|error| {
+        let project = tyrus_fmt::format_project(root).unwrap_or_else(|error| {
             eprintln!("error: could not format the generated web project: {error}");
             process::exit(1);
-        }) {
+        });
+        for (path, formatted) in project.files {
             fs::write(path, formatted).unwrap_or_else(|error| {
                 eprintln!("error: could not write a formatted web source file: {error}");
                 process::exit(1);

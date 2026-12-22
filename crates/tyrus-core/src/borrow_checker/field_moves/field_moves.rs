@@ -85,7 +85,7 @@ impl BorrowChecker {
             self.record_field_move(&root, &path, object, field);
             if self
                 .lookup(&root)
-                .is_some_and(|var| var.moved_fields.iter().any(|moved| *moved == path))
+                .is_some_and(|var| var.moved_fields.contains(&path))
             {
                 self.field_move_sites.insert((root, path), value.span);
             }
@@ -186,6 +186,96 @@ impl BorrowChecker {
         Some(current)
     }
 
+    /// The type of a place written as a name, fields and indexes.
+    fn place_type(&self, place: &Expr) -> Option<Type> {
+        let ty = match place.kind() {
+            ExprKind::Ident(name) => self.lookup(name)?.ty.clone(),
+            ExprKind::FieldAccess { object, field } => {
+                let owner = self.place_type(object)?;
+                self.field_type_on_path(&owner, field)?
+            }
+            ExprKind::IndexAccess { object, index } => match self.place_type(object)? {
+                Type::Array(element) => *element,
+                Type::Tuple(parts) => match index.kind() {
+                    ExprKind::IntLit(position) => {
+                        parts.get(usize::try_from(*position).ok()?)?.clone()
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(match ty {
+            Type::Optional(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::Readonly(inner) => *inner,
+            ty => ty,
+        })
+    }
+
+    /// Checks the arguments of a method, whose callbacks run while it goes over
+    /// the elements of `object`.
+    pub(super) fn check_callbacks_of(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        check: impl FnOnce(&mut Self),
+    ) {
+        let visited = crate::ast::place_root_ident(object).and_then(|name| {
+            matches!(
+                self.place_type(object),
+                Some(Type::Array(_) | Type::Map(..) | Type::Set(_))
+            )
+            .then_some(())?;
+            let scope = self
+                .scopes
+                .iter()
+                .rposition(|scope| scope.contains_key(name))?;
+            let name = name.to_string();
+            let path = Self::place_fields(object, None);
+            Some((OuterWrite { scope, name, path }, method.to_string()))
+        });
+        let known = self.visited.len();
+        self.visited.extend(visited);
+        check(self);
+        self.visited.truncate(known);
+    }
+
+    /// Refuses a method that changes a collection some reference still reads:
+    /// growing it may move its elements away from under the reference.
+    pub(super) fn check_method_write(&mut self, object: &Expr, method: &str, args: &[Expr]) {
+        let Some(name) = crate::ast::place_root_ident(object) else {
+            return;
+        };
+        let writes = match self.place_type(object) {
+            Some(Type::Array(_)) => crate::type_checker::is_array_mutating_method(method),
+            Some(Type::Map(..)) => {
+                matches!(method, "set" | "delete" | "clear" | "getOrInsert")
+            }
+            Some(Type::Set(_)) => matches!(method, "add" | "delete" | "clear"),
+            _ => false,
+        };
+        if !writes {
+            return;
+        }
+        self.note_write_to(name, Self::place_fields(object, None), None);
+        if self
+            .lookup(name)
+            .is_none_or(|variable| variable.borrow == BorrowState::None)
+        {
+            return;
+        }
+        let end = args.last().map_or(object.span.end, |arg| arg.span.end);
+        let site = Span {
+            start: object.span.start,
+            end: end.max(object.span.end),
+        };
+        let message = format!("error: cannot change `{name}` with `{method}` while it is borrowed");
+        self.at_site(site, |checker| checker.error(message));
+    }
+
     pub(super) fn fields_of(&self, ty: &Type) -> Option<(Option<String>, Vec<Field>)> {
         match ty {
             Type::Named(name) => self
@@ -199,7 +289,7 @@ impl BorrowChecker {
     }
 
     pub(super) fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
-        if self.reactive_bindings.contains(src) {
+        if self.is_reactive(src) {
             return;
         }
         if self.is_captured_by_pending_finalizer(src) {

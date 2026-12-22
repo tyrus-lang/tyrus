@@ -2899,7 +2899,8 @@ mod tests {
                     TyrusString::null(),
                 )))
             } else {
-                Err((&(*slot).payload.err).code.as_str().to_owned())
+                let failure = &(*slot).payload.err;
+                Err(failure.code.as_str().to_owned())
             };
             drop_crypto_string_result(slot.cast());
             crate::tyrus_promise_free(promise);
@@ -2920,7 +2921,8 @@ mod tests {
             let result = if (*slot).tag == 0 {
                 Ok(*(*slot).payload.ok != 0)
             } else {
-                Err((&(*slot).payload.err).code.as_str().to_owned())
+                let failure = &(*slot).payload.err;
+                Err(failure.code.as_str().to_owned())
             };
             drop_argon2_verify_result(slot.cast());
             crate::tyrus_promise_free(promise);

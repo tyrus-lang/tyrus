@@ -38,6 +38,12 @@ When a signal is read inside JSX interpolation (`{count}`) or dynamic element at
 
 Unlike virtual DOM diffing engines that re-render entire component subtrees, signals trigger updates exclusively on the specific text node or DOM attribute that read the signal.
 
+## Signals in Props and Functions
+
+A prop read inside JSX or an attribute follows the signal it was given, and so does a call to a function that reads a signal. A value stored in a `const` while the component runs is read once and stays as it was:
+
+<!-- @include: ../../.fragments/modules/web/signal/props.md -->
+
 ## Functional Setter Updates
 
 The setter also accepts a transformer function that receives the previous value and returns the next value:

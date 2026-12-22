@@ -1,0 +1,14 @@
+function main(): void {
+    const n = [
+        [1, 2],
+        [3],
+    ];
+
+    n.forEach((r) => {
+        print(r.length);
+    });
+    const k = n.map((r) => {
+        return r.length;
+    });
+    print(k);
+}

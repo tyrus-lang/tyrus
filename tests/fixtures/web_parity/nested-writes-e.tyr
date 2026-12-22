@@ -1,0 +1,8 @@
+function main(): void {
+    let m: Map<string, i32>[] = [Map([["a", 1]])];
+    m[0].set("b", 2);
+    print(m[0].size);
+    let s: Set<i32>[] = [Set([1])];
+    s[0].add(2);
+    print(s[0].size);
+}

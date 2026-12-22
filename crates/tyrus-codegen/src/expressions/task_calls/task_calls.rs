@@ -152,7 +152,7 @@ impl<'ctx> Codegen<'ctx> {
                     ExprKind::ArrowFn {
                         params, ret_type, ..
                     } => self.resolve_type(&Type::Function {
-                        params: params.iter().map(|p| p.ty.clone()).collect(),
+                        params: params.iter().map(Param::received_type).collect(),
                         ret: Box::new(ret_type.clone()),
                     }),
                     _ => self
@@ -169,7 +169,6 @@ impl<'ctx> Codegen<'ctx> {
                     ))
                     .map(Some);
                 };
-                let is_fresh_arrow = matches!(task.kind(), ExprKind::ArrowFn { .. });
                 let closure = match task.kind() {
                     ExprKind::ArrowFn {
                         is_async,
@@ -195,9 +194,6 @@ impl<'ctx> Codegen<'ctx> {
                     )?,
                 }
                 .into_struct_value();
-                let environment_drop = is_fresh_arrow
-                    .then(|| self.pending_closure_drop_fn.take())
-                    .flatten();
                 let function = self
                     .builder
                     .build_extract_value(closure, 0, "tasks.spawn.function")
@@ -220,11 +216,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("internal: spawn task lost its returned Promise")?;
-                if let Some(drop_fn) = environment_drop {
-                    self.builder
-                        .build_call(drop_fn, &[environment.into()], "")
-                        .unwrap();
-                }
+                self.release_temporary_closure(closure.into(), task);
                 return Ok(Some(result));
             }
             "__tyrus_task_channel" => {
@@ -277,11 +269,21 @@ impl<'ctx> Codegen<'ctx> {
                         .build_call(free, &[capacity.into()], "")
                         .unwrap();
                 }
-                return (self
+                let pair = self
                     .builder
                     .build_load(pair_type, out, "channel.pair.value")
-                    .map_err(|error| error.to_string()))
-                .map(Some);
+                    .map_err(|error| error.to_string())?;
+                if let Some(message) = type_args.first() {
+                    let endpoint = |name: &str| Type::Apply {
+                        name: name.to_string(),
+                        args: vec![message.clone()],
+                    };
+                    self.record_owned_native_result(
+                        pair,
+                        Type::Tuple(vec![endpoint("Sender"), endpoint("Receiver")]),
+                    );
+                }
+                return Ok(Some(pair));
             }
             "__tyrus_task_mutex_new" => {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -293,27 +295,7 @@ impl<'ctx> Codegen<'ctx> {
                     .cloned()
                     .or_else(|| self.expr_type_hint(value))
                     .ok_or_else(|| "error: cannot infer `Mutex` payload type".to_string())?;
-                let emitted = self.emit_expr_as(value, &payload_ty)?;
-                let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
-                    self.emit_string_clone(emitted.into_struct_value(), "mutex.new.string.clone")?
-                } else {
-                    emitted
-                };
-                let boxed = self.heap_alloc(self.llvm_type(&payload_ty), "mutex.new.payload")?;
-                self.builder
-                    .build_store(boxed, emitted)
-                    .map_err(|error| error.to_string())?;
-                let drop_symbol = match transparent_codegen_type(&payload_ty) {
-                    Type::Str => "tyrus_drop_async_string",
-                    Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
-                    _ if payload_ty.is_copy() => "tyrus_drop_async_box",
-                    _ => {
-                        return (Err(format!(
-                            "error: `Mutex<{payload_ty}>` payload is not supported by native code generation"
-                        ))).map(Some);
-                    }
-                };
-                let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                let (boxed, drop_payload) = self.box_shared_payload(value, &payload_ty, "Mutex")?;
                 let mutex_new = self.declare_libc_fn(
                     "tyrus_mutex_new",
                     &[pointer.into(), pointer.into()],
@@ -345,27 +327,8 @@ impl<'ctx> Codegen<'ctx> {
                     .cloned()
                     .or_else(|| self.expr_type_hint(value))
                     .ok_or_else(|| "error: cannot infer `RwLock` payload type".to_string())?;
-                let emitted = self.emit_expr_as(value, &payload_ty)?;
-                let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
-                    self.emit_string_clone(emitted.into_struct_value(), "rwlock.new.string.clone")?
-                } else {
-                    emitted
-                };
-                let boxed = self.heap_alloc(self.llvm_type(&payload_ty), "rwlock.new.payload")?;
-                self.builder
-                    .build_store(boxed, emitted)
-                    .map_err(|error| error.to_string())?;
-                let drop_symbol = match transparent_codegen_type(&payload_ty) {
-                    Type::Str => "tyrus_drop_async_string",
-                    Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
-                    _ if payload_ty.is_copy() => "tyrus_drop_async_box",
-                    _ => {
-                        return (Err(format!(
-                            "error: `RwLock<{payload_ty}>` payload is not supported by native code generation"
-                        ))).map(Some);
-                    }
-                };
-                let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                let (boxed, drop_payload) =
+                    self.box_shared_payload(value, &payload_ty, "RwLock")?;
                 let rwlock_new = self.declare_libc_fn(
                     "tyrus_rwlock_new",
                     &[pointer.into(), pointer.into()],
@@ -421,14 +384,21 @@ impl<'ctx> Codegen<'ctx> {
                 });
                 let payload = payload
                     .ok_or_else(|| "error: cannot infer `joinAll` payload type".to_string())?;
+                let void_payload = matches!(
+                    transparent_codegen_type(&self.resolve_type(&payload)),
+                    Type::Void
+                );
                 let (element_size, _) = self.type_layout(&payload);
-                if element_size == 0 {
+                if element_size == 0 && !void_payload {
                     return (Err(format!(
                         "error: `joinAll` payload `{payload}` has no native size"
                     )))
                     .map(Some);
                 }
-                if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                if !void_payload
+                    && !payload.is_plain_data()
+                    && !self.async_owned_value_supported(&payload)
+                {
                     return (Err(format!(
                         "error: `joinAll` payload `{payload}` is not supported by native code generation"
                     ))).map(Some);
@@ -442,7 +412,11 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_extract_value(array, 1, "join_all.inputs.len")
                     .unwrap();
-                let drop_array = self.emit_promise_all_array_drop(&payload)?;
+                let drop_array = self.emit_promise_all_array_drop(if void_payload {
+                    &Type::U8
+                } else {
+                    &payload
+                })?;
                 let combinator = self.declare_libc_fn(
                     "tyrus_promise_all_typed",
                     &[
@@ -472,6 +446,9 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap();
                 if let ExprKind::ArrayLit(elements) = values.kind() {
+                    // The handles and the buffer are given back here, so the
+                    // statement no longer releases the array.
+                    self.forget_owned_native_result(array.into());
                     let promise_free =
                         self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                     for (index, element) in elements.iter().enumerate() {
@@ -539,6 +516,9 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap();
                 if let ExprKind::ArrayLit(elements) = values.kind() {
+                    // The handles and the buffer are given back here, so the
+                    // statement no longer releases the array.
+                    self.forget_owned_native_result(array.into());
                     let promise_free =
                         self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                     for (index, element) in elements.iter().enumerate() {
@@ -602,7 +582,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
-                if self.owned_promise_expression(&args[1]) {
+                if self.take_owned_native_result(task).is_some()
+                    || self.owned_promise_expression(&args[1])
+                {
                     let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                     self.builder.build_call(free, &[task.into()], "").unwrap();
                 }

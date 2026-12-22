@@ -185,6 +185,25 @@ impl BorrowChecker {
         matches!(ty, Type::Function { ret, .. } if !self.may_hold_reference(ret, &mut HashSet::default()))
     }
 
+    /// The variables lent only to this call, with the state each had before it.
+    pub(super) fn borrows_ended_by_call(
+        &self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Vec<(String, BorrowState)> {
+        if !self.call_returns_no_reference(callee) {
+            return Vec::new();
+        }
+        args.iter()
+            .filter_map(|arg| match arg.kind() {
+                ExprKind::Borrow { name, .. } => self
+                    .lookup(name)
+                    .map(|var| (name.clone(), var.borrow.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether a value of `ty` could carry a reference. A type this checker
     /// cannot see into, such as a type parameter or a closure, could.
     fn may_hold_reference(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {

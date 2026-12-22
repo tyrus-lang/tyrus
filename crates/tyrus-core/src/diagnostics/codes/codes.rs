@@ -92,16 +92,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E0432", "Unresolved import", Module),
     diagnostic!("E0433", "Unresolved module or type", Module),
     diagnostic!("E0434", "Test framework outside a test file", Module),
-    diagnostic!(
-        "E0435",
-        "Invalid value in a constant expression",
-        Validation
-    ),
-    diagnostic!(
-        "E0436",
-        "Functional array operation has no return value",
-        Type
-    ),
+    diagnostic!("E0436", "Assignment to a captured copy", Ownership),
     diagnostic!("E0500", "Assignment to immutable captured value", Ownership),
     diagnostic!("E0502", "Conflicting borrow", Ownership),
     diagnostic!("E0505", "Move while borrowed", Ownership),
@@ -144,9 +135,9 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E2300", "Duplicate HTTP route", Module),
     diagnostic!("E2353", "Unknown object property", Type),
     diagnostic!("E2493", "Tuple index out of range", RuntimeSafety),
-    diagnostic!("E2540", "Assignment to readonly value", Ownership),
-    diagnostic!("E2541", "Recursive interface definition", Type),
-    diagnostic!("E2542", "Invalid interface implementation", Type),
+    diagnostic!("E2540", "Mutation of a readonly collection", Ownership),
+    diagnostic!("E2541", "Assignment through a readonly value", Ownership),
+    diagnostic!("E2542", "Assignment to a readonly property", Ownership),
     diagnostic!("E2543", "Invalid type alias", Type),
     diagnostic!("E2741", "Missing required object property", Type),
     diagnostic!("E2742", "Unsafe CORS credential configuration", Validation),
@@ -372,6 +363,16 @@ pub static CODES: &[DiagnosticCode] = &[
         "`&mut` reference captured by a closure that may outlive it",
         Ownership
     ),
+    diagnostic!("E3318", "Module not available on this target", Module),
+    diagnostic!("E3319", "Not available on the web target", Type),
+    diagnostic!("E3320", "Nesting limit exceeded", Parse),
+    diagnostic!("E3321", "Type that holds itself", Type),
+    diagnostic!("E3322", "`match` arm without a value", Pattern),
+    diagnostic!("E3323", "Circular module import", Module),
+    diagnostic!("E3324", "Loose equality operator", Parse),
+    diagnostic!("E3325", "No value where one is needed", Type),
+    diagnostic!("E3326", "Child of `<Switch>` that is not a `<Match>`", Type),
+    diagnostic!("E3327", "`<Match>` outside a `<Switch>`", Type),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

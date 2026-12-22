@@ -1,0 +1,11 @@
+function main(): void {
+    let text = "a".repeat(8);
+    const show = (): void => {
+        return print(text);
+    };
+    show();
+    text = "b".repeat(8);
+    show();
+    text += "c";
+    show();
+}

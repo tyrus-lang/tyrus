@@ -1,0 +1,14 @@
+function main(): void {
+    let p: string[] = [
+        "a" + "1",
+        "b" + "2",
+        "c" + "3",
+    ];
+
+    for (const x of p) {
+        p = ["z"];
+        print(x);
+    }
+
+    print(p.length);
+}

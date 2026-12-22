@@ -1,0 +1,1 @@
+[`readFileAsText`](./files.md), [`readFileAsDataUrl`](./files.md), [`createFileDropZone`](./files.md), [`createFileDropReader`](./files.md), [`downloadFile`](./files.md), [`downloadBlob`](./files.md), [`createBlobUrl`](./files.md), [`revokeBlobUrl`](./files.md)

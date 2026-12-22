@@ -1,0 +1,6 @@
+function main(): void {
+    const a: i32[] = [1];
+    let i: i32 = 4;
+    i += 1;
+    print(a[i]);
+}

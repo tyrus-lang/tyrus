@@ -191,7 +191,7 @@ fn widen_unsigned(bytes: &[u8]) -> u128 {
 
 fn append_f64(out: &mut String, value: f64) {
     if value.is_finite() && value == value.trunc() {
-        out.push_str(&format!("{value:.1}"));
+        out.push_str(&format!("{value}.0"));
     } else {
         out.push_str(&format!("{value}"));
     }

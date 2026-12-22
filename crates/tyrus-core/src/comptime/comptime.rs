@@ -1069,6 +1069,7 @@ impl<'a> Analyzer<'a> {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.validate_expr(
                     expr,
@@ -1378,6 +1379,7 @@ impl EntityScanner<'_> {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.expr(expr);
                 for arm in arms {
@@ -1968,7 +1970,7 @@ fn collect_local_names(statements: &[Stmt], names: &mut BTreeSet<String>) {
             }
             StmtKind::Match { arms, default, .. } => {
                 for arm in arms {
-                    collect_pattern_names(&arm.pattern, names);
+                    names.extend(arm.pattern.binding_names().into_iter().map(str::to_string));
                     collect_local_names(&arm.body, names);
                 }
                 if let Some(body) = default {
@@ -1980,43 +1982,9 @@ fn collect_local_names(statements: &[Stmt], names: &mut BTreeSet<String>) {
     }
 }
 
-fn collect_pattern_names(pattern: &MatchPattern, names: &mut BTreeSet<String>) {
-    match pattern {
-        MatchPattern::Binding(name) => {
-            names.insert(name.clone());
-        }
-        MatchPattern::ResultVariant {
-            binding: Some(name),
-            ..
-        } => {
-            names.insert(name.clone());
-        }
-        MatchPattern::Object(fields) => {
-            names.extend(fields.iter().filter_map(|field| field.binding.clone()));
-        }
-        MatchPattern::Array { elements, .. } => {
-            for element in elements {
-                collect_pattern_names(&element.pattern, names);
-            }
-        }
-        MatchPattern::Or(patterns) => {
-            for pattern in patterns {
-                collect_pattern_names(pattern, names);
-            }
-        }
-        MatchPattern::EnumVariant {
-            binding: Some(binding),
-            ..
-        } => collect_pattern_names(binding, names),
-        _ => {}
-    }
-}
-
 fn collect_pattern_bindings(pattern: &MatchPattern, locals: &mut HashMap<String, LocalBinding>) {
-    let mut names = BTreeSet::new();
-    collect_pattern_names(pattern, &mut names);
-    for name in names {
-        locals.insert(name, LocalBinding { constant: false });
+    for name in pattern.binding_names() {
+        locals.insert(name.to_string(), LocalBinding { constant: false });
     }
 }
 
@@ -2307,6 +2275,7 @@ fn visit_stmt_exprs(statement: &Stmt, visitor: &mut impl FnMut(&Expr)) {
             expr,
             arms,
             default,
+            ..
         } => {
             visitor(expr);
             for arm in arms {

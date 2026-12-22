@@ -1290,7 +1290,8 @@ impl TypeChecker {
             self.check_expr(options);
             return;
         }
-        for (field, named) in [("tls", "TlsOptions")] {
+        {
+            let (field, named) = ("tls", "TlsOptions");
             if self.http_listen_options_field(options, field).is_some()
                 && !self.interfaces.contains_key(named)
             {

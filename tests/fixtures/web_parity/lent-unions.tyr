@@ -1,0 +1,59 @@
+interface A {
+    kind: "a";
+    n: i32;
+}
+
+interface B {
+    kind: "b";
+    t: string;
+}
+
+type U = A | B;
+
+const f = (v: &U): string => {
+    if (v.kind === "b") {
+        return v.t + "!";
+    }
+
+    return `${v.n}`;
+};
+
+const g = (v: &i32 | string): string => {
+    if (typeof v === "string") {
+        return v + "?";
+    }
+
+    return `${v + 1}`;
+};
+
+const h = (v: &mut U): void => {
+    if (v.kind === "b") {
+        v.t += "+";
+        print(v.t);
+    } else {
+        v.n += 1;
+        print(v.n);
+    }
+};
+
+const t = (v: &i32 | string): string => {
+    return typeof v;
+};
+
+function main(): void {
+    let u: U = {
+        kind: "b",
+        t: "x" + "y",
+    };
+
+    print(f(&u));
+    h(&mut u);
+    print(f(&u));
+    u = { kind: "a", n: 4 };
+    h(&mut u);
+    print(f(&u));
+    const s: i32 | string = "a" + "b";
+    print(g(&s), t(&s));
+    const n: i32 | string = 7;
+    print(g(&n), t(&n));
+}

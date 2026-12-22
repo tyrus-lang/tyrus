@@ -4,6 +4,6 @@ async function fetchData(): Promise<i32> {
 }
 
 async function main(): Promise<void> {
-    fetchData(); // [!code warning]
+    fetchData(); // [!code error]
 }
 ```

@@ -4,12 +4,12 @@ import { Sender, channel, spawn } from "tyrus:task";
 
 async function lookupAllInto(tx: Sender<string>, hosts: string[]): Promise<void> {
     for (let i: usize = 0; i < hosts.length; i = i + 1) {
-        try {
-            const addresses: string[] = await resolve(hosts[i], 2_000);
-            await tx.send(`${hosts[i]}: ${addresses.length} address(es)`);
-        } catch (error: NetError) {
-            await tx.send(`${hosts[i]}: lookup failed`);
-        }
+        const addresses = await resolve(hosts[i], 2_000);
+        const line = match addresses {
+            Ok(found) => `${hosts[i]}: ${found.length} address(es)`,
+            Err(error) => `${hosts[i]}: ${error.code}`,
+        };
+        await tx.send(line);
     }
 }
 

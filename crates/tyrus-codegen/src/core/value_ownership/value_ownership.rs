@@ -11,7 +11,52 @@
 use super::*;
 use tyrus_core::borrowed_bindings::IterationChange;
 
+/// What the function being emitted owns, set aside while the body of another
+/// one is emitted from inside it.
+pub(crate) struct SuspendedOwnership<'ctx> {
+    owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
+    pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+    conditionally_owned_vars: Vec<HashMap<String, PointerValue<'ctx>>>,
+    pending_conditionally_owned_results: Vec<(BasicValueEnum<'ctx>, Type, IntValue<'ctx>)>,
+    mutable_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+    string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+}
+
 impl<'ctx> Codegen<'ctx> {
+    /// Starts the body of another function: nothing the current one owns can
+    /// be released from there.
+    pub(crate) fn suspend_ownership(&mut self) -> SuspendedOwnership<'ctx> {
+        use std::mem::{replace, take};
+        SuspendedOwnership {
+            owned_native_vars: replace(&mut self.owned_native_vars, vec![HashMap::default()]),
+            pending_owned_native_results: take(&mut self.pending_owned_native_results),
+            conditionally_owned_vars: replace(
+                &mut self.conditionally_owned_vars,
+                vec![HashMap::default()],
+            ),
+            pending_conditionally_owned_results: take(
+                &mut self.pending_conditionally_owned_results,
+            ),
+            mutable_string_ownership: replace(
+                &mut self.mutable_string_ownership,
+                vec![HashMap::default()],
+            ),
+            string_array_ownership: replace(
+                &mut self.string_array_ownership,
+                vec![HashMap::default()],
+            ),
+        }
+    }
+
+    pub(crate) fn resume_ownership(&mut self, suspended: SuspendedOwnership<'ctx>) {
+        self.owned_native_vars = suspended.owned_native_vars;
+        self.pending_owned_native_results = suspended.pending_owned_native_results;
+        self.conditionally_owned_vars = suspended.conditionally_owned_vars;
+        self.pending_conditionally_owned_results = suspended.pending_conditionally_owned_results;
+        self.mutable_string_ownership = suspended.mutable_string_ownership;
+        self.string_array_ownership = suspended.string_array_ownership;
+    }
+
     /// Returns the value the declaration at `span` stores, and whether the
     /// binding owns it apart from the one it was read from.
     pub(crate) fn own_declared_value(
@@ -27,7 +72,15 @@ impl<'ctx> Codegen<'ctx> {
         }
         let source_changes = self.borrowed_bindings.source_changes(span);
         let binding_changes = self.borrowed_bindings.binding_changes(span);
-        let string = matches!(transparent_codegen_type(ty), Type::Str);
+        // Its environment is either pending or, for a confined closure, on the
+        // stack, where it must never be copied.
+        if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
+            if binding_changes {
+                return self.own_changing_literal(val, ty);
+            }
+            return Ok((val, false));
+        }
+        let shared = is_shared_value(ty);
         if binding_changes && !source_changes && is_fresh_literal(value) {
             return self.own_changing_literal(val, ty);
         }
@@ -35,17 +88,17 @@ impl<'ctx> Codegen<'ctx> {
             && self.binding_has_ownership(source)
             && self.binding_has_type(source, ty)
         {
-            // Sharing a string costs a counter, so the source keeps its own
-            // reference whatever happens to it. Anything else is moved by
+            // Sharing a string or a closure costs a counter, so the source keeps
+            // its own reference whatever happens to it. Anything else is moved by
             // `transfer_owned_binding`, unless the source is a module variable,
             // which the next call reads again.
-            if !string && self.is_local_slot(source) {
+            if !shared && self.is_local_slot(source) {
                 return Ok((val, false));
             }
         } else if !source_changes && !binding_changes {
             return Ok((val, false));
         }
-        if !string
+        if !shared
             && !matches!(transparent_codegen_type(ty), Type::Array(element)
                 if matches!(transparent_codegen_type(element), Type::Str))
             && !self.has_pending_plan(val)
@@ -148,12 +201,24 @@ impl<'ctx> Codegen<'ctx> {
         Ok((val, false))
     }
 
-    /// A `T?` declared without a value is assigned later, possibly in a loop,
-    /// so each assignment has to find the plan that releases the previous one.
-    pub(crate) fn own_unassigned_optional(&mut self, name: &str, ty: &Type) {
+    /// A binding declared without a value is assigned later, perhaps on some
+    /// paths only and perhaps in a loop. It starts as zeros, which own nothing,
+    /// so an assignment and the end of the scope can both release what it holds
+    /// without knowing which path ran.
+    pub(crate) fn own_unassigned_value(
+        &mut self,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
         if self.may_own_synchronous_value(name, ty) {
+            let zero = self.llvm_type(ty).const_zero();
+            self.builder
+                .build_store(slot, zero)
+                .map_err(|error| error.to_string())?;
             self.mark_owned_synchronous_value(name);
         }
+        Ok(())
     }
 
     /// Clones `val` unless it is already a temporary nobody else releases, and
@@ -218,27 +283,31 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.own_value(receiver, val, ty)?.0)
     }
 
-    /// Whether a returned `Map` or `Set` leaves as it is, because nothing else
-    /// releases it: a fresh one, or a local that gives it up here. Copying every
-    /// entry just to free the original would make building a map in a function
-    /// cost twice.
-    pub(crate) fn returns_whole_collection(
+    /// Whether a returned `Map`, `Set` or closure leaves as it is, because
+    /// nothing else releases it: a fresh one, or a local collection given up
+    /// here. Copying every entry just to free the original would make building a
+    /// map in a function cost twice.
+    pub(crate) fn returns_without_copy(
         &mut self,
         returned: &Expr,
         val: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<bool, String> {
-        if !matches!(
-            transparent_codegen_type(&self.resolve_type(ty)),
-            Type::Map(_, _) | Type::Set(_)
-        ) {
+        let resolved = self.resolve_type(ty);
+        let closure = matches!(transparent_codegen_type(&resolved), Type::Function { .. });
+        if !closure
+            && !matches!(
+                transparent_codegen_type(&resolved),
+                Type::Map(_, _) | Type::Set(_)
+            )
+        {
             return Ok(false);
         }
         if matches!(self.pending_plan(val), Some(ReleasePlan::Deep)) {
             return Ok(self.forget_owned_native_result(val));
         }
         match returned.kind() {
-            ExprKind::Ident(name) => self.take_value_of_local(name, ty),
+            ExprKind::Ident(name) if !closure => self.take_value_of_local(name, ty),
             _ => Ok(false),
         }
     }
@@ -328,6 +397,13 @@ impl<'ctx> Codegen<'ctx> {
         // The block that takes the value may not run. The outer binding then
         // still has to release it, so it keeps its plan and gives up the value
         // at run time instead.
+        if let Some(flag) = self.conditionally_owned_vars[scope_index]
+            .get(source)
+            .copied()
+        {
+            let owned = self.take_ownership_flag(flag);
+            self.set_ownership_flag(current, name, owned)?;
+        }
         let conditional = scope_index != current
             && self.async_owned_value_supported(&ty)
             && self.is_local_slot(source);
@@ -351,12 +427,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.string_array_ownership[current].insert(name.to_string(), moved);
             }
-            if let Some(bit) = self.conditionally_owned_vars[scope_index]
-                .get(source)
-                .copied()
-            {
-                self.conditionally_owned_vars[current].insert(name.to_string(), bit);
-            }
             self.builder
                 .build_store(slot, self.llvm_type(&ty).const_zero())
                 .unwrap();
@@ -371,16 +441,13 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(bit_slot) = self.mutable_string_ownership[scope_index].remove(source) {
             self.mutable_string_ownership[current].insert(name.to_string(), bit_slot);
         }
-        if let Some(bit) = self.conditionally_owned_vars[scope_index].remove(source) {
-            self.conditionally_owned_vars[current].insert(name.to_string(), bit);
-        }
         Ok(())
     }
 
     /// Empties the local `source` so that the value just read from it has no
     /// other owner. Only a value the local owns entirely can leave like this.
     fn take_value_of_local(&mut self, source: &str, ty: &Type) -> Result<bool, String> {
-        if matches!(transparent_codegen_type(ty), Type::Str) || !self.is_local_slot(source) {
+        if is_shared_value(ty) || !self.is_local_slot(source) {
             return Ok(false);
         }
         let Some((slot, source_ty)) = self.load_var(source) else {
@@ -397,7 +464,19 @@ impl<'ctx> Codegen<'ctx> {
         Ok(movable)
     }
 
-    fn clone_value(
+    /// `val` when the statement already owns it whole, or a copy that is owned.
+    pub(crate) fn own_tracked_value(
+        &mut self,
+        val: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(self.pending_plan(val), Some(ReleasePlan::Deep)) {
+            return Ok(val);
+        }
+        self.clone_value(val, ty)
+    }
+
+    pub(crate) fn clone_value(
         &mut self,
         val: BasicValueEnum<'ctx>,
         ty: &Type,
@@ -418,7 +497,281 @@ impl<'ctx> Codegen<'ctx> {
             && self.async_owned_value_supported(ty)
     }
 
-    fn pending_plan(&self, val: BasicValueEnum<'ctx>) -> Option<&ReleasePlan> {
+    /// Whether `Ok(value)` holds something other than `value` itself: the box
+    /// of a `T?`, or the union it was placed in. That is made for the `Result`,
+    /// also when `value` is a binding, so the `Result` owns it.
+    pub(crate) fn rebuilds_result_payload(&self, value: &Expr, payload: &Type) -> bool {
+        let payload = self.resolve_type(payload);
+        matches!(
+            transparent_codegen_type(&payload),
+            Type::Optional(_) | Type::Union(_)
+        ) && !payload.is_plain_data()
+            && self.async_owned_value_supported(&payload)
+            && self.expr_type_hint(value).is_none_or(|hint| {
+                transparent_codegen_type(&self.resolve_type(&hint))
+                    != transparent_codegen_type(&payload)
+            })
+    }
+
+    /// What a promise made from `value` keeps: the value itself when this
+    /// statement just made it, or a copy when it belongs to a place.
+    pub(crate) fn own_promise_payload(
+        &mut self,
+        value: &Expr,
+        val: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ty = self.resolve_type(ty);
+        if ty.is_plain_data() || !self.async_owned_value_supported(&ty) {
+            self.forget_owned_native_result(val);
+            return Ok(val);
+        }
+        // Where temporaries are not registered, the parts of a literal may still
+        // belong to the places they were read from.
+        let holds_places = is_fresh_literal(value) && !matches!(value.kind(), ExprKind::StrLit(_));
+        let fresh = matches!(self.pending_plan(val), Some(ReleasePlan::Deep))
+            || (self.leaves_temporaries_unregistered() && !reads_a_place(value) && !holds_places);
+        if fresh {
+            self.forget_owned_native_result(val);
+            return Ok(val);
+        }
+        self.clone_value(val, &ty)
+    }
+
+    /// `value` in a box the runtime owns, with the function that releases both,
+    /// for what several tasks reach: a channel, a `Mutex` or a `RwLock`.
+    pub(crate) fn box_shared_payload(
+        &mut self,
+        value: &Expr,
+        ty: &Type,
+        holder: &str,
+    ) -> Result<(PointerValue<'ctx>, FunctionValue<'ctx>), String> {
+        let ty = self.resolve_type(ty);
+        let pending = self.pending_owned_native_results.len();
+        let emitted = self.emit_expr_as(value, &ty)?;
+        if self.owes_new_box(value, &ty, pending) {
+            self.record_owned_native_result_with(emitted, ty.clone(), ReleasePlan::Value);
+        }
+        let owned = self.own_promise_payload(value, emitted, &ty)?;
+        let boxed = self.heap_alloc(self.llvm_type(&ty), "shared.payload")?;
+        self.builder
+            .build_store(boxed, owned)
+            .map_err(|error| error.to_string())?;
+        let release = self.emit_promise_payload_drop(&ty)?.ok_or_else(|| {
+            format!("error: {holder} payload `{ty}` is not supported by native code generation")
+        })?;
+        Ok((boxed, release))
+    }
+
+    /// A function read from a place and stored next to others, as in
+    /// `[press, 1]`: the place keeps its reference and the new holder needs its
+    /// own.
+    pub(crate) fn own_copied_function(
+        &mut self,
+        value: &Expr,
+        val: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ty = self.resolve_type(ty);
+        if !is_copied_with_functions(&ty)
+            || !reads_a_place(value)
+            || self.has_pending_plan(val)
+            || self.leaves_temporaries_unregistered()
+        {
+            return Ok(val);
+        }
+        let owned = self.clone_value(val, &ty)?;
+        self.record_owned_native_result(owned, ty);
+        Ok(owned)
+    }
+
+    /// Whether `ty` is a native handle with a single owner and no copy: a
+    /// collection of `tyrus:algorithm`, a router or a digest.
+    pub(crate) fn moves_without_copy(&self, ty: &Type) -> bool {
+        let ty = self.resolve_type(ty);
+        let ty = transparent_codegen_type(&ty);
+        matches!(ty, Type::Named(name) if name == "HttpRouter" || name == "DigestStream")
+            || (native_collection_handle(ty) && !self.async_owned_value_supported(ty))
+    }
+
+    /// Whether the statement releases what a function or closure returned. A
+    /// value with a copy of its own always leaves owned; a handle that cannot be
+    /// copied leaves owned only on the paths that made it, and the `return`
+    /// says so in a flag read right after the call.
+    pub(crate) fn record_returned_value(&mut self, result: BasicValueEnum<'ctx>, ty: Type) {
+        if self.async_owned_value_supported(&ty) {
+            self.record_owned_native_result(result, ty);
+        } else if self.moves_without_copy(&ty) {
+            let owned = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    self.get_or_declare_return_owned().as_pointer_value(),
+                    "return.owned",
+                )
+                .unwrap()
+                .into_int_value();
+            self.record_conditionally_owned_result(result, ty, owned);
+        }
+    }
+
+    /// Whether the value read from `source` arrives with its release, which the
+    /// new holder takes over: a temporary gives it up, and so does a binding.
+    pub(crate) fn take_moved_ownership(
+        &mut self,
+        source: &Expr,
+        value: BasicValueEnum<'ctx>,
+    ) -> IntValue<'ctx> {
+        let made = self.take_made_ownership(value);
+        let mut owned = made.unwrap_or_else(|| {
+            let untracked = self.leaves_temporaries_unregistered() && !reads_a_place(source);
+            self.context
+                .bool_type()
+                .const_int(u64::from(untracked), false)
+        });
+        let mut names = Vec::new();
+        moved_bindings(source, &mut names);
+        for name in names {
+            let Some(((slot, ty), flag)) = self.load_var(name).zip(self.ownership_flag(name))
+            else {
+                continue;
+            };
+            // Of the bindings a ternary names, only the one it chose moves.
+            let held = self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "moved.source")
+                .unwrap();
+            let chosen = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    held.into_pointer_value(),
+                    value.into_pointer_value(),
+                    "moved.chosen",
+                )
+                .unwrap();
+            let flagged = self
+                .builder
+                .build_load(self.context.bool_type(), flag, "moved.owned")
+                .unwrap()
+                .into_int_value();
+            let moves = self.builder.build_and(chosen, flagged, "moved").unwrap();
+            let stays = self
+                .builder
+                .build_and(
+                    flagged,
+                    self.builder.build_not(chosen, "moved.other").unwrap(),
+                    "moved.stays",
+                )
+                .unwrap();
+            self.builder.build_store(flag, stays).unwrap();
+            owned = self
+                .builder
+                .build_or(owned, moves, "moved.release")
+                .unwrap();
+        }
+        owned
+    }
+
+    /// Whether this statement was to release `value`, which it no longer does.
+    /// `None` when it never answered for it.
+    pub(crate) fn take_made_ownership(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Option<IntValue<'ctx>> {
+        if self.take_owned_native_result(value).is_some() {
+            return Some(self.context.bool_type().const_int(1, false));
+        }
+        let index = self
+            .pending_conditionally_owned_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())?;
+        Some(self.pending_conditionally_owned_results.remove(index).2)
+    }
+
+    /// The flag that says at run time whether `name` releases what it holds.
+    fn ownership_flag(&self, name: &str) -> Option<PointerValue<'ctx>> {
+        if !self.async_results.is_empty() {
+            return self
+                .async_frame_owned_initialization
+                .last()
+                .and_then(|flags| flags.get(name))
+                .copied();
+        }
+        let scope = self.scope_of(name)?;
+        self.conditionally_owned_vars[scope].get(name).copied()
+    }
+
+    /// Reads `flag` and clears it: whoever asked answers for the value now.
+    pub(crate) fn take_ownership_flag(&self, flag: PointerValue<'ctx>) -> IntValue<'ctx> {
+        let bool_type = self.context.bool_type();
+        let owned = self
+            .builder
+            .build_load(bool_type, flag, "value.owned")
+            .unwrap()
+            .into_int_value();
+        self.builder
+            .build_store(flag, bool_type.const_zero())
+            .unwrap();
+        owned
+    }
+
+    /// The flag lives in the entry block and starts clear there, so a path that
+    /// never stored a value has nothing to release.
+    pub(crate) fn set_ownership_flag(
+        &mut self,
+        scope: usize,
+        name: &str,
+        owned: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let known = self.conditionally_owned_vars[scope].get(name).copied();
+        let flag = if let Some(flag) = known {
+            flag
+        } else {
+            let bool_type = self.context.bool_type();
+            let flag = self.entry_alloca(bool_type, "value.owned.flag")?;
+            let next = flag
+                .as_instruction()
+                .and_then(inkwell::values::InstructionValue::get_next_instruction);
+            let entry = self.context.create_builder();
+            match (next, flag.as_instruction()) {
+                (Some(next), _) => entry.position_before(&next),
+                (None, Some(alloca)) => {
+                    entry.position_at_end(alloca.get_parent().ok_or("internal: detached flag")?);
+                }
+                (None, None) => return Err("internal: an ownership flag is not a slot".to_string()),
+            }
+            entry
+                .build_store(flag, bool_type.const_zero())
+                .map_err(|error| error.to_string())?;
+            self.conditionally_owned_vars[scope].insert(name.to_string(), flag);
+            flag
+        };
+        self.builder
+            .build_store(flag, owned)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Sets the flag that `record_returned_value` reads, and leaves the value to
+    /// the caller when this statement was the one to release it.
+    pub(crate) fn report_returned_ownership(
+        &mut self,
+        value: &Expr,
+        returned: BasicValueEnum<'ctx>,
+        ty: Option<&Type>,
+    ) {
+        if !ty.is_some_and(|ty| self.moves_without_copy(ty)) {
+            return;
+        }
+        let owned = self.take_moved_ownership(value, returned);
+        let flag = self.get_or_declare_return_owned();
+        self.builder
+            .build_store(flag.as_pointer_value(), owned)
+            .unwrap();
+    }
+
+    pub(crate) fn pending_plan(&self, val: BasicValueEnum<'ctx>) -> Option<&ReleasePlan> {
         self.pending_owned_native_results
             .iter()
             .find(|(pending, _, _)| pending.as_value_ref() == val.as_value_ref())
@@ -455,11 +808,31 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Whether the binding lives in this call. A module variable does not, and
     /// neither does what a reference names.
+    /// Whether this function holds `name` itself. What a closure reaches through
+    /// its environment is loaded from there, and belongs to the function around.
     fn is_local_slot(&self, name: &str) -> bool {
         !self.is_reference_binding(name)
-            && self
-                .load_var(name)
-                .is_some_and(|(slot, _)| slot.as_instruction().is_some())
+            && self.load_var(name).is_some_and(|(slot, _)| {
+                slot.as_instruction().is_some_and(|instruction| {
+                    instruction.get_opcode() != inkwell::values::InstructionOpcode::Load
+                })
+            })
+    }
+}
+
+/// The bindings `value` may be, when it is one of them and nothing new.
+fn moved_bindings<'a>(value: &'a Expr, names: &mut Vec<&'a str>) {
+    match value.kind() {
+        ExprKind::Ident(name) => names.push(name),
+        ExprKind::Ternary {
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            moved_bindings(then_expr, names);
+            moved_bindings(else_expr, names);
+        }
+        _ => {}
     }
 }
 
@@ -472,9 +845,22 @@ fn is_fresh_literal(value: &Expr) -> bool {
             | ExprKind::NewMap { .. }
             | ExprKind::NewSet { .. }
             | ExprKind::StrLit(_)
+            | ExprKind::ArrowFn { .. }
             | ExprKind::Null
             | ExprKind::None
     )
+}
+
+/// A value whose copies share one allocation through a counter.
+fn is_shared_value(ty: &Type) -> bool {
+    matches!(transparent_codegen_type(ty), Type::Str) || is_copied_with_functions(ty)
+}
+
+/// A value the program may keep using after copying it, and whose copies share
+/// the environments of the functions in it: reading it never takes it away.
+pub(crate) fn is_copied_with_functions(ty: &Type) -> bool {
+    let ty = transparent_codegen_type(ty);
+    ty.is_copy() && !ty.is_plain_data()
 }
 
 fn is_static_string_array(value: &Expr) -> bool {

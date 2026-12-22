@@ -11,7 +11,7 @@ O `<Dynamic>` renderiza um componente ou elemento HTML decidido dinamicamente em
 
 ## Uso com Componentes
 
-Passe uma função de componente ou um sinal contendo um componente para a propriedade `component`:
+Passe uma função de componente para a propriedade `component`, ou uma expressão que escolhe uma a partir de um sinal:
 
 ```tyrus
 import { Dynamic, signal } from "tyrus:web";
@@ -25,15 +25,15 @@ export const Details = () => {
 };
 
 export const DynamicPanel = () => {
-    let [activeTab, setActiveTab] = signal<unknown>(Overview);
+    let [activeTab, setActiveTab] = signal<string>("overview");
 
     return (
         <div>
             <div class="tab-controls">
-                <button onClick={() => setActiveTab(Overview)}>Overview</button>
-                <button onClick={() => setActiveTab(Details)}>Details</button>
+                <button onClick={() => setActiveTab("overview")}>Overview</button>
+                <button onClick={() => setActiveTab("details")}>Details</button>
             </div>
-            <Dynamic component={activeTab} />
+            <Dynamic component={activeTab === "overview" ? Overview : Details} />
         </div>
     );
 };

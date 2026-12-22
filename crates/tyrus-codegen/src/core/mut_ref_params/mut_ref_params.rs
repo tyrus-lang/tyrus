@@ -56,7 +56,7 @@ impl<'ctx> Codegen<'ctx> {
     /// `string[]` local track their ownership at run time instead of by a plan:
     /// one that still aliases another value gets a copy of its own, and its
     /// own tracking keeps releasing it.
-    fn own_borrowed_root(&mut self, name: &str) -> Result<(), String> {
+    pub(crate) fn own_borrowed_root(&mut self, name: &str) -> Result<(), String> {
         let string_bit = self.mutable_string_ownership_slot(name);
         let array_mode = self.string_array_ownership_slot(name);
         if string_bit.is_none() && array_mode.is_none() {
@@ -76,6 +76,21 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let Some(bit_slot) = string_bit {
             self.emit_own_mutable_string(function, slot, bit_slot, &ty)?;
+        }
+        Ok(())
+    }
+
+    /// An assignment may leave a string or a `string[]` aliasing another value.
+    /// One a closure of this frame also assigns takes a copy of its own.
+    pub(crate) fn own_lent_assignment(&mut self, stmt: &Stmt) -> Result<(), String> {
+        if let StmtKind::Assign { name, .. } = stmt.kind()
+            && !self.current_block_terminated()
+            && !self.is_reference_binding(name)
+            && self
+                .load_var(name)
+                .is_some_and(|(slot, _)| self.lent_bindings.contains(&slot))
+        {
+            return self.own_borrowed_root(name);
         }
         Ok(())
     }
@@ -122,15 +137,23 @@ impl<'ctx> Codegen<'ctx> {
     pub(crate) fn emit_mut_ref_argument(
         &mut self,
         argument: &Expr,
+        parameter: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let address = match argument.kind() {
-            ExprKind::Borrow {
-                place: Some(place), ..
-            } => self.emit_place_ptr(place)?.0,
-            ExprKind::Borrow {
-                name, place: None, ..
+            ExprKind::Borrow { name, place, .. } => {
+                let root = Expr::synthetic(ExprKind::Ident(name.clone()));
+                let place = place.as_deref().unwrap_or(&root);
+                let expected = self.resolve_type(parameter);
+                if matches!(
+                    transparent_codegen_type(&expected),
+                    Type::Optional(_) | Type::Union(_)
+                ) {
+                    self.emit_place_ptr(place)?.0
+                } else {
+                    self.emit_present_place_ptr(place)?.0
+                }
             }
-            | ExprKind::Ident(name) => {
+            ExprKind::Ident(name) => {
                 self.load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?
                     .0

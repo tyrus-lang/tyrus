@@ -1,0 +1,35 @@
+enum C {
+    Red,
+    Blue,
+    Green,
+}
+
+function main(): void {
+    const c: C = C.Blue;
+
+    match (c) {
+        C.Red => {
+            print("r");
+        }
+        C.Blue => {
+            print("b");
+        }
+        _ => {
+            print("o");
+        }
+    }
+
+    match (C.Green) {
+        C.Red => {
+            print("r");
+        }
+        C.Blue => {
+            print("b");
+        }
+        _ => {
+            print("o");
+        }
+    }
+
+    print(c === C.Blue);
+}

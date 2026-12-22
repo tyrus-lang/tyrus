@@ -107,9 +107,7 @@ pub unsafe extern "C" fn tyrus_drop_promise_closure_context(context: *mut c_void
             return;
         }
         let closure = &*context.cast::<TyrusPromiseClosureContext>();
-        if !closure.environment.is_null() {
-            free(closure.environment);
-        }
+        crate::closure::tyrus_closure_release(closure.environment);
         free(context);
     }
 }

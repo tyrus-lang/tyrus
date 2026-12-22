@@ -1,0 +1,4 @@
+interface User { id: i32; name: string; }
+async function find(n: i32): Promise<Result<User, string>> { if (n > 1) { const u: User = { id: n, name: "n" + n.toString() }; return Ok(u); } return Err("no" + n.toString()); }
+async function visit(n: i32): Promise<string> { const user = match await find(n) { Ok(user) => user, Err(error) => { return error; } }; await find(1); return user.name; }
+async function main(): Promise<void> { print(await visit(1)); print(await visit(2)); }

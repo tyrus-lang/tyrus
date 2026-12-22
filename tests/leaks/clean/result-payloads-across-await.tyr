@@ -1,0 +1,5 @@
+// The same payloads, delivered by a promise.
+interface U { id: i64; n?: string; t: string; }
+async function b(n: i64): Promise<Result<U, string>> { if (n > 3) { return Err("e" + "f"); } return Ok({ id: n, n: "a" + "b", t: "c" + "d" }); }
+async function o(n: i64): Promise<Result<string?, u8>> { if (n > 3) { return Err(4); } return Ok("e" + "f"); }
+async function main(): Promise<void> { match (await b(1)) { Ok(v) => { print(v); } Err(e) => {} } match (await b(5)) { Ok(v) => { print(v); } Err(e) => { print(e); } } match (await o(1)) { Ok(v) => { print(v ?? "-"); } Err(e) => {} } match (await o(5)) { Ok(v) => { print(v ?? "-"); } Err(e) => { print(e); } } }

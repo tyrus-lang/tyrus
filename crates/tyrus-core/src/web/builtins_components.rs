@@ -250,6 +250,45 @@ pub(super) fn populate_web_builtins_components(map: &mut HashMap<String, ExportI
             },
         ),
         (
+            "PointerEvent".to_string(),
+            ExportInfo {
+                target: "PointerEvent".to_string(),
+                ty: Type::Named("PointerEvent".to_string()),
+                interface_fields: Some(pointer_event_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "WebFile".to_string(),
+            ExportInfo {
+                target: "WebFile".to_string(),
+                ty: Type::Named("WebFile".to_string()),
+                interface_fields: Some(web_file_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "WebDate".to_string(),
+            ExportInfo {
+                target: "WebDate".to_string(),
+                ty: Type::Named("WebDate".to_string()),
+                interface_fields: Some(web_date_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "DragEvent".to_string(),
             ExportInfo {
                 target: "DragEvent".to_string(),

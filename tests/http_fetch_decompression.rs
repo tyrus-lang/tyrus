@@ -303,13 +303,12 @@ import { fetch, FetchOptions, HttpClientResponse, HttpClientStreamResponse, Http
 import { ReadableStream, StreamError } from "tyrus:stream";
 
 async function show(path: string): Promise<void> {
-    try {
-        const response: HttpClientResponse = await fetch(`http://127.0.0.1:PORT${path}`, { maxBodySize: "64mb" });
-        console.log(response.text());
-        response.close();
-    } catch (error: HttpError) {
-        console.log(error.code);
-    }
+    const response: HttpClientResponse = await fetch(`http://127.0.0.1:PORT${path}`, { maxBodySize: "64mb" }) onfail {
+        console.log(response.code);
+        return;
+    };
+    console.log(response.text());
+    response.close();
 }
 
 async function drain(body: ReadableStream<u8[]>): Promise<void> {
@@ -324,7 +323,10 @@ async function drain(body: ReadableStream<u8[]>): Promise<void> {
 
 async function streamed(path: string): Promise<void> {
     try {
-        const response: HttpClientStreamResponse = await fetch.stream(`http://127.0.0.1:PORT${path}`, { maxBodySize: "64mb" });
+        const response: HttpClientStreamResponse = await fetch.stream(`http://127.0.0.1:PORT${path}`, { maxBodySize: "64mb" }) onfail {
+            console.log("stream", response.code);
+            return;
+        };
         const body: ReadableStream<u8[]> = await response.stream();
         response.close();
         await drain(body);

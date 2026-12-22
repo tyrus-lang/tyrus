@@ -3,6 +3,30 @@ use super::*;
 impl BorrowChecker {
     #[allow(clippy::too_many_lines)]
     pub(super) fn check_expr_read(&mut self, expr: &Expr) {
+        self.at_site(expr.span, |checker| checker.check_expr_read_inner(expr));
+    }
+
+    /// Reports a use of `name`, whose value is gone, and what took it.
+    fn moved_value_error(&mut self, name: &str) {
+        let Some(var) = self.lookup(name) else {
+            return;
+        };
+        if var.availability == Availability::Dropped {
+            self.error(format!("error: use of dropped value: `{name}`"));
+            return;
+        }
+        let captured_by = var.captured_by;
+        let message = format!("error: use of moved value: `{name}`");
+        if let Some(closure) = captured_by {
+            self.error_move_sites
+                .entry(message.clone())
+                .or_insert(closure);
+            self.closure_capture_errors.insert(message.clone());
+        }
+        self.error(message);
+    }
+
+    fn check_expr_read_inner(&mut self, expr: &Expr) {
         match expr.kind() {
             ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
@@ -86,15 +110,7 @@ impl BorrowChecker {
                     self.error(format!("error: use of undeclared variable `{name}`"));
                 }
                 Some(v) if v.availability == Availability::Moved => {
-                    let captured_by = v.captured_by;
-                    let message = format!("error: use of moved value: `{name}`");
-                    if let Some(closure) = captured_by {
-                        self.error_move_sites
-                            .entry(message.clone())
-                            .or_insert(closure);
-                        self.closure_capture_errors.insert(message.clone());
-                    }
-                    self.error(message);
+                    self.moved_value_error(name);
                 }
                 Some(v) if v.availability == Availability::Dropped => {
                     self.error(format!("error: use of dropped value: `{name}`"));
@@ -109,7 +125,7 @@ impl BorrowChecker {
                 Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
                     "error: cannot use `{name}` while it is mutably borrowed"
                 )),
-                _ => {}
+                _ => self.check_closure_writes(name),
             },
 
             ExprKind::Borrow {
@@ -164,10 +180,11 @@ impl BorrowChecker {
                     None => {}
                     Some((owns, var_mutable, borrow)) => {
                         if !owns {
-                            self.error(format!("error: cannot borrow moved value `{name}`"));
+                            self.moved_value_error(name);
                             return;
                         }
                         if *mutable {
+                            self.note_write(name);
                             if !var_mutable {
                                 self.error(format!(
                                     "error: cannot borrow `{name}` as mutable because it is declared `const`"
@@ -239,6 +256,7 @@ impl BorrowChecker {
             | ExprKind::PostfixIncr(inner)
             | ExprKind::PostfixDecr(inner) => {
                 if let ExprKind::Ident(name) = inner.as_ref().kind() {
+                    self.note_write(name);
                     match self.lookup(name) {
                         None => self.error(format!("error: use of undeclared variable `{name}`")),
                         Some(v) if !v.mutable => {
@@ -280,8 +298,15 @@ impl BorrowChecker {
                         self.error(format!("error: use of dropped value: `{callee}`"));
                     }
                 }
+                self.check_closure_writes(callee);
+                let lent = self.borrows_ended_by_call(callee, args);
                 for arg in args {
                     self.check_expr_read(arg);
+                }
+                for (name, before) in lent {
+                    if let Some(var) = self.lookup_mut(&name) {
+                        var.borrow = before;
+                    }
                 }
                 if matches!(
                     callee.as_str(),
@@ -371,6 +396,7 @@ impl BorrowChecker {
                         && matches!(object.as_ref().kind(), ExprKind::Ident(name) if self.data_interface_names.contains(name)));
                 if !builtin_namespace {
                     self.check_expr_read(object);
+                    self.check_method_write(object, method, args);
                 }
                 if matches!(
                     method.as_str(),
@@ -395,7 +421,9 @@ impl BorrowChecker {
                         for name in &free {
                             self.declare(name, false, Type::Infer);
                         }
-                        self.check_expr_read(arg);
+                        self.check_callbacks_of(object, method, |checker| {
+                            checker.check_expr_read(arg);
+                        });
                         self.pop_scope();
                     }
                     return;
@@ -427,7 +455,13 @@ impl BorrowChecker {
                     self.in_non_escaping_callback = true;
                 }
                 if let Some(first) = args.first() {
-                    self.check_expr_read(first);
+                    if sync_callback {
+                        self.check_callbacks_of(object, method, |checker| {
+                            checker.check_expr_read(first);
+                        });
+                    } else {
+                        self.check_expr_read(first);
+                    }
                 }
                 if sync_callback {
                     self.in_non_escaping_callback = prev_flag;
@@ -495,20 +529,22 @@ impl BorrowChecker {
                 body,
                 ..
             } => {
-                let is_escaping = !self.in_non_escaping_callback;
+                let is_escaping = !self.in_non_escaping_callback
+                    && !self.confined_closures.contains_literal(expr.span);
                 self.in_non_escaping_callback = false;
                 let previous_async_depth = self.async_depth;
                 self.async_depth = if *is_async { 1 } else { 0 };
 
-                let capture_names = closure_capture_names(params, body);
+                let capture_names = crate::free_names::closure_free_names(params, body);
                 let captures: Vec<(String, Type)> = capture_names
                     .iter()
+                    .filter(|name| !self.is_module_binding(name))
                     .filter_map(|name| self.lookup(name).map(|v| (name.clone(), v.ty.clone())))
                     .collect();
 
                 if is_escaping {
                     for (name, ty) in &captures {
-                        if self.reactive_bindings.contains(name) {
+                        if self.is_reactive(name) {
                             continue;
                         }
                         if let Some(v) = self.lookup(name) {
@@ -535,15 +571,19 @@ impl BorrowChecker {
                     }
                 }
 
+                self.closure_writes.push((self.scopes.len(), Vec::new()));
                 self.push_scope();
 
                 if is_escaping {
                     for (name, ty) in &captures {
-                        if self.reactive_bindings.contains(name) {
+                        if self.is_reactive(name) {
                             continue;
                         }
                         if !ty.is_copy() {
                             self.declare(name, false, ty.clone());
+                            if let Some(copy) = self.lookup_mut(name) {
+                                copy.copied_into_closure = true;
+                            }
                         }
                     }
                 }
@@ -585,12 +625,17 @@ impl BorrowChecker {
                 let prev_liveness = self.current_liveness.replace(liveness);
                 self.check_stmt_sequence(body);
                 self.pop_scope();
+                self.last_closure_writes = self
+                    .closure_writes
+                    .pop()
+                    .map(|(_, writes)| writes)
+                    .unwrap_or_default();
                 self.async_depth = previous_async_depth;
                 self.current_liveness = prev_liveness;
 
                 if is_escaping {
                     for (name, ty) in &captures {
-                        if self.reactive_bindings.contains(name) {
+                        if self.is_reactive(name) {
                             continue;
                         }
                         if !ty.is_copy() {

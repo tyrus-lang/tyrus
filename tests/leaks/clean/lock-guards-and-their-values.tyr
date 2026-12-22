@@ -1,0 +1,40 @@
+// A guard closes with its block, and the value it guards is the lock's own.
+import { Mutex, RwLock, channel } from "tyrus:task";
+
+interface Item {
+    id: i64;
+    name: string;
+    note?: string;
+}
+
+async function main(): Promise<void> {
+    const items = Mutex<Item[]>([]);
+    for (let i = 0; i < 3; i += 1) {
+        const guard = await items.lock();
+        guard.value.push({ id: 1, name: "n".repeat(3), note: "o".repeat(2) });
+        if (i === 1) {
+            continue;
+        }
+        guard.value[0].name += "x".repeat(2);
+    }
+    if (true) {
+        const guard = await items.lock();
+        guard.value = guard.value.filter((item) => item.id > 0);
+        print(guard.value.length);
+    }
+    const shared = RwLock<Item>({ id: 1, name: "r".repeat(4) });
+    if (true) {
+        const guard = await shared.write();
+        guard.value.note = "w".repeat(4);
+    }
+    if (shared.tryRead()) {
+        const reader = await shared.read();
+        const copy: Item = reader.value;
+        print(copy.note ?? "-");
+    }
+    const [sender, receiver] = channel<Item>();
+    await sender.send({ id: 2, name: "c".repeat(4) });
+    await sender.send({ id: 3, name: "lost".repeat(2) });
+    const received = await receiver.recv();
+    print(received ? received.name : "-");
+}

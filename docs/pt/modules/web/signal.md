@@ -38,6 +38,12 @@ Quando um sinal é lido em interpolações JSX (`{count}`) ou atributos dinâmic
 
 Diferente de motores que usam diff completo de Virtual DOM e re-renderizam árvores inteiras de componentes, os signals disparam atualizações exclusivamente no nó de texto ou atributo do DOM que leu o valor.
 
+## Sinais em Props e Funções
+
+Uma prop lida dentro do JSX ou de um atributo acompanha o sinal que recebeu, e o mesmo vale para a chamada de uma função que lê um sinal. Um valor guardado numa `const` enquanto o componente executa é lido uma vez e continua como estava:
+
+<!-- @include: ../../../.fragments/modules/web/signal/props.md -->
+
 ## Atualização Funcional do Setter
 
 O setter também aceita uma função transformadora que recebe o valor anterior e retorna o próximo valor:

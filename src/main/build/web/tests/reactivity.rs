@@ -1809,6 +1809,10 @@ const accessorSecondText = container.children[0].textContent;
 const accessorFirstDisposedOnSwitch = accessorFirstCleanupCount;
 const accessorServerHtml = renderToString(Dynamic(accessorProps));
 accessorUnmount();
+const loneMatchUnmount = mount("#switch", Match({{ when: true }}, ["lonely"]));
+const loneMatchText = container.textContent;
+loneMatchUnmount();
+const loneMatchHtml = renderToString(Match({{ when: true }}, ["lonely"]));
 console.log(JSON.stringify({{
   firstText,
   secondText,
@@ -1822,7 +1826,9 @@ console.log(JSON.stringify({{
   accessorSecondText,
   accessorFirstDisposedOnSwitch,
   accessorSecondDisposedOnUnmount: accessorSecondCleanupCount,
-  accessorServerHtml
+  accessorServerHtml,
+  loneMatchText,
+  loneMatchHtml
 }}));
 "##
     );
@@ -1840,7 +1846,7 @@ console.log(JSON.stringify({{
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        r#"{"firstText":"first","secondText":"second","firstDisposedOnSwitch":1,"secondDisposedOnUnmount":1,"dynamicFirstText":"dynamic-first","dynamicSecondText":"dynamic-second","dynamicFirstDisposedOnSwitch":1,"dynamicSecondDisposedOnUnmount":1,"accessorFirstText":"accessor-first","accessorSecondText":"accessor-second","accessorFirstDisposedOnSwitch":1,"accessorSecondDisposedOnUnmount":1,"accessorServerHtml":"accessor-second"}"#
+        r#"{"firstText":"first","secondText":"second","firstDisposedOnSwitch":1,"secondDisposedOnUnmount":1,"dynamicFirstText":"dynamic-first","dynamicSecondText":"dynamic-second","dynamicFirstDisposedOnSwitch":1,"dynamicSecondDisposedOnUnmount":1,"accessorFirstText":"accessor-first","accessorSecondText":"accessor-second","accessorFirstDisposedOnSwitch":1,"accessorSecondDisposedOnUnmount":1,"accessorServerHtml":"accessor-second","loneMatchText":"","loneMatchHtml":""}"#
     );
 }
 

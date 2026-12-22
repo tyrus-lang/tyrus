@@ -16,6 +16,8 @@ Pase un elemento JSX o una función que recibe el error y una devolución de lla
 ```tyrus
 import { ErrorBoundary, WebError } from "tyrus:web";
 
+const ComplexWidget = () => <section>Details</section>;
+
 export const SafeSection = () => {
     return (
         <ErrorBoundary

@@ -35,11 +35,11 @@ Binding a non-Copy field, as in `const path = current.pathname;`, moves that fie
 
 ### Closures Own What They Capture
 
-A closure that can outlive the statement that creates it takes ownership of every non-Copy binding it mentions, so the binding is moved when the closure is created. Using it afterward is `E0382` with the mention inside the closure labeled as the capture. Use the binding before the closure is created, or give the closure its own copy:
+A closure that can outlive the function that creates it takes ownership of every non-Copy binding it mentions, so the binding is moved when the closure is created. Using it afterward is `E0382` with the mention inside the closure labeled as the capture. Use the binding before the closure is created, or give the closure its own copy:
 
 <!-- @include: ../.fragments/language/ownership/closure-captures.md -->
 
-A closure captures only from the function directly around it. A binding two functions out, such as a component's value read inside a callback nested in another callback, is `E0435`; read it into a binding of the function in the middle, with `.copy()` for a value that is not Copy, and capture that binding, or pass the value down as a parameter.
+A closure that every mention only calls stays inside its function, so it borrows instead: it reads and writes the bindings themselves, and they remain usable after it is created. The same goes for the callback of an array method such as `forEach`. A closure captures from every function around it, at any depth.
 
 ## Borrowing
 
@@ -97,9 +97,9 @@ Once a borrowed reference is no longer accessed, the owned value can be moved or
 
 <!-- @include: ../.fragments/language/ownership/nll-move-after-borrow.md -->
 
-### Reassignment of References
+### Assigning Through a Reference
 
-Reassigning a mutable reference to a new target immediately releases the borrow on the previous target:
+A mutable reference keeps pointing at the value it was created from. Assigning to it writes to that value, so a binding for another target is a new reference:
 
 <!-- @include: ../.fragments/language/ownership/nll-reassignment.md -->
 
@@ -114,6 +114,26 @@ NLL only shortens lifetimes to where references are actually needed; it never al
 ::: danger error
 <!-- @include: ../.fragments/language/ownership/nll-escape-prevention-diagnostic.md -->
 :::
+
+### Changing a Borrowed Collection
+
+A reference to an element, and a callback that visits the elements, both need the collection to stay as it is. Changing it while either is alive is refused with `E0506`:
+
+::: danger error
+<!-- @include: ../.fragments/language/ownership/borrowed-collection.md -->
+:::
+
+::: danger error
+<!-- @include: ../.fragments/language/ownership/visited-collection.md -->
+:::
+
+A `for...of` loop may change its own array: it visits the elements the array had when the loop started.
+
+<!-- @include: ../.fragments/language/ownership/visited-collection-fixed.md -->
+
+A reference passed to a function is lent only until the call returns, unless the function returns a reference to it:
+
+<!-- @include: ../.fragments/language/ownership/loan-ends-with-call.md -->
 
 ## Nullable Values
 

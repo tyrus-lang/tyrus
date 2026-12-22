@@ -1,0 +1,10 @@
+function main(): void {
+    let p: Set<i32> = Set([1, 2]);
+
+    for (const k of p) {
+        p.add(k + 10);
+        p.delete(k);
+    }
+
+    print(p.size);
+}

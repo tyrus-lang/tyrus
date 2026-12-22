@@ -2449,10 +2449,10 @@ fn a_member_of_an_unimported_type_offers_the_import_and_keeps_the_others() {
     let source = "// entry\nimport * as os from \"tyrus:os\";\n// shapes\nimport { origin, type Line } from \"./shapes\";\nconst main = (): void => { const q = origin(); const l: Line = { size: 1 }; print(q.x); print(l.size); print(os.hostname()); };\n";
     let (diagnostic, fixes) = foreign_type_fixes(source, "E0609");
     let line = source.lines().nth(4).unwrap();
-    let start = line.find("q.x").unwrap();
+    let start = line.find("q.x").unwrap() + "q.".len();
     assert_eq!(diagnostic["range"]["start"]["line"], 4, "{diagnostic}");
     assert_eq!(diagnostic["range"]["start"]["character"], start);
-    assert_eq!(diagnostic["range"]["end"]["character"], start + 3);
+    assert_eq!(diagnostic["range"]["end"]["character"], start + 1);
     let (_, fixed) = fixes
         .iter()
         .find(|(title, _)| title == "Import `Point` from `./shapes`")
@@ -2463,6 +2463,95 @@ fn a_member_of_an_unimported_type_offers_the_import_and_keeps_the_others() {
             "{ origin, type Line } from \"./shapes\";",
             "{ type Line, origin, Point } from \"./shapes\";\n"
         )
+    );
+}
+
+#[test]
+fn an_import_of_a_misspelled_name_offers_the_right_one() {
+    let source = "import { orgin } from \"./shapes\";\nconst main = (): void => { print(1); };\n";
+    let (diagnostic, fixes) = foreign_type_fixes(source, "E0432");
+    assert_eq!(diagnostic["range"]["start"]["character"], 9, "{diagnostic}");
+    assert_eq!(diagnostic["range"]["end"]["character"], 14, "{diagnostic}");
+    assert!(
+        fixes.contains(&(
+            "Replace with `origin`".to_string(),
+            source.replace("orgin", "origin")
+        )),
+        "{fixes:?}"
+    );
+
+    let source = "import { cpus } from \"tyrus:oss\";\nconst main = (): void => { print(1); };\n";
+    let (diagnostic, fixes) = foreign_type_fixes(source, "E0432");
+    assert_eq!(
+        diagnostic["range"]["start"]["character"], 21,
+        "{diagnostic}"
+    );
+    assert!(
+        fixes.contains(&(
+            "Replace with `tyrus:os`".to_string(),
+            source.replace("tyrus:oss", "tyrus:os")
+        )),
+        "{fixes:?}"
+    );
+}
+
+#[test]
+fn a_loose_equality_offers_the_strict_operator() {
+    for (written, strict) in [("==", "==="), ("!=", "!==")] {
+        let source = format!(
+            "const main = (): void => {{\n    const a: i32 = 1;\n    if (a {written} 2) {{ print(a); }}\n}};\n"
+        );
+        let (diagnostic, fixes) = foreign_type_fixes(&source, "E3324");
+        assert_eq!(
+            diagnostic["range"]["start"]["character"], 10,
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic["range"]["end"]["character"], 12, "{diagnostic}");
+        assert!(
+            fixes.contains(&(
+                format!("Replace with `{strict}`"),
+                source.replace(written, strict)
+            )),
+            "{fixes:?}"
+        );
+    }
+}
+
+#[test]
+fn files_that_import_each_other_are_reported_in_the_editor() {
+    let directory = temp_workspace();
+    let root = directory.path();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{"project":{"name":"p","version":"0.1.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.tyr"),
+        "import { start } from \"./main\";\nexport const total = (): i32 => start;\n",
+    )
+    .unwrap();
+    let main = root.join("src/main.tyr");
+    let source = "import { total } from \"./lib\";\nexport const start = 1;\nconst main = (): void => { print(total()); };\n";
+    fs::write(&main, source).unwrap();
+    let uri = file_uri(&main);
+    let mut lsp = LspProcess::start(root);
+    lsp.open(&main, 1, source);
+    let diagnostics = lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "E3323");
+    let cycle = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "E3323")
+        .unwrap();
+    assert_eq!(cycle["range"]["start"]["line"], 0, "{cycle}");
+    assert_eq!(cycle["range"]["start"]["character"], 22, "{cycle}");
+    assert!(
+        cycle["message"]
+            .as_str()
+            .unwrap()
+            .contains("src/main.tyr -> src/lib.tyr -> src/main.tyr"),
+        "{cycle}"
     );
 }
 

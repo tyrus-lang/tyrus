@@ -1,7 +1,6 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::FloatLiteral;
-use tyrus_core::ast::StmtKind;
 
 fn is_plain_decimal_literal(text: &str) -> bool {
     let text = text.strip_prefix(['+', '-']).unwrap_or(text);
@@ -33,30 +32,6 @@ pub(super) fn const_float_literal<'ctx>(
     } else {
         ty.const_float(literal.value())
     }
-}
-
-pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
-    let mut names = tyrus_core::ast::block_referenced_identifiers(body);
-    for parameter in params {
-        for name in parameter.pattern.binding_names() {
-            names.remove(name);
-        }
-    }
-    for statement in body {
-        match statement.kind() {
-            StmtKind::VarDecl { name, .. } => {
-                names.remove(name);
-            }
-            StmtKind::ArrayDestructure { bindings, .. }
-            | StmtKind::ObjectDestructure { bindings, .. } => {
-                for binding in bindings {
-                    names.remove(&binding.name);
-                }
-            }
-            _ => {}
-        }
-    }
-    names
 }
 
 pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
@@ -237,7 +212,8 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         }
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
-            "tuple_{}",
+            "tuple{}_{}",
+            elements.len(),
             elements
                 .iter()
                 .map(mangle_type)
@@ -252,13 +228,27 @@ pub(super) fn mangle_type(ty: &Type) -> String {
             format!("result_{}_or_{}", mangle_type(success), mangle_type(error))
         }
         Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => format!(
-            "fn_{}_to_{}",
+            "fn{}_{}_to_{}",
+            params.len(),
             params.iter().map(mangle_type).collect::<Vec<_>>().join("_"),
             mangle_type(ret)
         ),
-        Type::Object(_) => "object".to_string(),
+        Type::Object(fields) => {
+            // Two objects without a name differ in their fields only, and a
+            // function made for one must never be taken for the other.
+            let fields = fields
+                .iter()
+                .map(|field| {
+                    let optional = if field.optional { "_optional" } else { "" };
+                    let name = &field.name;
+                    format!("{}_{name}{optional}_{}", name.len(), mangle_type(&field.ty))
+                })
+                .collect::<Vec<_>>();
+            format!("object{}_{}", fields.len(), fields.join("_"))
+        }
         Type::Union(variants) => format!(
-            "union_{}",
+            "union{}_{}",
+            variants.len(),
             variants
                 .iter()
                 .map(mangle_type)
@@ -281,8 +271,9 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         }
         Type::TypeQuery(expr) => format!("typeof_{}", expr_display(expr)),
         Type::Apply { name, args } => {
+            let count = args.len();
             let args = args.iter().map(mangle_type).collect::<Vec<_>>().join("_");
-            format!("{name}_of_{args}")
+            format!("{name}_of{count}_{args}")
         }
         Type::KeyOf(inner) => format!("keyof_{}", mangle_type(inner)),
         Type::Conditional { .. } => "conditional".to_string(),
@@ -318,98 +309,6 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
     tyrus_core::type_checker::is_functional_array_method_surface(method) || method == "count"
 }
 
-/// Whether `ty` is an opaque native collection handle, a pointer the runtime
-/// allocated and only the runtime can free.
-///
-/// The companion of `emit_owned_native_value_free`'s collection
-/// arms: this answers *whether* one of them applies, that match answers *which*
-/// one. The two lists have to agree, and a type present there but missing here
-/// is a leak rather than a crash, a handle nobody claims is a handle nobody
-/// releases, which is exactly how a `SortedSet` returned out of a function
-/// leaked (`tests/leaks/`). The match has no wildcard arm for that reason: a
-/// `Type` variant added later stops compiling here until someone says which
-/// side it belongs to, rather than defaulting to the silent, leaking one.
-///
-/// These types are deliberately outside `async_owned_value_supported`: that
-/// predicate also drives frame layout and deep-clone glue, neither of which an
-/// opaque handle has. Widening it was tried and reverted for exactly that
-/// reason; ownership at a call boundary is a separate question and gets this
-/// separate answer.
 pub(super) fn native_collection_handle(ty: &Type) -> bool {
-    match ty {
-        Type::Throws { function, .. } => native_collection_handle(function),
-        Type::Map(_, _)
-        | Type::Set(_)
-        | Type::BinaryHeap(_)
-        | Type::BinomialHeap(_)
-        | Type::UnionFind(_)
-        | Type::Counter(_)
-        | Type::Deque(_)
-        | Type::FenwickTree
-        | Type::BubbleSort
-        | Type::SegmentTree
-        | Type::SparseTable
-        | Type::SegmentTreeLazy
-        | Type::BitSet
-        | Type::LinkedList(_)
-        | Type::DoubleLinkedList(_)
-        | Type::AvlTree(_)
-        | Type::RedBlackTree(_)
-        | Type::SplayTree(_)
-        | Type::Treap(_)
-        | Type::SortedSet(_)
-        | Type::SkipList(_)
-        | Type::SortedMap(_, _)
-        | Type::Graph(_, _)
-        | Type::Trie
-        | Type::BloomFilter
-        | Type::SuffixTree
-        | Type::Lca
-        | Type::Hld
-        | Type::Centroid => true,
-        Type::Infer
-        | Type::I8
-        | Type::I16
-        | Type::I32
-        | Type::I64
-        | Type::I128
-        | Type::Isize
-        | Type::U8
-        | Type::U16
-        | Type::U32
-        | Type::U64
-        | Type::U128
-        | Type::Usize
-        | Type::F32
-        | Type::F64
-        | Type::F128
-        | Type::Decimal
-        | Type::Bool
-        | Type::Char
-        | Type::Regex
-        | Type::Str
-        | Type::Void
-        | Type::Named(_)
-        | Type::Generic(_)
-        | Type::Array(_)
-        | Type::Tuple(_)
-        | Type::Readonly(_)
-        | Type::Ref(_)
-        | Type::MutRef(_)
-        | Type::Optional(_)
-        | Type::Result { .. }
-        | Type::Range(_)
-        | Type::Function { .. }
-        | Type::GenericFunction { .. }
-        | Type::Object(_)
-        | Type::Union(_)
-        | Type::Unknown
-        | Type::Never
-        | Type::Lit(_)
-        | Type::TypeQuery(_)
-        | Type::Apply { .. }
-        | Type::KeyOf(_)
-        | Type::Conditional { .. }
-        | Type::InferVar(_) => false,
-    }
+    tyrus_core::native_handles::is_collection_handle(ty)
 }

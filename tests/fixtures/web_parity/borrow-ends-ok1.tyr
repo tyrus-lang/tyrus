@@ -1,0 +1,19 @@
+interface S {
+    xs: string[];
+}
+
+const len = (s: &S): usize => {
+    return s.xs.length;
+};
+
+function main(): void {
+    let s: S = { xs: ["a"] };
+    const r = &s;
+    print(r.xs.length);
+    s.xs.push("b");
+    print(len(&s));
+    s.xs.push("c");
+    const k = len(&s);
+    s.xs.push("d");
+    print(k, s.xs);
+}

@@ -26,12 +26,11 @@ async function fetchInline(base: string): Promise<i32> {
     // A closure nested in an async function: the shape that did not compile.
     let seen: i32 = 0;
     const once = async (): Promise<void> => {
-        try {
-            const note = await fetch.get(`${base}/note`);
-            note.close();
-        } catch (error: HttpError) {
+        const note = await fetch.get(`${base}/note`) onfail {
             console.log("the inline request failed");
-        }
+            return;
+        };
+        note.close();
     };
     const work: Promise<void> = once();
     await work;
@@ -41,18 +40,19 @@ async function fetchInline(base: string): Promise<i32> {
 
 async function fetchFromBinding(base: string): Promise<i32> {
     const url: string = `${base}/note`;
-    try {
-        const first = await fetch.get(url);
-        first.close();
-        // Read again afterwards: releasing the binding here would have freed
-        // what this still uses.
-        const second = await fetch(url);
-        second.close();
-        return url.length as i32 > 0 ? 1 : 0;
-    } catch (error: HttpError) {
+    const first = await fetch.get(url) onfail {
         console.log("the bound request failed");
         return 0;
-    }
+    };
+    first.close();
+    // Read again afterwards: releasing the binding here would have freed
+    // what this still uses.
+    const second = await fetch(url) onfail {
+        console.log("the bound request failed");
+        return 0;
+    };
+    second.close();
+    return url.length as i32 > 0 ? 1 : 0;
 }
 
 async function netInline(host: string): Promise<i32> {

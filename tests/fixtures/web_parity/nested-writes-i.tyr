@@ -1,0 +1,10 @@
+interface Q {
+    xs: i32[];
+}
+
+function main(): void {
+    let qs: Q[][] = [[{ xs: [1] }]];
+    qs[0][0].xs.push(2);
+    qs[0].push({ xs: [3] });
+    print(qs[0].length, qs[0][0].xs, qs[0][1].xs);
+}

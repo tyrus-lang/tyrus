@@ -1,18 +1,16 @@
 ```tyrus
-import { ArchiveError, ArchiveSummary, unpackStream } from "tyrus:archive";
-import { FsError, readFileStream } from "tyrus:fs";
-import { ReadableStream } from "tyrus:stream";
+import { ArchiveSummary, unpackStream } from "tyrus:archive";
+import { readFileStream } from "tyrus:fs";
 
 async function restore(): Promise<void> {
-    try {
-        const input: ReadableStream<u8[]> = readFileStream("./site.tgz");
-        const summary = await unpackStream(input, "./restored") onfail {
-            printError(summary.code);
-            return;
-        };
-        print(summary.entries); // 3
-    } catch (error: FsError) {
-        printError(error.code);
-    }
+    const input = readFileStream("./site.tgz") onfail {
+        printError(input.code);
+        return;
+    };
+    const summary = await unpackStream(input, "./restored") onfail {
+        printError(summary.code);
+        return;
+    };
+    print(summary.entries); // 3
 }
 ```

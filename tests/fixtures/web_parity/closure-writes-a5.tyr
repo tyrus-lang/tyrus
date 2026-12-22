@@ -1,0 +1,7 @@
+function main(): void {
+    const m: Map<string, i32> = { };
+    ["k", "k", "j"].forEach((k) => {
+        m.set(k, (m.get(k) ?? 0) + 1);
+    });
+    print(m.get("k") ?? 0);
+}

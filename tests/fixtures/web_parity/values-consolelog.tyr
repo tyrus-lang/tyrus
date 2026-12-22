@@ -1,0 +1,8 @@
+function main(): void {
+    const c: char = 'a';
+    print(c as i32);
+    print(98 as char);
+    print(3.9 as i32);
+    print(-3.9 as i32);
+    console.log("a", 1, 2.0);
+}

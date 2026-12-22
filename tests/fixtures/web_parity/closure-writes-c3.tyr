@@ -1,0 +1,14 @@
+interface Store {
+    map: (() => string) => () => string;
+}
+
+function main(): void {
+    const store: Store = { map: (f) => {
+        return f;
+    } };
+    const p = "u".repeat(20);
+    const g = store.map(() => {
+        return p;
+    });
+    print(g());
+}

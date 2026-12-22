@@ -100,8 +100,8 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether the map copies a value on the way in and out and releases it.
-    /// A number or an enum has nothing to own, and a value without clone glue,
-    /// such as a closure, is stored as it is.
+    /// A number or an enum has nothing to own, and a value without clone glue is
+    /// stored as it is.
     fn map_owns_values(&self, value_ty: &Type) -> bool {
         !self.is_copy_for_async(&self.resolve_type(value_ty))
             && self.async_owned_value_supported(value_ty)

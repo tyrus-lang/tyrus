@@ -1,0 +1,27 @@
+async function f(n: i32): Promise<i32> {
+    return n;
+}
+
+async function main(): Promise<void> {
+    for (const n of [1, 2, 3]) {
+        try {
+            const v: i32 = await f(n);
+
+            if (v === 2) {
+                continue;
+            }
+
+            if (v === 3) {
+                break;
+            }
+
+            print(v);
+        } catch (e: Error) {
+            print("no");
+        } finally {
+            print("fin");
+        }
+    }
+
+    print("end");
+}

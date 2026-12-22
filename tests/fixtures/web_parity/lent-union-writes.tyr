@@ -1,0 +1,39 @@
+interface N {
+    kind: "n";
+    name: string;
+}
+
+interface L {
+    kind: "l";
+    names: string[];
+}
+
+const r = (v: &mut N | L, i: i32): void => {
+    if (v.kind === "n") {
+        v.name += ` ${i}`;
+    } else {
+        v.names.fill(`all ${i}`);
+        v.names[0] += "!";
+    }
+};
+
+function main(): void {
+    let e: N | L = {
+        kind: "l",
+        names: ["a" + "b"],
+    };
+
+    r(&mut e, 1);
+
+    if (e.kind === "l") {
+        print(e.names);
+    }
+
+    e = {
+        kind: "n",
+        name: `n ${2}`,
+    };
+
+    r(&mut e, 3);
+    print(e.kind === "n" ? e.name : "");
+}

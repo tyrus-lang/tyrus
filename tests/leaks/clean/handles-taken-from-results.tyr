@@ -1,0 +1,87 @@
+// A socket or a response taken out of a `Result` by `match` shares its handle
+// with the `Result` it came from, and both give their reference back. The
+// response handles had a single owner, so the second release freed them twice,
+// and a socket given to a declaration by `match` was never released.
+import { createRouter, fetch, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen, UdpSocket, udpBind } from "tyrus:net";
+import { ReadableStream, StreamError } from "tyrus:stream";
+
+async function readBound(url: string): Promise<i32> {
+    const answer = await fetch(url);
+    match (answer) {
+        Ok(response) => {
+            return response.text().length as i32;
+        }
+        Err(error) => {
+            print(error.code);
+            return 0;
+        }
+    }
+}
+
+async function readTaken(url: string): Promise<i32> {
+    const response = match (await fetch(url)) {
+        Ok(value) => value,
+        Err(error) => { print(error.code); return 0; }
+    };
+    const length: i32 = response.text().length as i32;
+    response.close();
+    return length;
+}
+
+async function openBody(url: string): Promise<Result<ReadableStream<u8[]>, HttpError>> {
+    const response = await fetch.stream(url)?;
+    const body = await response.stream();
+    response.close();
+    return Ok(body);
+}
+
+async function readBody(url: string): Promise<i32> {
+    const body = await openBody(url) onfail { return 0; };
+    const first = await body.read();
+    return (first?.length ?? 0) as i32;
+}
+
+async function addresses(port: i32): Promise<i32> {
+    const listener = match (await tcpListen("127.0.0.1:0")) {
+        Ok(value) => value,
+        Err(error) => { print(error.code); return 0; }
+    };
+    const stream = match (await tcpConnect(`127.0.0.1:${port}`)) {
+        Ok(value) => value,
+        Err(error) => { print(error.code); return 0; }
+    };
+    const socket = match (await udpBind("127.0.0.1:0")) {
+        Ok(value) => value,
+        Err(error) => { print(error.code); return 0; }
+    };
+    let known: i32 = 0;
+    if (listener.localAddress().length > 5) { known += 1; }
+    if (stream.peerAddress().length > 5) { known += 1; }
+    if (socket.localAddress().length > 5) { known += 1; }
+    return known;
+}
+
+const main = async (): Promise<void> => {
+    const app: HttpRouter = createRouter();
+    app.get("/note", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("note");
+        },
+    });
+    const server = app.listen(0, { host: "127.0.0.1" }) onfail {
+        print(server.code);
+        return;
+    };
+    const url: string = `http://127.0.0.1:${server.port()}/note`;
+    let total: i32 = 0;
+    total += await readBound(url);
+    total += await readTaken(url);
+    total += await readBody(url);
+    total += await readBound("http://127.0.0.1:1/");
+    total += await addresses(server.port());
+    await server.close();
+    print(total);
+    print("assert:", 15);
+};

@@ -1082,6 +1082,7 @@ mod instant_projection_tests {
 
     fn model() -> DbModelMetadata {
         DbModelMetadata {
+            decorators: Vec::new(),
             table: "users".to_string(),
             span: Span::DUMMY,
             timestamps: true,
@@ -1095,6 +1096,7 @@ mod instant_projection_tests {
                 unique: false,
                 default_value: None,
                 foreign_key: None,
+                decorators: Vec::new(),
                 span: Span::DUMMY,
             }],
             relations: Vec::new(),

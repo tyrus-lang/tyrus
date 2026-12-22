@@ -25,12 +25,23 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Whether a call by this name reaches a function or a variable of the
+    /// project, which may share its name with an export of the web module.
+    pub(crate) fn is_project_callee(&self, callee: &str) -> bool {
+        self.fn_signatures.contains_key(callee)
+            || self.generic_fns.contains_key(callee)
+            || self.load_var(callee).is_some()
+    }
+
     pub(super) fn emit_web_fn_call(
         &mut self,
         callee: &str,
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if self.is_project_callee(callee) {
+            return Ok(None);
+        }
         let is_signal = callee == "signal"
             || callee == "createSignal"
             || callee == "createStore"
@@ -555,17 +566,16 @@ impl<'ctx> Codegen<'ctx> {
             || tyrus_core::module_loader::original_global_name(callee) == "computed"
             || tyrus_core::module_loader::original_global_name(callee) == "createMemo";
         if is_computed {
-            if let Some(arg) = args.first() {
-                if let ExprKind::ArrowFn { body, .. } = &arg.kind {
-                    if let Some(last_stmt) = body.last() {
-                        match &last_stmt.kind {
-                            StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
-                                let val = self.emit_expr(e)?;
-                                return Ok(Some(val));
-                            }
-                            _ => {}
-                        }
+            if let Some(arg) = args.first()
+                && let ExprKind::ArrowFn { body, .. } = &arg.kind
+                && let Some(last_stmt) = body.last()
+            {
+                match &last_stmt.kind {
+                    StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                        let val = self.emit_expr(e)?;
+                        return Ok(Some(val));
                     }
+                    _ => {}
                 }
             }
             return Ok(Some(self.context.i32_type().const_zero().into()));
@@ -786,17 +796,16 @@ impl<'ctx> Codegen<'ctx> {
                 "batch" | "untrack"
             );
         if is_batch {
-            if let Some(arg) = args.first() {
-                if let ExprKind::ArrowFn { body, .. } = &arg.kind {
-                    if let Some(last_stmt) = body.last() {
-                        match &last_stmt.kind {
-                            StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
-                                let val = self.emit_expr(e)?;
-                                return Ok(Some(val));
-                            }
-                            _ => {}
-                        }
+            if let Some(arg) = args.first()
+                && let ExprKind::ArrowFn { body, .. } = &arg.kind
+                && let Some(last_stmt) = body.last()
+            {
+                match &last_stmt.kind {
+                    StmtKind::Return(Some(e)) | StmtKind::Expr(e) => {
+                        let val = self.emit_expr(e)?;
+                        return Ok(Some(val));
                     }
+                    _ => {}
                 }
             }
             return Ok(Some(self.context.i8_type().const_zero().into()));
@@ -1120,7 +1129,7 @@ impl<'ctx> Codegen<'ctx> {
             for arg in args {
                 self.emit_web_stub_argument(arg)?;
             }
-            return Ok(Some(self.const_string_abi("", "web_str").into()));
+            return Ok(Some(self.const_string_abi("", "web_str")));
         }
 
         let is_browser_bool = matches!(
@@ -2061,6 +2070,27 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(arr_ty.const_zero()));
         }
 
-        Ok(None)
+        self.emit_web_stub(callee, args)
+    }
+
+    /// Any other function of the web module: nothing to do without a browser,
+    /// so the arguments are evaluated and the result is the empty value of the
+    /// type it declares.
+    fn emit_web_stub(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let Some(returned) = tyrus_core::web::function_result(callee) else {
+            return Ok(None);
+        };
+        for arg in args {
+            self.emit_web_stub_argument(arg)?;
+        }
+        Ok(Some(match returned {
+            Type::Void => self.context.i8_type().const_zero().into(),
+            Type::Str => self.const_string_abi("", "web_str"),
+            returned => self.llvm_type(&returned).const_zero(),
+        }))
     }
 }

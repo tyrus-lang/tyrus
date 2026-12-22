@@ -1,7 +1,7 @@
 ```tyrus
 interface Example {
     @optional()
-    nickName: string?;
+    nickName?: string;
 }
 
 const validWithValue: Example = { nickName: "Johnny" };

@@ -15,7 +15,7 @@ Function signatures include parameter and return types. Expression bodies return
 
 ### Inferring the Return Type
 
-The return type of an arrow function may be left out when its body settles it. Every `return` must agree on one type, and a function without a returned value returns `void`.
+The return type of an arrow function may be left out when its body settles it. Every `return` must agree on one type, and a function without a returned value returns `void`. `void` says that there is no value: it cannot be the type of a variable, a parameter, a field or an element, and the result of such a call cannot be kept (`E3325`).
 
 <!-- @include: ../.fragments/language/functions-generics/return-inference.md -->
 
@@ -45,10 +45,14 @@ The returned function can also be called directly, without a binding in between.
 
 <!-- @include: ../.fragments/language/functions-generics/immediate-call.md -->
 
-::: warning Capture across two levels is not supported yet
-A closure that captures a binding from two levels out, as in `(a) => (b) => (c) => a + b + c`, is rejected with `E0435`, anchored on the mention that reaches too far. A closure can only capture from the function directly around it.
-:::
+The functions can nest to any depth: a closure captures from every function around it, and each closure in between carries what the inner ones mention.
 
+<!-- @include: ../.fragments/language/functions-generics/nested-captures.md -->
+
+
+A function declared inside another one accepts default values and optional parameters like any other:
+
+<!-- @include: ../.fragments/language/functions-generics/local-functions.md -->
 
 ## Mutable Parameters
 
@@ -83,6 +87,10 @@ Such a closure captures a *copy* instead, taken when the closure is built. Readi
 ::: tip
 The fix is to return the value instead of writing it, or to hold the shared state in a [`Mutex`](../modules/task/mutex.md) that both sides can reach. The second is what a task started with [`spawn`](../modules/task/spawn.md) needs, and the same rule is what keeps a task from sharing mutable state with the code that started it.
 :::
+
+A binding of the module is not copied: it lives as long as the program, so every closure uses it in place.
+
+<!-- @include: ../.fragments/language/functions-generics/module-binding-capture.md -->
 
 ## Generics
 

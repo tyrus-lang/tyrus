@@ -1,0 +1,12 @@
+function main(): void {
+    const m: Map<string, string[]> = { };
+    m.set("k".repeat(3), ["v".repeat(9)]);
+
+    for (const f of m.get("k".repeat(3)) ?? ["d".repeat(8)]) {
+        print("x".repeat(3), f);
+    }
+
+    for (const x of ["a".repeat(3)].concat(["b".repeat(4)])) {
+        print(x, "u".repeat(3));
+    }
+}

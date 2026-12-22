@@ -31,6 +31,16 @@ impl<'ctx> Codegen<'ctx> {
             "__tyrus_process_exec" => return self.emit_process_exec(args),
             _ => {}
         }
+        // A union binding holds the closure inside its payload, so it is read
+        // as any other narrowed value before the call.
+        if let Some((_, declared)) = self.load_var(callee)
+            && matches!(transparent_codegen_type(&declared), Type::Union(_))
+            && let Some(Type::Function { params, ret }) = self.load_concrete_type(callee)
+        {
+            let binding = Expr::synthetic(ExprKind::Ident(callee.to_string()));
+            let closure = self.emit_expr(&binding)?;
+            return self.emit_closure_value_call(closure, Some(&binding), &params, &ret, args);
+        }
         if let Some(result) = self.emit_db_call(callee, type_args, args)? {
             return Ok(result);
         }
@@ -108,6 +118,23 @@ impl<'ctx> Codegen<'ctx> {
                             .map(|(params, _)| params)
                     })
             });
+        // A signal setter also takes a function that makes the next value. There
+        // is no page to update here, so only the function itself is built.
+        if let (Some([value]), [updater]) = (expected_params.as_deref(), args)
+            && matches!(updater.kind(), ExprKind::ArrowFn { .. })
+            && !matches!(
+                transparent_codegen_type(value),
+                Type::Function { .. } | Type::Union(_) | Type::Optional(_)
+            )
+            && self.load_var(callee).is_some()
+        {
+            let updates = Type::Function {
+                params: vec![value.clone()],
+                ret: Box::new(value.clone()),
+            };
+            self.emit_expr_as(updater, &updates)?;
+            return Ok(self.context.i32_type().const_zero().into());
+        }
         let param_meta_clone = self.fn_param_metadata.get(callee).cloned().or_else(|| {
             self.generic_fns
                 .get(callee)
@@ -130,7 +157,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         let mut async_argument_cleanups = Vec::new();
         let mut borrowed_optional_boxes = Vec::new();
-        let mut closure_arg_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
+        let mut closure_arguments = Vec::new();
         let async_callee = self.async_functions.contains(callee);
         // A statement that awaits does not sweep its temporaries, so a call in
         // it to anything that returns a `Promise` without being a named async
@@ -166,7 +193,7 @@ impl<'ctx> Codegen<'ctx> {
                 let value = if let Some(arg) = args.get(index)
                     && self.is_mut_ref_parameter(param_type)
                 {
-                    self.emit_mut_ref_argument(arg)?
+                    self.emit_mut_ref_argument(arg, param_type)?
                 } else if let Some(arg) = args.get(index) {
                     self.emit_expr_as(arg, param_type)?
                 } else if has_param_meta {
@@ -210,28 +237,19 @@ impl<'ctx> Codegen<'ctx> {
                         &Type::Optional(Box::new(param_type.clone())),
                     )?
                 };
-                if let Some(argument) = args.get(index) {
-                    let source_is_optional = self
-                        .expr_type_hint(argument)
-                        .map(|hint| self.resolve_type(&hint))
-                        .is_some_and(|hint| {
-                            matches!(transparent_codegen_type(&hint), Type::Optional(_))
-                        });
-                    if matches!(transparent_codegen_type(param_type), Type::Optional(_))
-                        && !source_is_optional
-                        && !matches!(argument.kind(), ExprKind::Null | ExprKind::None)
-                    {
-                        let tracked =
-                            self.async_results.is_empty() || self.async_temporaries_tracked > 0;
-                        if tracked {
-                            self.record_owned_native_result_with(
-                                value,
-                                param_type.clone(),
-                                crate::ReleasePlan::Value,
-                            );
-                        } else if !releases_arguments {
-                            borrowed_optional_boxes.push((argument.clone(), value));
-                        }
+                if let Some(argument) = args.get(index)
+                    && self.boxes_argument(argument, param_type)
+                {
+                    let tracked =
+                        self.async_results.is_empty() || self.async_temporaries_tracked > 0;
+                    if tracked {
+                        self.record_owned_native_result_with(
+                            value,
+                            param_type.clone(),
+                            crate::ReleasePlan::Value,
+                        );
+                    } else if !releases_arguments {
+                        borrowed_optional_boxes.push((argument.clone(), value));
                     }
                 }
                 if releases_arguments {
@@ -249,10 +267,8 @@ impl<'ctx> Codegen<'ctx> {
                         ));
                     }
                 }
-                if let Some(argument) = args.get(index)
-                    && self.is_temporary_closure_argument(argument, param_type)
-                {
-                    closure_arg_temporaries.push(value);
+                if !releases_arguments && let Some(argument) = args.get(index) {
+                    closure_arguments.push((value, param_type, argument));
                 }
                 compiled_args.push(value.into());
                 compiled_arg_values.push(value);
@@ -410,48 +426,25 @@ impl<'ctx> Codegen<'ctx> {
         for (argument, value) in borrowed_optional_boxes {
             self.release_borrowed_optional_argument(&argument, value);
         }
+        for (value, ty, argument) in closure_arguments {
+            self.release_closure_argument(value, ty, argument);
+        }
         for (value, ty, expression) in async_argument_cleanups {
             self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
-        }
-        for closure in closure_arg_temporaries {
-            self.emit_closure_release(closure)?;
         }
 
         let result = call
             .try_as_basic_value()
             .basic()
             .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into());
-        if is_user_defined && !async_callee {
-            let owned_container = self.fn_owned_returns.contains(callee);
-            let conditionally_owned_container =
-                !owned_container && self.fn_conditionally_owned_returns.contains(callee);
-            if let Some(ty) = self
+        if is_user_defined
+            && !async_callee
+            && let Some(ty) = self
                 .expr_type_hint(expr)
                 .or_else(|| self.generic_call_return_type(callee, type_args, args))
                 .map(|ty| self.resolve_type(&ty))
-                .filter(|ty| {
-                    self.async_owned_value_supported(ty)
-                        || ((owned_container || conditionally_owned_container)
-                            && native_collection_handle(transparent_codegen_type(ty)))
-                })
-            {
-                // A value with clone glue always leaves its function owned.
-                if conditionally_owned_container && !self.async_owned_value_supported(&ty) {
-                    let global = self.get_or_declare_return_owned();
-                    let bit = self
-                        .builder
-                        .build_load(
-                            self.context.bool_type(),
-                            global.as_pointer_value(),
-                            "return.owned",
-                        )
-                        .unwrap()
-                        .into_int_value();
-                    self.record_conditionally_owned_result(result, ty, bit);
-                } else {
-                    self.record_owned_native_result(result, ty);
-                }
-            }
+        {
+            self.record_returned_value(result, ty);
         }
         Ok(result)
     }
@@ -459,7 +452,7 @@ impl<'ctx> Codegen<'ctx> {
 
 /// The parameters and return type of a binding that can be called: a function,
 /// a throwing one, or an optional one the call site has narrowed.
-fn callable_signature(ty: &Type) -> Option<(Vec<Type>, Type)> {
+pub(crate) fn callable_signature(ty: &Type) -> Option<(Vec<Type>, Type)> {
     match ty {
         Type::Function { params, ret } => Some((params.clone(), ret.as_ref().clone())),
         Type::Throws { function, .. } | Type::Optional(function) => callable_signature(function),

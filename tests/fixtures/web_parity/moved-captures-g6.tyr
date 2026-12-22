@@ -1,0 +1,7 @@
+function main(): void {
+    const s = ["m".repeat(9)];
+    const res = [1, 2].map((x) => {
+        return s;
+    });
+    print(res);
+}

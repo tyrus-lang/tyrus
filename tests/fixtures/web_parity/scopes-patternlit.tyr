@@ -1,0 +1,33 @@
+const LIMIT: i32 = 3;
+
+enum C {
+    Red,
+    Blue,
+}
+
+function nm(c: C): string {
+    match (c) {
+        C.Red => {
+            return "r";
+        }
+        _ => {
+            return "b";
+        }
+    }
+}
+
+function main(): void {
+    print(nm(C.Red), nm(C.Blue));
+
+    match (3) {
+        1 => {
+            print("1");
+        }
+        2..4 => {
+            print("r");
+        }
+        _ => {
+            print("o");
+        }
+    }
+}

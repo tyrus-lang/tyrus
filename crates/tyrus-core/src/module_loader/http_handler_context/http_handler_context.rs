@@ -409,12 +409,10 @@ fn collect_named_types(ty: &Type, names: &mut HashSet<String>) {
 
 fn export_needs_route_context(path: &Path, exported: &str) -> Result<bool, String> {
     let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let (_, program) = crate::analysis::parse_for_analysis(&source).map_err(|_| {
-        format!(
-            "error: could not parse HTTP controller `{}`",
-            path.display()
-        )
-    })?;
+    // Loading the module reports its syntax errors, with their position.
+    let Ok((_, program)) = crate::analysis::parse_for_analysis(&source) else {
+        return Ok(false);
+    };
     let Some(local) = program.exports.iter().find_map(|export| match export {
         ExportDecl::Named {
             exported: name,

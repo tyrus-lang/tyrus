@@ -1,0 +1,37 @@
+interface E {
+    message: string;
+}
+
+function t(n: i32): void throws E {
+    const e: E = { message: `m${n}` };
+    throw e;
+}
+
+function f(n: i32): string {
+    try {
+        t(n);
+    } catch (e: E) {
+        return e.message;
+    } finally {
+        print("f");
+    }
+
+    return "q";
+}
+
+function g(n: i32): string {
+    try {
+        t(n);
+    } catch (e: E) {
+        return "r" + e.message;
+    } finally {
+        print("f");
+    }
+
+    return "q";
+}
+
+function main(): void {
+    print(f(1));
+    print(g(0));
+}

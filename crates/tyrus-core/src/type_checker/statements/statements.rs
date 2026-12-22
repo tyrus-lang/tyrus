@@ -50,8 +50,7 @@ impl TypeChecker {
                     if !is_optional_value(&left_ty) {
                         self.require_bool(&left_ty, "left logical operand");
                     }
-                    let narrow = null_narrowing(left);
-                    self.check_expr_narrowed(right, narrow.as_ref(), matches!(op, BinOp::And));
+                    self.check_expr_narrowed(right, left, matches!(op, BinOp::And));
                 } else {
                     let value = self.check_expr(expr);
                     if matches!(value, ValueType::Known(ref ty) if promise_payload(ty).is_some()) {

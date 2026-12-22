@@ -1,0 +1,76 @@
+// Methods that change a row of a nested array work on the row itself: they used
+// to work on a copy that shared its memory, which was then released twice.
+
+interface Queue {
+    items: i32[];
+}
+
+interface Board {
+    rows: i32[][];
+    tagged: [i32[], string];
+}
+
+function extend(board: &mut Board): void {
+    board.rows[1].push(9);
+    board.tagged[0].push(8);
+}
+
+function main(): void {
+    const inferred = [
+        [1, 2],
+        [3],
+    ];
+
+    print(inferred, inferred[0].length);
+    print([
+        [1],
+        [2],
+    ]);
+
+    for (const row of [
+        [1, 2],
+        [3],
+    ]) {
+        print(row);
+    }
+
+    print(inferred.map((row) => {
+        return row.length;
+    }));
+
+    let texts = [
+        [],
+        ["b", "a"],
+    ];
+
+    texts[0].push("z");
+    texts[1].sort();
+    texts[1].push("c");
+    print(texts);
+    texts[1].splice(0, 1, "k", "l");
+    const last = texts[1].pop();
+    print(last ?? "-", texts);
+    texts[1].reverse();
+    texts[1].unshift("u" + "v");
+    texts[0].shift();
+    print(texts);
+
+    let queues: Queue[][] = [[{ items: [1] }]];
+    queues[0][0].items.push(2);
+    queues[0].push({ items: [3] });
+    print(queues[0].length, queues[0][0].items, queues[0][1].items);
+
+    let board: Board = {
+        rows: [
+            [1],
+            [2],
+        ],
+        tagged: [
+            [1],
+            "a",
+        ],
+    };
+
+    extend(&mut board);
+    print(board.rows, board.tagged[0]);
+}

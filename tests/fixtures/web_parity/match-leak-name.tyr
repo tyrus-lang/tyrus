@@ -1,0 +1,10 @@
+interface P { x: i32; }
+function main(): void {
+    const x = "outer";
+    const p: P = { x: 1 };
+    match (p) { ({ x }) => { print(x); } }
+    print(x);
+    const v: i32 = 4;
+    match (v) { (x) => { print(x); } }
+    print(x);
+}

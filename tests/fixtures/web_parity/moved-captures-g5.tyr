@@ -1,0 +1,9 @@
+function main(): void {
+    for (const i of [1, 2]) {
+        const s = ["m".repeat(9)];
+        [1].forEach((x) => {
+            const q = s;
+            print(q);
+        });
+    }
+}

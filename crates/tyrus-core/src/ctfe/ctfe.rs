@@ -1436,7 +1436,7 @@ impl<'a> Evaluator<'a> {
                 value,
             } => {
                 let right = self.eval_expr(value)?;
-                self.assign_field(object, field, op, right, statement.span)?;
+                self.assign_field(object, field.as_deref(), op, right, statement.span)?;
                 Ok(Flow::Next)
             }
             StmtKind::Return(value) => Ok(Flow::Return(match value {
@@ -2028,7 +2028,7 @@ impl<'a> Evaluator<'a> {
     fn assign_field(
         &mut self,
         object: &Expr,
-        field: &str,
+        field: Option<&str>,
         op: &AssignOp,
         right: ConstValue,
         span: Span,
@@ -2043,7 +2043,13 @@ impl<'a> Evaluator<'a> {
         })?;
         let mut segments = Vec::new();
         self.collect_place_segments(object, &mut segments)?;
-        segments.push(PlaceSegment::Field(field.to_string()));
+        let assigned = match field {
+            Some(field) => {
+                segments.push(PlaceSegment::Field(field.to_string()));
+                format!("field `{field}`")
+            }
+            None => "such element".to_string(),
+        };
         let mut root = self.local_binding(root_name, span)?.value.clone();
         let next = if matches!(op, AssignOp::Assign) {
             right
@@ -2051,9 +2057,9 @@ impl<'a> Evaluator<'a> {
             let current = value_at_path(&root, &segments).cloned().ok_or_else(|| {
                 self.error(
                     UNSUPPORTED_VALUE,
-                    format!("compile-time place has no field `{field}`"),
+                    format!("compile-time place has no {assigned}"),
                     span,
-                    format!("assign an existing field instead of `{field}`"),
+                    "assign a field or an element that exists",
                 )
             })?;
             let binary = assignment_binop(op).ok_or_else(|| {
@@ -2069,9 +2075,9 @@ impl<'a> Evaluator<'a> {
         if !set_value_at_path(&mut root, &segments, next) {
             return Err(self.error(
                 UNSUPPORTED_VALUE,
-                format!("compile-time place has no field `{field}`"),
+                format!("compile-time place has no {assigned}"),
                 span,
-                format!("assign an existing field instead of `{field}`"),
+                "assign a field or an element that exists",
             ));
         }
         self.assign_local(root_name, root, span)
@@ -2696,6 +2702,7 @@ fn rewrite_statement(statement: &mut Stmt, rewrite: &mut dyn FnMut(&mut Expr) ->
             expr,
             arms,
             default,
+            ..
         } => {
             rewrite_expr(expr, rewrite);
             for arm in arms {
@@ -2746,7 +2753,7 @@ fn rewrite_expr(expr: &mut Expr, rewrite: &mut dyn FnMut(&mut Expr) -> bool) {
     }
 }
 
-fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
+pub fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
     match expr.kind() {
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
@@ -3084,6 +3091,7 @@ fn visit_stmt_expressions<'a>(statement: &'a Stmt, visitor: &mut impl FnMut(&'a 
             expr,
             arms,
             default,
+            ..
         } => {
             visitor(expr);
             for arm in arms {

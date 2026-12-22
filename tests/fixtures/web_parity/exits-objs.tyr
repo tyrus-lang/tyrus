@@ -1,0 +1,69 @@
+interface P {
+    a: string;
+    t?: string[];
+}
+
+function f(n: i32): P {
+    let p: P = {
+        a: `k${n}`,
+        t: [`t${n}`],
+    };
+
+    defer {
+        print(p.a);
+    }
+
+    return p;
+}
+
+function h(n: i32): P? {
+    let p: P = { a: `k${n}` };
+
+    defer {
+        p.a = "changed";
+    }
+
+    if (n > 0) {
+        return;
+    }
+
+    return p;
+}
+
+function r(n: i32): Result<string, string> {
+    let s: string = `s${n}`;
+
+    errdefer {
+        s = "err";
+        print(s);
+    }
+
+    if (n > 0) {
+        return Err(s);
+    }
+
+    return Ok(s);
+}
+
+function main(): void {
+    print(f(1).a);
+    print(h(0)?.a ?? "none", h(1)?.a ?? "none");
+
+    match (r(1)) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print("E" + e);
+        }
+    }
+
+    match (r(0)) {
+        Ok(v) => {
+            print(v);
+        }
+        Err(e) => {
+            print("E" + e);
+        }
+    }
+}

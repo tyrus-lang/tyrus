@@ -33,6 +33,11 @@ impl<'ctx> Codegen<'ctx> {
                     body: finally_body.clone(),
                     catches_throw: true,
                     loop_depth: self.loop_stack.len(),
+                    // The handler entered above belongs to this `try`.
+                    scope_depth: self
+                        .owned_native_vars
+                        .len()
+                        .saturating_sub(usize::from(synchronous_catch.is_some())),
                 });
             }
             for statement in before {

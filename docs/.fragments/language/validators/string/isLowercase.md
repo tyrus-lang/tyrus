@@ -13,7 +13,7 @@ const invalid: Example = { slug: "Invalid-Slug" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@isLowercase()` failed for `slug`: value must already be lowercase
+error[E3165]: `@isLowercase()` failed for `slug`: value must already be lowercase
 at /src/main.tyr:6:34
 const invalid: Example = { slug: "Invalid-Slug" };
                                  ^^^^^^^^^^^^^^

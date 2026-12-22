@@ -1,0 +1,9 @@
+interface P { x: f64; y: f64; }
+function f(p: P): string {
+    match (p) {
+        ({ x: 0.0, y: 0.0 }) => { return "o"; }
+        ({ x: 0.0, y }) => { return `y${y}`; }
+        ({ x, y }) => { return `${x} ${y}`; }
+    }
+}
+function main(): void { print(f({ x: 0.0, y: 0.0 }), f({ x: 0.0, y: 5.0 }), f({ x: 1.0, y: 2.0 })); }

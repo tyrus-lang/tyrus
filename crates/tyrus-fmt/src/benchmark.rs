@@ -16,8 +16,8 @@ pub fn parse_program(source: &str) -> Option<Program> {
     parser.parse_program().ok()
 }
 
-pub fn remove_unused_imports(program: &mut Program) {
-    super::remove_unused_imports(program);
+pub fn remove_unused_imports(program: &mut Program, source: &str) {
+    super::remove_unused_imports(program, source);
 }
 
 pub fn sort_imports(program: &mut Program) {

@@ -1,0 +1,168 @@
+// A handle that cannot be copied, such as a `Trie` or a router, has one owner,
+// and which binding or caller that is depends on the path that ran.
+
+import { Trie } from "tyrus:algorithm";
+import { HttpRouter, createRouter } from "tyrus:http";
+
+function make(word: string): Trie {
+    const t = Trie();
+    t.insert(word);
+    return t;
+}
+
+function pass(t: Trie): Trie {
+    return t;
+}
+
+function pick(a: Trie, fresh: boolean): Trie {
+    if (fresh) {
+        return make("fresh");
+    }
+
+    return a;
+}
+
+function inMatch(n: i32): Trie {
+    match (n) {
+        1 => {
+            return make("one");
+        }
+        _ => {
+            const t = make("other");
+            return t;
+        }
+    }
+}
+
+function same<T>(value: T): T {
+    return value;
+}
+
+function boom(n: i32): Trie throws Error {
+    const t = make("boom");
+
+    if (n > 1) {
+        throw { message: "too big", code: "E" };
+    }
+
+    return t;
+}
+
+function router(): HttpRouter {
+    return createRouter();
+}
+
+function n(): i32 {
+    return 1;
+}
+
+function shout(n: i32): string throws Error {
+    if (n > 1) {
+        throw { message: "too big", code: "E" };
+    }
+
+    return "shout".toUpperCase();
+}
+
+async function later(): Promise<void> {
+    const app = router();
+    await Promise.resolve(1);
+    print("kept");
+}
+
+async function short(): Promise<void> {
+    await Promise.resolve(1);
+    const t = make("async");
+    print(t.search("async"));
+    const p = pass(t);
+    print(p.search("async"));
+    make("dropped");
+}
+
+function sync(): void {
+    const a = make("a");
+    const b = pass(a);
+    print(a.search("a"), b.search("a"));
+    const c = pick(a, true);
+    const d = pick(a, false);
+    print(c.search("fresh"), d.search("a"));
+    print(inMatch(1).search("one"), inMatch(2).search("other"));
+    make("x");
+    pass(a);
+    let e = make("first");
+    e = make("second");
+    e = pass(a);
+    e = make("third");
+    print(e.search("third"));
+
+    for (let i: i32 = 0; i < 3; i += 1) {
+        const t = make("loop");
+        print(t.search("loop"));
+    }
+
+    const f = (word: string): Trie => {
+        const t = make(word);
+        return t;
+    };
+    print(f("closure").search("closure"));
+    const g = same(a);
+    print(g.search("a"));
+    const h = a.search("a") ? make("yes") : a;
+    print(h.search("yes"));
+
+    try {
+        boom(1);
+        boom(2);
+    } catch (error: Error) {
+        print(error.message);
+    }
+
+    router();
+    let u = make("u1");
+
+    if (n() > 0) {
+        const v = u;
+        print(v.search("u1"));
+    }
+
+    let w = make("w1");
+
+    if (n() > 5) {
+        const v = w;
+        print(v.search("w1"));
+    }
+
+    for (let i: i32 = 0; i < 3; i += 1) {
+        w = make("w2");
+
+        if (i === 1) {
+            continue;
+        }
+    }
+
+    print(w.search("w2"));
+    let k = make("k");
+
+    if (n() === 1) {
+        const inner = make("inner");
+        k = inner;
+    }
+
+    print(k.search("inner"));
+    const o = boom(1) onfail  {
+        print(o.message);
+        return;
+    };
+    print(o.search("boom"));
+    const text = shout(1) onfail  {
+        print(text.message);
+        return;
+    };
+    print(text);
+}
+
+async function main(): Promise<void> {
+    sync();
+    await later();
+    await short();
+}

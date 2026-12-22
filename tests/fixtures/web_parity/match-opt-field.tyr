@@ -1,0 +1,16 @@
+interface P { x?: i32; n: string; }
+type U = { k: "a"; v?: string } | { k: "b"; w: i32 };
+function f(p: P): string {
+    match (p) {
+        ({ x: 2 }) => { return "two"; }
+        ({ x, n }) if (n === "z") => { return `z${x ?? -1}`; }
+        ({ x, n }) => { return `${x ?? -2}${n}`; }
+    }
+}
+function g(u: U): string {
+    match (u) {
+        ({ k: "a", v }) => { return v ?? "none"; }
+        ({ k: "b", w }) => { return `${w}`; }
+    }
+}
+function main(): void { print(f({ n: "z" }), f({ x: 2, n: "z" }), f({ x: 3, n: "q" }), f({ n: "q" })); print(g({ k: "a" }), g({ k: "a", v: "vv" }), g({ k: "b", w: 3 })); }

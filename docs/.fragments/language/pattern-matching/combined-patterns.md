@@ -1,39 +1,30 @@
 ```tyrus
-type Input =
-    | string
-    | number
-    | boolean;
+type Input = string | i32 | boolean;
 
 const process = (input: Input): string => {
     match (input) {
-        (s: string) if (s.length === 0) => {
+        "" => {
             return "Empty string";
         }
-        (s: string) => {
-            return `String: ${s}`;
-        }
-        (n: number) if (n < 0) => {
-            return "Negative number";
-        }
-        (n: number) if (n === 0) => {
+        0 => {
             return "Zero";
         }
-        (n: number) => {
-            return `Positive number: ${n}`;
-        }
-        (true) => {
+        true => {
             return "Boolean true";
         }
-        (false) => {
-            return "Boolean false";
+        (other) if (typeof other === "i32") => {
+            return `Number: ${other}`;
+        }
+        (other) => {
+            return `Something else: ${other}`;
         }
     }
 };
 
-print(process("hello")); // "String: hello"
-print(process("")); // "Empty string"
-print(process(-5)); // "Negative number"
-print(process(0)); // "Zero"
-print(process(42)); // "Positive number: 42"
-print(process(true)); // "Boolean true"
+print(process("")); // Empty string
+print(process("hello")); // Something else: hello
+print(process(0)); // Zero
+print(process(42)); // Number: 42
+print(process(true)); // Boolean true
+print(process(false)); // Something else: false
 ```

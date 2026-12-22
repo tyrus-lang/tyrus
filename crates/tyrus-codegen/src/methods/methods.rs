@@ -340,10 +340,12 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         field: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let Some(Type::Optional(receiver_type)) = self.declared_expr_type_hint(object) else {
+        let receiver = self.declared_expr_type_hint(object);
+        let Some(Type::Optional(receiver_type)) = receiver.as_ref().map(transparent_codegen_type)
+        else {
             return Err("error: optional chaining requires an optional receiver".to_string());
         };
-        let Some(result_type) = self.field_type_on(&receiver_type, field) else {
+        let Some(result_type) = self.field_type_on(receiver_type, field) else {
             return Err(format!(
                 "error: cannot infer the type of optional field `{field}`"
             ));
@@ -385,7 +387,7 @@ impl<'ctx> Codegen<'ctx> {
         let temporary = format!("__tyrus_optional_receiver_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
         self.push_scope();
-        self.store_var(&temporary, receiver, (*receiver_type).clone());
+        self.store_var(&temporary, receiver, receiver_type.as_ref().clone());
         let result = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
             object: Box::new(Expr::synthetic(ExprKind::Ident(temporary))),
             field: field.to_string(),
@@ -745,7 +747,7 @@ impl<'ctx> Codegen<'ctx> {
             && let Some(receiver) = self.referent_type_hint(object)
         {
             let resolved = self.resolve_type(&receiver);
-            if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
+            if !resolved.is_plain_data() && self.async_owned_value_supported(&resolved) {
                 let value = self.emit_expr_as(object, &resolved)?;
                 let slot = self
                     .builder
@@ -1203,18 +1205,7 @@ impl<'ctx> Codegen<'ctx> {
                 object: Box::new(object.clone()),
                 field: method.to_string(),
             }))?;
-            let mut arg_values = Vec::with_capacity(args.len());
-            for (index, arg) in args.iter().enumerate() {
-                arg_values.push(match params.get(index) {
-                    Some(param) if self.is_mut_ref_parameter(param) => {
-                        self.emit_mut_ref_argument(arg)?
-                    }
-                    Some(param) => self.emit_expr_as(arg, param)?,
-                    None => self.emit_expr(arg)?,
-                });
-            }
-            let result = self.emit_closure_call(closure, &params, &ret, &arg_values)?;
-            return Ok(result.unwrap_or_else(|| self.context.i32_type().const_zero().into()));
+            return self.emit_closure_value_call(closure, None, &params, &ret, args);
         }
 
         Err(format!("error: unknown method call `{object:?}.{method}`"))
@@ -1398,47 +1389,7 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_automatic_debug_string(value.into_struct_value());
         }
         if matches!(transparent_codegen_type(ty), Type::Decimal) {
-            let value = value.into_struct_value();
-            let coefficient = self
-                .builder
-                .build_extract_value(value, 0, "automatic.debug.decimal.coefficient")
-                .map_err(|error| error.to_string())?;
-            let exponent = self
-                .builder
-                .build_extract_value(value, 1, "automatic.debug.decimal.exponent")
-                .map_err(|error| error.to_string())?;
-            let coefficient_slot = self
-                .builder
-                .build_alloca(
-                    self.context.i128_type(),
-                    "automatic.debug.decimal.coefficient.slot",
-                )
-                .map_err(|error| error.to_string())?;
-            self.builder
-                .build_store(coefficient_slot, coefficient)
-                .map_err(|error| error.to_string())?;
-            let format = self.declare_libc_fn(
-                "tyrus_decimal_to_string",
-                &[
-                    self.context
-                        .ptr_type(inkwell::AddressSpace::default())
-                        .into(),
-                    self.context.i32_type().into(),
-                ],
-                Some(self.string_abi_type()),
-            );
-            let rendered = self
-                .builder
-                .build_call(
-                    format,
-                    &[coefficient_slot.into(), exponent.into()],
-                    "automatic.debug.decimal",
-                )
-                .map_err(|error| error.to_string())?
-                .try_as_basic_value()
-                .basic()
-                .ok_or("internal: decimal formatter did not return a string")?
-                .into_struct_value();
+            let rendered = self.emit_format_decimal(value.into_struct_value())?;
             return Ok((rendered, true));
         }
         if let Type::Optional(inner) = transparent_codegen_type(ty) {
@@ -1471,23 +1422,28 @@ impl<'ctx> Codegen<'ctx> {
         Ok((rendered, !matches!(transparent_codegen_type(ty), Type::Str)))
     }
 
-    fn emit_automatic_debug_string(
-        &mut self,
-        value: StructValue<'ctx>,
-    ) -> Result<(StructValue<'ctx>, bool), String> {
+    /// The text with its quotes, line breaks and control characters escaped,
+    /// as an owned string.
+    fn emit_string_debug_escape(&self, value: StructValue<'ctx>) -> StructValue<'ctx> {
         let escape = self.declare_libc_fn(
             "tyrus_string_escape_debug",
             &[self.string_abi_type()],
             Some(self.string_abi_type()),
         );
-        let escaped = self
-            .builder
-            .build_call(escape, &[value.into()], "automatic.debug.string.escape")
-            .map_err(|error| error.to_string())?
+        self.builder
+            .build_call(escape, &[value.into()], "string.debug.escape")
+            .unwrap()
             .try_as_basic_value()
             .basic()
-            .ok_or("internal: automatic debug string escape returned no value")?
-            .into_struct_value();
+            .unwrap()
+            .into_struct_value()
+    }
+
+    fn emit_automatic_debug_string(
+        &mut self,
+        value: StructValue<'ctx>,
+    ) -> Result<(StructValue<'ctx>, bool), String> {
+        let escaped = self.emit_string_debug_escape(value);
         let result = self.emit_string_join(
             &[self.const_string("\""), escaped, self.const_string("\"")],
             "automatic.debug.string",
@@ -1862,7 +1818,11 @@ impl<'ctx> Codegen<'ctx> {
             })
     }
 
-    fn method_field_signature(&self, object: &Expr, method: &str) -> Option<(Vec<Type>, Type)> {
+    pub(crate) fn method_field_signature(
+        &self,
+        object: &Expr,
+        method: &str,
+    ) -> Option<(Vec<Type>, Type)> {
         let object_ty = self.resolve_type(&self.referent_type_hint(object)?);
         let fields = match object_ty {
             Type::Named(name) => self.interfaces.get(&name)?.clone(),
@@ -1887,6 +1847,7 @@ impl<'ctx> Codegen<'ctx> {
                 namespace.as_str(),
                 "utf8" | "utf16" | "hex" | "base64" | "base64Url" | "base32" | "radix"
             )
+            && self.narrowed_binding_type(namespace).is_none()
             && let Some(target) = tyrus_core::encoding::encoding_method_target(namespace, method)
         {
             return Some(self.emit_encoding_runtime_call(target, args));
@@ -2115,7 +2076,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn emit_stdout_flush(&mut self) {
+    fn emit_stdout_flush(&self) {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let f = self.declare_libc_fn(
             "fflush",
@@ -2377,9 +2338,9 @@ impl<'ctx> Codegen<'ctx> {
         quote_strings: bool,
         output: ConsoleOutput,
     ) -> Result<(), String> {
-        if val.is_struct_value() && val.into_struct_value().get_type() == self.string_type()
-            || matches!(hint, Type::Regex)
-        {
+        if matches!(transparent_codegen_type(hint), Type::Regex) {
+            self.emit_print_regex_to(val.into_struct_value(), output);
+        } else if self.is_string_value(val) {
             if quote_strings {
                 self.emit_print_string_quoted_to(val.into_struct_value(), output);
             } else {
@@ -2441,51 +2402,7 @@ impl<'ctx> Codegen<'ctx> {
                 .expect("releasing a rendered string is always emittable");
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
-                Type::Decimal => {
-                    self.emit_stdout_flush();
-                    let value = val.into_struct_value();
-                    let coefficient = self
-                        .builder
-                        .build_extract_value(value, 0, "print.decimal.coefficient")
-                        .unwrap();
-                    let exponent = self
-                        .builder
-                        .build_extract_value(value, 1, "print.decimal.exponent")
-                        .unwrap();
-                    let fd = match output {
-                        ConsoleOutput::Stdout => 1,
-                        ConsoleOutput::Stderr => 2,
-                    };
-                    let print = self.declare_libc_fn(
-                        "tyrus_decimal_print",
-                        &[
-                            self.context
-                                .ptr_type(inkwell::AddressSpace::default())
-                                .into(),
-                            self.context.i32_type().into(),
-                            self.context.i32_type().into(),
-                        ],
-                        None,
-                    );
-                    let coefficient_slot = self
-                        .builder
-                        .build_alloca(self.context.i128_type(), "print.decimal.coefficient.slot")
-                        .unwrap();
-                    self.builder
-                        .build_store(coefficient_slot, coefficient)
-                        .unwrap();
-                    self.builder
-                        .build_call(
-                            print,
-                            &[
-                                coefficient_slot.into(),
-                                exponent.into(),
-                                self.context.i32_type().const_int(fd, false).into(),
-                            ],
-                            "",
-                        )
-                        .unwrap();
-                }
+                Type::Decimal => self.emit_print_decimal_to(val.into_struct_value(), output),
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
                     self.emit_print_struct_to(val.into_struct_value(), &name, false, output);
                 }
@@ -2533,6 +2450,51 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         Ok(())
+    }
+
+    fn emit_print_decimal_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
+        self.emit_stdout_flush();
+        let coefficient = self
+            .builder
+            .build_extract_value(value, 0, "print.decimal.coefficient")
+            .unwrap();
+        let exponent = self
+            .builder
+            .build_extract_value(value, 1, "print.decimal.exponent")
+            .unwrap();
+        let fd = match output {
+            ConsoleOutput::Stdout => 1,
+            ConsoleOutput::Stderr => 2,
+        };
+        let print = self.declare_libc_fn(
+            "tyrus_decimal_print",
+            &[
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into(),
+                self.context.i32_type().into(),
+                self.context.i32_type().into(),
+            ],
+            None,
+        );
+        let coefficient_slot = self
+            .builder
+            .build_alloca(self.context.i128_type(), "print.decimal.coefficient.slot")
+            .unwrap();
+        self.builder
+            .build_store(coefficient_slot, coefficient)
+            .unwrap();
+        self.builder
+            .build_call(
+                print,
+                &[
+                    coefficient_slot.into(),
+                    exponent.into(),
+                    self.context.i32_type().const_int(fd, false).into(),
+                ],
+                "",
+            )
+            .unwrap();
     }
 
     fn emit_print_tuple_to(
@@ -2672,6 +2634,51 @@ impl<'ctx> Codegen<'ctx> {
         {
             let _ = end_bb.move_after(last);
         }
+    }
+
+    /// The text of a decimal, as an owned string.
+    pub(super) fn emit_format_decimal(
+        &self,
+        value: StructValue<'ctx>,
+    ) -> Result<StructValue<'ctx>, String> {
+        let coefficient = self
+            .builder
+            .build_extract_value(value, 0, "decimal.text.coefficient")
+            .map_err(|error| error.to_string())?;
+        let exponent = self
+            .builder
+            .build_extract_value(value, 1, "decimal.text.exponent")
+            .map_err(|error| error.to_string())?;
+        let coefficient_slot = self
+            .builder
+            .build_alloca(self.context.i128_type(), "decimal.text.coefficient.slot")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(coefficient_slot, coefficient)
+            .map_err(|error| error.to_string())?;
+        let format = self.declare_libc_fn(
+            "tyrus_decimal_to_string",
+            &[
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into(),
+                self.context.i32_type().into(),
+            ],
+            Some(self.string_abi_type()),
+        );
+        let rendered = self
+            .builder
+            .build_call(
+                format,
+                &[coefficient_slot.into(), exponent.into()],
+                "decimal.text",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: decimal formatter did not return a string")?
+            .into_struct_value();
+        Ok(rendered)
     }
 
     pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> StructValue<'ctx> {
@@ -2904,9 +2911,35 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
+    fn emit_print_regex_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
+        let text = self.emit_format_regex(value);
+        self.emit_print_string_to(text, output);
+        self.emit_string_release(text)
+            .expect("releasing a rendered string is always emittable");
+    }
+
+    /// A regex as the program writes it, `/pattern/flags`, as an owned string.
+    pub(super) fn emit_format_regex(&self, value: StructValue<'ctx>) -> StructValue<'ctx> {
+        let format = self.declare_libc_fn(
+            "tyrus_regex_to_string",
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        self.builder
+            .build_call(format, &[value.into()], "regex_to_string")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_struct_value()
+    }
+
     fn emit_print_string_quoted_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
         self.emit_literal_to("\"", "print.str.open", output);
-        self.emit_print_string_to(value, output);
+        let escaped = self.emit_string_debug_escape(value);
+        self.emit_print_string_to(escaped, output);
+        self.emit_string_release(escaped)
+            .expect("releasing a rendered string is always emittable");
         self.emit_literal_to("\"", "print.str.close", output);
     }
 
@@ -2956,7 +2989,68 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return;
         };
-        self.emit_print_fields_to(struct_val, &fields, newline, output);
+        if !self.interface_holds_itself(type_name) {
+            self.emit_print_fields_to(struct_val, &fields, newline, output);
+            return;
+        }
+        // Its text holds the text of another one, as deep as the value goes,
+        // so writing it is a function that calls itself.
+        let symbol = format!(
+            "__tyrus_print_{}_{}{}",
+            mangle_type(&Type::Named(type_name.to_string())),
+            match output {
+                ConsoleOutput::Stdout => "out",
+                ConsoleOutput::Stderr => "err",
+            },
+            if newline { "_line" } else { "" }
+        );
+        let writer = self.module.get_function(&symbol).unwrap_or_else(|| {
+            let writer = self.module.add_function(
+                &symbol,
+                self.context
+                    .void_type()
+                    .fn_type(&[struct_val.get_type().into()], false),
+                Some(inkwell::module::Linkage::Internal),
+            );
+            let outer = self.builder.get_insert_block();
+            let entry = self.context.append_basic_block(writer, "entry");
+            self.builder.position_at_end(entry);
+            let value = writer.get_nth_param(0).unwrap().into_struct_value();
+            self.emit_print_fields_to(value, &fields, newline, output);
+            self.builder.build_return(None).unwrap();
+            if let Some(outer) = outer {
+                self.builder.position_at_end(outer);
+            }
+            writer
+        });
+        self.builder
+            .build_call(writer, &[struct_val.into()], "")
+            .unwrap();
+    }
+
+    /// Whether a value of the interface can hold another of it, at any depth.
+    fn interface_holds_itself(&self, name: &str) -> bool {
+        let mut seen = HashSet::default();
+        let mut open = vec![Type::Named(name.to_string())];
+        while let Some(ty) = open.pop() {
+            match transparent_codegen_type(&self.resolve_type(&ty)) {
+                Type::Array(inner) | Type::Optional(inner) => open.push((**inner).clone()),
+                Type::Union(parts) | Type::Tuple(parts) => open.extend(parts.iter().cloned()),
+                Type::Object(fields) => open.extend(fields.iter().map(|field| field.ty.clone())),
+                Type::Named(inner) => {
+                    if inner == name && !seen.is_empty() {
+                        return true;
+                    }
+                    if seen.insert(inner.clone())
+                        && let Some(fields) = self.interfaces.get(inner)
+                    {
+                        open.extend(fields.iter().map(|field| field.ty.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     fn emit_print_object_fields_to(
@@ -3091,6 +3185,49 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(after_bb);
     }
 
+    /// Prints the variant a union inside an array or an object holds.
+    fn emit_print_union_inline_to(
+        &self,
+        val: BasicValueEnum<'ctx>,
+        variants: &[Type],
+        output: ConsoleOutput,
+    ) {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .expect("a value is printed inside a function");
+        let slot = self
+            .entry_alloca(self.union_llvm_type(variants), "print.union")
+            .expect("an entry-block slot inside a function is always emittable");
+        self.builder.build_store(slot, val).unwrap();
+        let tag = self
+            .load_union_tag(variants, slot)
+            .expect("a union in a slot always has a tag");
+        let after = self
+            .context
+            .append_basic_block(function, "print.union.after");
+        let cases = (0..variants.len())
+            .map(|index| {
+                (
+                    self.context.i8_type().const_int(index as u64, false),
+                    self.context
+                        .append_basic_block(function, &format!("print.union.{index}")),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.builder.build_switch(tag, after, &cases).unwrap();
+        for (variant, (_, block)) in variants.iter().zip(&cases) {
+            self.builder.position_at_end(*block);
+            let payload = self
+                .load_union_payload(variants, slot, variant, "print.union.payload")
+                .expect("a variant of the union always has a payload");
+            self.emit_print_scalar_inline_to(payload, variant, output);
+            self.builder.build_unconditional_branch(after).unwrap();
+        }
+        self.builder.position_at_end(after);
+    }
+
     fn emit_print_scalar_inline_to(
         &self,
         val: BasicValueEnum<'ctx>,
@@ -3100,7 +3237,11 @@ impl<'ctx> Codegen<'ctx> {
         let printf_str = |fmt: &str, arg: BasicMetadataValueEnum<'ctx>, name: &str| {
             self.emit_printf_to(fmt, &[arg], name, output);
         };
-        if val.is_struct_value() && val.into_struct_value().get_type() == self.string_type() {
+        if matches!(transparent_codegen_type(hint), Type::Regex) {
+            self.emit_print_regex_to(val.into_struct_value(), output);
+            return;
+        }
+        if self.is_string_value(val) {
             self.emit_print_string_quoted_to(val.into_struct_value(), output);
             return;
         }
@@ -3160,6 +3301,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Array(element) => {
                 self.emit_print_array_to(val.into_struct_value(), element, false, output);
             }
+            Type::Union(variants) => self.emit_print_union_inline_to(val, variants, output),
             Type::Char if val.is_int_value() => {
                 let text = self.emit_format_char(val.into_int_value());
                 self.emit_print_string_to(text, output);
@@ -3191,6 +3333,12 @@ impl<'ctx> Codegen<'ctx> {
                     (_, false) => "%d",
                 };
                 printf_str(fmt, int_val.into(), "obj.fmt.int");
+            }
+            Type::Decimal => self.emit_print_decimal_to(val.into_struct_value(), output),
+            Type::F128 => {
+                self.builder
+                    .build_call(self.declare_print_f128(output), &[val.into()], "")
+                    .unwrap();
             }
             _ if val.is_float_value() => {
                 let text = self.emit_format_f64(val.into_float_value());

@@ -102,6 +102,7 @@ fn fuse_stmt(stmt: &mut Stmt) {
             expr,
             arms,
             default,
+            ..
         } => {
             fuse_expr(expr);
             for arm in arms {

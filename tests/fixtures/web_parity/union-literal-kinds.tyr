@@ -1,0 +1,60 @@
+interface A {
+    kind: "a" | "x";
+    n: i32;
+}
+
+interface B {
+    kind: "b";
+    n: i32;
+    t: string;
+}
+
+interface C {
+    kind: "c";
+    n: i32;
+    t: string;
+}
+
+type U = A | B | C;
+
+const mk = (i: i32): U => {
+    if (i === 0) {
+        return { kind: "a", n: 5 };
+    }
+
+    if (i === 1) {
+        return {
+            kind: "b",
+            n: 1,
+            t: "p" + "q",
+        };
+    }
+
+    if (i === 2) {
+        return { kind: "x", n: 7 };
+    }
+
+    return {
+        kind: "c",
+        n: 5,
+        t: "r" + "s",
+    };
+};
+
+const f = (u: U): string => {
+    if (u.kind === "b" && u.t === "pq") {
+        return u.t + "!";
+    }
+
+    if (u.n !== 5) {
+        return u.kind;
+    }
+
+    return "z";
+};
+
+function main(): void {
+    for (const i of [0, 1, 2, 3]) {
+        print(f(mk(i)));
+    }
+}

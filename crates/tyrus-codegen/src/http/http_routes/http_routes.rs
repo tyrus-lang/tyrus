@@ -247,9 +247,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_call(route_fn, &[router.into()], "http_auto_route")
                 .map_err(|error| error.to_string())?;
         }
-        if self.async_results.is_empty() {
-            self.record_owned_native_result(router, Type::Named("HttpRouter".to_string()));
-        }
+        self.record_owned_native_result(router, Type::Named("HttpRouter".to_string()));
         Ok(router)
     }
 
@@ -1239,14 +1237,12 @@ impl<'ctx> Codegen<'ctx> {
         // route is registered from inside another function, whose blocks and
         // owned values must not leak into this body.
         let previous_block = self.builder.get_insert_block();
-        let previous_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
-        let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
+        let module_vars = self.module_vars();
+        let outer_vars = std::mem::replace(&mut self.vars, vec![module_vars]);
+        let outer_ownership = self.suspend_ownership();
         let emitted = self.emit_async_function(&symbol, &resolved_params, &response_ty, body);
-        self.owned_native_vars = previous_owned_native;
-        self.pending_owned_native_results = previous_native_results;
-        self.for_of_iterable_cleanups = previous_for_of_iterables;
+        self.resume_ownership(outer_ownership);
+        self.vars = outer_vars;
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
         }
@@ -1449,14 +1445,12 @@ impl<'ctx> Codegen<'ctx> {
             self.forward_declare_fn(&symbol, &resolved_params, &response_ty);
             self.async_functions.insert(symbol.clone());
             let previous_block = self.builder.get_insert_block();
-            let previous_owned_native =
-                std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
-            let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
-            let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
+            let module_vars = self.module_vars();
+            let outer_vars = std::mem::replace(&mut self.vars, vec![module_vars]);
+            let outer_ownership = self.suspend_ownership();
             let emitted = self.emit_async_function(&symbol, &resolved_params, &response_ty, body);
-            self.owned_native_vars = previous_owned_native;
-            self.pending_owned_native_results = previous_native_results;
-            self.for_of_iterable_cleanups = previous_for_of_iterables;
+            self.resume_ownership(outer_ownership);
+            self.vars = outer_vars;
             if let Some(block) = previous_block {
                 self.builder.position_at_end(block);
             }
@@ -1474,18 +1468,11 @@ impl<'ctx> Codegen<'ctx> {
         let previous_block = self.builder.get_insert_block();
         let global_scope = self.vars.first().cloned().unwrap_or_default();
         let previous_vars = std::mem::replace(&mut self.vars, vec![global_scope]);
-        let previous_owned_closures =
-            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
-        let previous_owned_closure_drops =
-            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::default()]);
-        let previous_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
-        let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
-        let previous_string_array_ownership =
-            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::default()]);
+        let outer_ownership = self.suspend_ownership();
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::default()]);
+        let previous_settled =
+            std::mem::replace(&mut self.condition_settled_types, vec![HashMap::default()]);
         let previous_non_zero =
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::default()]);
         let previous_async_results = std::mem::take(&mut self.async_results);
@@ -1535,13 +1522,9 @@ impl<'ctx> Codegen<'ctx> {
         })();
 
         self.vars = previous_vars;
-        self.owned_closure_vars = previous_owned_closures;
-        self.owned_closure_drop_fns = previous_owned_closure_drops;
-        self.owned_native_vars = previous_owned_native;
-        self.pending_owned_native_results = previous_native_results;
-        self.for_of_iterable_cleanups = previous_for_of_iterables;
-        self.string_array_ownership = previous_string_array_ownership;
+        self.resume_ownership(outer_ownership);
         self.var_concrete_types = previous_concrete;
+        self.condition_settled_types = previous_settled;
         self.non_zero_vars = previous_non_zero;
         self.async_results = previous_async_results;
         if let Some(block) = previous_block {

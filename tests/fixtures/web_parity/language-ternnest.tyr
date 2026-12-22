@@ -1,0 +1,9 @@
+function k(n: i32): string {
+    return n > 2 ? n > 5 ? "big" : "mid" : "small";
+}
+
+function main(): void {
+    print(k(1) + k(3) + k(9));
+    print("a" + (1 > 0 ? "y" : "n") + "b");
+    print(2 ** 10, 7 % 4, (1 + 2) * 3, -(2 - 5), !(1 > 2));
+}

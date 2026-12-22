@@ -1,0 +1,46 @@
+const r = (n: i32): Result<string, string> => {
+    if (n > 0) {
+        return Ok("v" + `${n}`);
+    }
+
+    return Err("bad" + `${n}`);
+};
+
+function main(): void {
+    const a = r(1);
+    const b = r(0);
+
+    if (a && !b) {
+        print(a, b);
+        print(a.length, `${b}`);
+        const xs = [a, b];
+        print(xs);
+    }
+
+    print(r(2) ? "yes" : "no", r(0) ? "yes" : "no");
+
+    if (!a || !b) {
+        print("some");
+    }
+
+    const c = r(3);
+
+    if (!c) {
+        return;
+    }
+
+    const k = (): string => {
+        return c + ".";
+    };
+    print(k());
+    let d = r(4);
+
+    if (d) {
+        print(d);
+        d = r(0);
+
+        if (!d) {
+            print(d);
+        }
+    }
+}

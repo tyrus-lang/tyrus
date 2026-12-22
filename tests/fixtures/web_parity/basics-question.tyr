@@ -1,0 +1,25 @@
+function half(n: i32): Result<i32, string> {
+    if (n % 2 !== 0) {
+        return Err(`odd ${n}`);
+    }
+
+    return Ok(n / 2);
+}
+
+function quarter(n: i32): Result<i32, string> {
+    const a: i32 = half(n)?;
+    return Ok(half(a)? + 0);
+}
+
+function main(): void {
+    for (const n of [8, 6, 5]) {
+        match (quarter(n)) {
+            Ok(v) => {
+                print(`ok ${v}`);
+            }
+            Err(e) => {
+                print(`err ${e}`);
+            }
+        }
+    }
+}

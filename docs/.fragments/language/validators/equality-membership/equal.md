@@ -13,7 +13,7 @@ const invalid: Example = { status: "inactive" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@equal("active")` failed for `status`: value must be equal to "active"
+error[E3165]: `@equal("active")` failed for `status`: value must be equal to "active"
 at /src/main.tyr:6:36
 const invalid: Example = { status: "inactive" };
                                    ^^^^^^^^^^

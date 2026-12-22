@@ -16,26 +16,22 @@
 import { createRouter, fetch, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
 
 async function readAndLeaveOpen(url: string): Promise<i32> {
-    try {
-        const response = await fetch.get(url);
-        const length: i32 = response.text().length as i32;
-        return length;
-    } catch (error: HttpError) {
-        console.log(`the request failed: ${error.code}`);
+    const response = await fetch.get(url) onfail {
+        console.log(`the request failed: ${response.code}`);
         return 0;
-    }
+    };
+    const length: i32 = response.text().length as i32;
+    return length;
 }
 
 async function readAndClose(url: string): Promise<i32> {
-    try {
-        const response = await fetch.get(url);
-        const length: i32 = response.text().length as i32;
-        response.close();
-        return length;
-    } catch (error: HttpError) {
-        console.log(`the request failed: ${error.code}`);
+    const response = await fetch.get(url) onfail {
+        console.log(`the request failed: ${response.code}`);
         return 0;
-    }
+    };
+    const length: i32 = response.text().length as i32;
+    response.close();
+    return length;
 }
 
 /// A loop of its own, because a loop that awaits cannot sit inside a `try`.

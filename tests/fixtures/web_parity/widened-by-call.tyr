@@ -1,0 +1,59 @@
+interface N {
+    n: i32;
+    s: string;
+}
+
+const mk = (n: i32): N? => {
+    if (n < 0) {
+        return;
+    }
+
+    return {
+        n,
+        s: "s" + `${n}`,
+    };
+};
+
+function main(): void {
+    let p = mk(1);
+
+    if (p && p.n > 0) {
+        const f = (): i32 => {
+            return 1;
+        };
+        p = mk(f() - 2);
+
+        if (p) {
+            print("no");
+        } else {
+            print("gone");
+        }
+    }
+
+    const xs = [
+        mk(1),
+        mk(-1),
+    ];
+
+    for (const x of xs) {
+        if (x && x.n > 0) {
+            print(x.s);
+        } else {
+            print("skip");
+        }
+    }
+
+    let i = 0;
+    let z = mk(2);
+
+    do {
+        if (z) {
+            print(z.n);
+            z = mk(z.n - 1);
+        }
+
+        i++;
+    } while (z && i < 9);
+
+    print(i);
+}

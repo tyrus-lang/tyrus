@@ -419,6 +419,7 @@ fn stmt_uses_framework(stmt: &Stmt) -> bool {
             expr,
             arms,
             default,
+            ..
         } => {
             expr_uses_framework(expr)
                 || arms.iter().any(|arm| {

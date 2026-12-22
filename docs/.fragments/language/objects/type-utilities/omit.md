@@ -17,15 +17,14 @@ interface User {
 }
 
 type PublicUser = Omit<User, "email">;
+const pub: PublicUser = { id: 1, name: "Ada" };
 const email = pub.email; // [!code error]
 ```
 
 ```text
-error[E0411]: field `email` does not exist on `PublicUser`
-  --> src/main.tyr:6:21
-   |
- 6 | const email = pub.email;
-   |                     ^^^^^ field `email` was omitted from the original type
-   |
-help: use the original `User` type if `email` is needed
+error[E0609]: no field `email` on object type
+at /src/main.tyr:9:19
+const email = pub.email;
+                  ^^^^^
+help: the fields are `id`, `name`
 ```

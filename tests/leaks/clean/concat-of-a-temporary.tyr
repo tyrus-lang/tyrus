@@ -1,0 +1,25 @@
+// `concat` copies the elements of its argument. When the argument is a
+// temporary array, its elements used to be released before they were copied,
+// and the result pointed at freed text.
+
+interface Tag {
+    name: string;
+}
+
+const names = (round: i32): string[] => [`n-${round}`, `m-${round}`];
+
+const tags = (round: i32): Tag[] => [{ name: `t-${round}` }];
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let round: i32 = 0; round < 300; round += 1) {
+        const joined = names(round).concat(names(round + 1));
+        total += joined.join(",").length;
+        const all = tags(round).concat(tags(round + 1));
+        for (const tag of all) {
+            total += tag.name.length;
+        }
+    }
+    print(total); // 9246
+    console.log("assert:", 9246);
+};

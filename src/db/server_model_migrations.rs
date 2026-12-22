@@ -450,7 +450,7 @@ fn compare_existing_model(
 ) -> Result<Vec<String>, String> {
     if model.timestamps {
         return Err(format!(
-            "incremental generation for model `{model_name}` with `@timestamps` requires a manually reviewed migration"
+            "incremental generation for model `{model_name}` with automatic timestamps requires a manually reviewed migration"
         ));
     }
     let mut definitions = Vec::new();

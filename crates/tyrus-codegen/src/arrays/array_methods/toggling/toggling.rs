@@ -24,8 +24,13 @@ impl<'ctx> Codegen<'ctx> {
                 let output = self
                     .entry_alloca(llvm_array_type, "array_toggle_out")
                     .unwrap();
-                let item_value = self.array_method_value_ptr(&args[0], element)?;
+                let item = self.emit_expr_as(&args[0], element)?;
+                let item_value = self
+                    .entry_alloca(self.llvm_type(element), "array_toggle_item")
+                    .unwrap();
+                self.builder.build_store(item_value, item).unwrap();
                 let has_key = args.len() > 1;
+                let mut compared = element.clone();
                 let (key_offset, key_size) = if has_key {
                     match args[1].kind() {
                         ExprKind::StrLit(key) => {
@@ -65,6 +70,7 @@ impl<'ctx> Codegen<'ctx> {
                             let size = llvm_field_type.size_of().ok_or_else(|| {
                                 format!("error: `toggle` key field `{key}` has no fixed size")
                             })?;
+                            compared = field_type;
                             (offset, size)
                         }
                         _ => unreachable!("type checker already validated key is a string literal"),
@@ -72,7 +78,7 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     (i64_type.const_zero(), i64_type.const_zero())
                 };
-                let element_kind = self.array_element_kind(element);
+                let compared_kind = self.array_element_kind(&compared);
                 let function = self.declare_libc_fn(
                     "tyrus_array_toggle",
                     &[
@@ -94,7 +100,7 @@ impl<'ctx> Codegen<'ctx> {
                             array_slot.into(),
                             item_value.into(),
                             element_size.into(),
-                            i32_type.const_int(element_kind, false).into(),
+                            i32_type.const_int(compared_kind, false).into(),
                             key_offset.into(),
                             key_size.into(),
                             output.into(),
@@ -107,6 +113,8 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
+                self.own_toggled_elements(output, element, method)?;
+                self.emit_async_cleanup_source_expression(item, element, &args[0])?;
                 self.builder
                     .build_load(llvm_array_type, output, "array_toggle_result")
                     .map_err(|error| error.to_string())
@@ -151,6 +159,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
+                self.own_toggled_elements(output, element, method)?;
                 self.emit_async_cleanup_source_expression(items_value, array_type, &args[0])?;
                 self.builder
                     .build_load(llvm_array_type, output, "array_toggle_all_result")
@@ -160,5 +169,19 @@ impl<'ctx> Codegen<'ctx> {
                 "internal: `{method}` is not an array toggling method"
             )),
         }
+    }
+
+    /// The runtime copies the buffer alone, so the elements are still the ones
+    /// of the receiver and of the arguments.
+    fn own_toggled_elements(
+        &mut self,
+        output: PointerValue<'ctx>,
+        element: &Type,
+        method: &str,
+    ) -> Result<(), String> {
+        if self.resolve_type(element).is_plain_data() {
+            return Ok(());
+        }
+        self.emit_array_own_elements(output, element, method)
     }
 }

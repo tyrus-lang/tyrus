@@ -145,6 +145,11 @@ pub struct DocumentAnalysis {
     /// The type the checker settled for each arrow function that left one to
     /// inference, by the span of the arrow.
     pub arrow_signatures: HashMap<Span, Type>,
+    /// The default values each call of a local function left out, by the span
+    /// of the call.
+    pub omitted_arguments: HashMap<Span, Vec<Expr>>,
+    /// What the checker settled, kept for a program that runs in a browser.
+    pub web_types: Option<crate::web_target::SettledTypes>,
     pub tokens: Vec<SpannedToken>,
     pub program: Option<Program>,
 }
@@ -434,6 +439,9 @@ pub struct AnalyzeContext<'a> {
     pub db_schema: Option<&'a crate::db::DbSchemaSnapshot>,
     pub db_schema_error: Option<&'a str>,
     pub db_backend: Option<&'a crate::db::DatabaseBackend>,
+    /// Whether the program runs in a browser, where part of the native surface
+    /// does not exist.
+    pub web_target: bool,
 }
 
 pub fn collect_reachable_interfaces(
@@ -725,6 +733,7 @@ pub fn analyze_with_imports(
             db_schema: None,
             db_schema_error: None,
             db_backend: None,
+            web_target: false,
         },
     )
 }
@@ -1079,7 +1088,7 @@ fn analyze_parsed_program(
     stop_if_cancelled!();
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
-    let (node_spans, mut call_sites) =
+    let (node_spans, mut call_sites, match_arms) =
         NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     call_sites.sort_by_key(|call| (call.range.start, call.range.end));
     let mut call_site_prefix_max_end = Vec::with_capacity(call_sites.len());
@@ -1210,6 +1219,14 @@ fn analyze_parsed_program(
     }
 
     assign_symbol_scopes(&mut symbols, &tokens, source.len());
+    for symbol in &mut symbols {
+        if let Some(arm) = match_arms.iter().find(|arm| {
+            arm.pattern.start <= symbol.declaration.start
+                && symbol.declaration.end <= arm.pattern.end
+        }) {
+            symbol.scope = arm.pattern.start..arm.end;
+        }
+    }
     for reference in &mut references {
         stop_if_cancelled!();
         reference.definition = symbols
@@ -1274,15 +1291,23 @@ fn analyze_parsed_program(
         let local_binding = check_result
             .resolved_bindings
             .iter()
+            .chain(&check_result.pattern_bindings)
             .filter(|binding| {
                 binding.name == symbol.name
                     && binding.span.start <= symbol.declaration.start
                     && symbol.declaration.end <= binding.span.end
             })
             .min_by_key(|binding| binding.span.end.saturating_sub(binding.span.start));
-        let ty = local_binding
-            .map(|binding| &binding.ty)
-            .or_else(|| check_result.resolved_symbols.get(&symbol.name));
+        let ty = local_binding.map(|binding| &binding.ty).or_else(|| {
+            let in_a_pattern = match_arms.iter().any(|arm| {
+                arm.pattern.start <= symbol.declaration.start
+                    && symbol.declaration.end <= arm.pattern.end
+            });
+            check_result
+                .resolved_symbols
+                .get(&symbol.name)
+                .filter(|_| !in_a_pattern)
+        });
         if let Some(ty) = ty {
             let rejected_inference = matches!(ty, Type::Unknown)
                 && check_result.diagnostics.iter().any(|diagnostic| {
@@ -1329,6 +1354,7 @@ fn analyze_parsed_program(
             .map(|symbol| symbol.declaration.clone());
     }
     for diagnostic in resolve_diagnostics {
+        let span = locate_type_operator(&diagnostic.message, &tokens);
         check_result
             .diagnostics
             .push(crate::type_checker::CheckDiagnostic {
@@ -1339,7 +1365,7 @@ fn analyze_parsed_program(
                 help: Vec::new(),
                 prefer_declaration: false,
                 related: Vec::new(),
-                span: None,
+                span,
             });
     }
     let contextual_parameters = &check_result.contextual_parameters;
@@ -1355,21 +1381,20 @@ fn analyze_parsed_program(
             symbol.semantic_type = Some(inferred.ty.clone());
         }
     }
-    // The filter hides the length from the iterator, so collecting grows the
-    // vector step by step; the zip bounds it by the inferred expressions.
-    let mut expression_types = Vec::with_capacity(check_result.expressions.len());
-    expression_types.extend(
-        node_spans
-            .iter()
-            .filter(|node| node.kind == AstNodeKind::Expression)
-            .zip(check_result.expressions.iter())
-            .map(|(node, inferred)| ExpressionTypeInfo {
-                range: node.range.clone(),
-                ty: inferred.ty.clone(),
-            }),
-    );
+    let mut expression_types = check_result
+        .expressions
+        .iter()
+        .filter(|expression| !expression.span.is_dummy())
+        .map(|expression| ExpressionTypeInfo {
+            range: expression.span.to_range(),
+            ty: expression.ty.clone(),
+        })
+        .collect::<Vec<_>>();
     let mut sites = UsedDiagnosticSites::default();
     for diagnostic in check_result.diagnostics {
+        if context.web_target && crate::web_target::only_limits_native_code(diagnostic.code) {
+            continue;
+        }
         push_refined_diagnostic(
             diagnostic,
             &mut diagnostics,
@@ -1384,6 +1409,19 @@ fn analyze_parsed_program(
         );
     }
     attach_immutable_declarations(&mut diagnostics, &symbols, source);
+
+    if context.web_target {
+        // What the checker already refuses there is one mistake, not two.
+        let mut refusals = crate::web_target::check(&program, &check_result.settled_types);
+        refusals.retain(|refusal| {
+            !diagnostics.iter().any(|known| {
+                known.severity == DiagnosticSeverity::Error
+                    && known.range.start <= refusal.range.start
+                    && refusal.range.end <= known.range.end
+            })
+        });
+        diagnostics.extend(refusals);
+    }
 
     let comptime_facts = crate::comptime::analyze(&program, source);
     diagnostics.extend(comptime_facts.diagnostics.iter().map(|diagnostic| {
@@ -1456,6 +1494,7 @@ fn analyze_parsed_program(
         if duplicates_immutable_assignment(&diagnostics, &message) {
             continue;
         }
+        let site = checker.error_site(&message).map(|span| span.to_range());
         let move_site = checker.move_site(&message).map(|span| MoveSite {
             range: span.to_range(),
             by_capture: checker.moved_by_capture(&message),
@@ -1470,6 +1509,7 @@ fn analyze_parsed_program(
             DiagnosticSeverity::Error,
             "E0500",
             message,
+            site,
             move_site,
         );
     }
@@ -1484,6 +1524,7 @@ fn analyze_parsed_program(
             DiagnosticSeverity::Warning,
             "W0500",
             message.clone(),
+            None,
             None,
         );
     }
@@ -1618,6 +1659,8 @@ fn analyze_parsed_program(
         comptime_facts,
         ctfe,
         arrow_signatures: check_result.arrow_signatures,
+        omitted_arguments: check_result.omitted_arguments,
+        web_types: context.web_target.then_some(check_result.settled_types),
         tokens,
         program: Some(lint_program),
     }
@@ -1628,12 +1671,19 @@ fn object_key_matches(token: &Token, name: &str) -> bool {
         || crate::parser::keyword_as_name(token) == Some(name)
 }
 
+/// Where the names a `match` arm introduces can be used.
+struct MatchArmRange {
+    pattern: Range<usize>,
+    end: usize,
+}
+
 struct NodeSpanCollector<'a> {
     tokens: &'a [SpannedToken],
     cursor: usize,
     next_id: u32,
     nodes: Vec<NodeSpan>,
     calls: Vec<CallSite>,
+    match_arms: Vec<MatchArmRange>,
     source_len: usize,
     pipe_rhs: bool,
     pending_piped: Option<Range<usize>>,
@@ -1647,13 +1697,14 @@ impl<'a> NodeSpanCollector<'a> {
             next_id: 0,
             nodes: Vec::new(),
             calls: Vec::new(),
+            match_arms: Vec::new(),
             source_len,
             pipe_rhs: false,
             pending_piped: None,
         }
     }
 
-    fn collect(mut self, program: &Program) -> (Vec<NodeSpan>, Vec<CallSite>) {
+    fn collect(mut self, program: &Program) -> (Vec<NodeSpan>, Vec<CallSite>, Vec<MatchArmRange>) {
         for import in &program.imports {
             let start = self.current_start();
             self.seek(|token| matches!(token, Token::Import));
@@ -1685,7 +1736,7 @@ impl<'a> NodeSpanCollector<'a> {
             self.item(item);
         }
         self.record(AstNodeKind::Program, 0..self.source_len);
-        (self.nodes, self.calls)
+        (self.nodes, self.calls, self.match_arms)
     }
 
     fn item(&mut self, item: &Item) -> Range<usize> {
@@ -1784,6 +1835,22 @@ impl<'a> NodeSpanCollector<'a> {
     fn statement(&mut self, statement: &Stmt) -> Range<usize> {
         let start = self.current_start();
         match statement.kind() {
+            StmtKind::VarDecl { name, .. }
+                if crate::match_results::is_temporary_declaration(statement) =>
+            {
+                let declared = crate::match_results::declared_name(name);
+                self.seek(
+                    |token| matches!(token, Token::Ident(value) if Some(value.as_str()) == declared),
+                );
+                self.seek(|token| matches!(token, Token::Eq));
+            }
+            // The source wrote this declaration before the `match`.
+            StmtKind::VarDecl {
+                value: Some(value), ..
+            } if crate::match_results::is_final_declaration(statement) => {
+                let end = self.last_end();
+                self.synthetic_expression(value, &(end..end));
+            }
             StmtKind::VarDecl { name, value, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 if let Some(value) = value {
@@ -1792,7 +1859,9 @@ impl<'a> NodeSpanCollector<'a> {
                 }
             }
             StmtKind::Assign { name, value, .. } => {
-                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                if crate::match_results::declared_name(name).is_none() {
+                    self.seek(|token| matches!(token, Token::Ident(value) if value == name));
+                }
                 self.expression(value);
             }
             StmtKind::IndexAssign { name, index, value } => {
@@ -1943,15 +2012,23 @@ impl<'a> NodeSpanCollector<'a> {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.expression(expr);
-                for arm in arms {
+                for (index, arm) in arms.iter().enumerate() {
+                    self.pattern(arm);
+                    let position = self.match_arms.len() - 1;
                     if let Some(guard) = &arm.guard {
                         self.expression(guard);
                     }
                     for stmt in &arm.body {
                         self.statement(stmt);
                     }
+                    self.match_arms[position].end = match arms.get(index + 1) {
+                        Some(next) => next.pattern_span.to_range().start,
+                        None if default.is_some() => self.last_end(),
+                        None => self.block_end(arms[0].pattern_span.to_range().start),
+                    };
                 }
                 if let Some(default_body) = default {
                     for stmt in default_body {
@@ -1964,12 +2041,20 @@ impl<'a> NodeSpanCollector<'a> {
             }
             StmtKind::TryCatch {
                 try_body,
+                catch_binding,
                 catch_body,
                 finally_body,
                 ..
             } => {
                 for stmt in try_body {
                     self.statement(stmt);
+                }
+                self.seek(|token| matches!(token, Token::Catch));
+                if self.tokens.get(self.cursor + 1).is_some_and(
+                    |next| matches!(&next.token, Token::Ident(name) if name == catch_binding),
+                ) {
+                    self.cursor += 2;
+                    self.record(AstNodeKind::Parameter, self.last_start()..self.last_end());
                 }
                 for stmt in catch_body {
                     self.statement(stmt);
@@ -1984,6 +2069,51 @@ impl<'a> NodeSpanCollector<'a> {
         let range = start..self.last_end();
         self.record(AstNodeKind::Statement, range.clone());
         range
+    }
+
+    /// Records the names the pattern of `arm` introduces, where it writes them:
+    /// in `{ id: key }` that is `key`, not the field it reads.
+    fn pattern(&mut self, arm: &crate::ast::MatchArm) {
+        let range = arm.pattern_span.to_range();
+        let names = arm.pattern.binding_names();
+        while let Some(token) = self.tokens.get(self.cursor)
+            && token.range.start < range.end
+        {
+            let introduces = token.range.start >= range.start
+                && matches!(&token.token, Token::Ident(name) if names.contains(&name.as_str()))
+                && !matches!(
+                    self.tokens.get(self.cursor + 1).map(|next| &next.token),
+                    Some(Token::Colon | Token::LParen | Token::Dot)
+                )
+                && !matches!(self.tokens[self.cursor.saturating_sub(1)].token, Token::Dot);
+            let name = token.range.clone();
+            self.cursor += 1;
+            if introduces {
+                self.record(AstNodeKind::Binding, name);
+            }
+        }
+        self.match_arms.push(MatchArmRange {
+            end: range.end,
+            pattern: range,
+        });
+    }
+
+    /// Where the block whose first token is at `start` closes.
+    fn block_end(&self, start: usize) -> usize {
+        let mut depth = 0usize;
+        self.tokens
+            .iter()
+            .skip_while(|token| token.range.start < start)
+            .find(|token| {
+                match token.token {
+                    Token::LBrace => depth += 1,
+                    Token::RBrace if depth == 0 => return true,
+                    Token::RBrace => depth -= 1,
+                    _ => {}
+                }
+                false
+            })
+            .map_or(self.source_len, |token| token.range.end)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2569,6 +2699,7 @@ impl<'a> NodeSpanCollector<'a> {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.synthetic_expression(expr, range);
                 for arm in arms {
@@ -2826,14 +2957,24 @@ fn locate_async_return_annotation(
     None
 }
 
-fn locate_async_return_annotation_before(
+/// The return type of the innermost async function whose body holds `position`.
+fn locate_enclosing_async_return_annotation(
     tokens: &[SpannedToken],
-    before: usize,
+    position: usize,
 ) -> Option<Range<usize>> {
     let mut used = Vec::new();
     let mut closest = None;
     while let Some(range) = locate_async_return_annotation(tokens, &mut used) {
-        if range.end <= before {
+        if range.end > position {
+            continue;
+        }
+        let body = tokens
+            .iter()
+            .position(|token| token.range.start >= range.end && token.token == Token::LBrace);
+        let closed_before = body
+            .and_then(|body| matching_token(tokens, body, Token::LBrace, Token::RBrace))
+            .is_some_and(|end| tokens[end].range.end <= position);
+        if !closed_before {
             closest = Some(range);
         }
     }
@@ -2977,6 +3118,33 @@ fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Opt
     first
 }
 
+/// Where a type such as `Partial<T>` or `keyof T` is written, given a message
+/// that quotes the operator and then its operand.
+fn locate_type_operator(message: &str, tokens: &[SpannedToken]) -> Option<Span> {
+    if !message.contains("requires an object type") {
+        return None;
+    }
+    let mut quoted = message.split('`').skip(1).step_by(2);
+    let (operator, operand) = (quoted.next()?, quoted.next()?);
+    let named = |token: &SpannedToken, name: &str| matches!(&token.token, Token::Ident(found) if found == name);
+    tokens.windows(4).find_map(|window| {
+        if !named(&window[0], operator) {
+            return None;
+        }
+        let end = if named(&window[1], operand) {
+            window[1].range.end
+        } else if window[1].token == Token::Lt && named(&window[2], operand) {
+            window[2].range.end + usize::from(window[3].token == Token::Gt)
+        } else {
+            return None;
+        };
+        Some(Span {
+            start: window[0].range.start,
+            end,
+        })
+    })
+}
+
 fn locate_last_field_access(
     tokens: &[SpannedToken],
     owner: &str,
@@ -3066,8 +3234,7 @@ fn initializes_with(
 ) -> bool {
     let before_value = tokens
         .iter()
-        .filter(|token| token.range.end <= value.start && token.range.start >= declaration.end)
-        .last();
+        .rfind(|token| token.range.end <= value.start && token.range.start >= declaration.end);
     let after_value = tokens.iter().find(|token| token.range.start >= value.end);
     let in_declaration = tokens
         .iter()
@@ -3135,21 +3302,22 @@ fn enrich_callback_parameter_type_mismatch(
     tokens: &[SpannedToken],
 ) -> Option<EnrichedDiagnostic> {
     let target = parse_callback_parameter_subject(subject?)?;
-    let mismatch = parse_type_mismatch(message)?;
-    if mismatch.subject != subject? {
-        return None;
-    }
+    let (expected, rest) = message
+        .strip_prefix("type mismatch for a parameter of")?
+        .split_once("expected `")?
+        .1
+        .split_once('`')?;
+    let found = rest.split_once('`')?.1.split_once('`')?.0;
     let range = locate_callback_parameter_annotation(tokens, &target)?;
     Some(EnrichedDiagnostic {
         range,
         message: format!(
             "type mismatch for callback parameter `{}` of `{}`: expected `{}`, found `{}`",
-            target.name, target.method, mismatch.expected, mismatch.found
+            target.name, target.method, expected, found
         ),
         related: Vec::new(),
         help: vec![format!(
-            "change the callback parameter type to `{}`",
-            mismatch.expected
+            "change the callback parameter type to `{expected}`"
         )],
     })
 }
@@ -3901,7 +4069,7 @@ fn collect_program_prototypes(
                 ..
             } => {
                 let ty = Type::Function {
-                    params: params.iter().map(|param| param.ty.clone()).collect(),
+                    params: params.iter().map(Param::received_type).collect(),
                     ret: Box::new(ret_type.clone()),
                 };
                 let display_ty = format!(
@@ -4103,9 +4271,13 @@ fn collect_statement(
             expr,
             arms,
             default,
+            ..
         } => {
             collect_expr(expr, prototypes, interfaces);
             for arm in arms {
+                for name in arm.pattern.binding_names() {
+                    push_prototype(prototypes, name, Type::Infer, SymbolKind::Variable);
+                }
                 if let Some(guard) = &arm.guard {
                     collect_expr(guard, prototypes, interfaces);
                 }
@@ -4120,11 +4292,19 @@ fn collect_statement(
         }
         StmtKind::TryCatch {
             try_body,
+            catch_binding,
+            catch_type,
             catch_body,
             finally_body,
             ..
         } => {
             collect_statements(try_body, prototypes, interfaces);
+            push_prototype(
+                prototypes,
+                catch_binding,
+                catch_type.clone(),
+                SymbolKind::Parameter,
+            );
             collect_statements(catch_body, prototypes, interfaces);
             if let Some(stmts) = finally_body {
                 collect_statements(stmts, prototypes, interfaces);

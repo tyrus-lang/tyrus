@@ -1459,7 +1459,7 @@ fn sqlite_timestamps_trigger_sql(
         .collect::<Vec<_>>();
     if primary_key.is_empty() {
         return Err(format!(
-            "model `{}` uses `@timestamps` without an `@id` field",
+            "model `{}` has automatic timestamps but no `@id` field",
             model.table
         ));
     }

@@ -5,6 +5,10 @@ use crate::backend::InitializationOptions;
 mod archive_fixes;
 #[path = "array_length_fixes/array_length_fixes.rs"]
 mod array_length_fixes;
+#[path = "called_value_fixes/called_value_fixes.rs"]
+mod called_value_fixes;
+#[path = "conditional_markup_fixes/conditional_markup_fixes.rs"]
+mod conditional_markup_fixes;
 #[path = "immutable_fixes/immutable_fixes.rs"]
 mod immutable_fixes;
 
@@ -475,15 +479,13 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let context_generation = self
-            .context_generation
-            .load(std::sync::atomic::Ordering::Acquire);
-        let Some((source, analysis)) = self.documents.read().await.get(&uri).map(|document| {
-            let analysis = document
-                .cached_analysis(&document.text, Some(document.version), context_generation)
-                .map(|cached| Arc::clone(&cached.analysis));
-            (document.text.clone(), analysis)
-        }) else {
+        let Some(source) = self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .map(|document| document.text.clone())
+        else {
             return Ok(None);
         };
         let config_dir = self.workspace_root.read().await.clone().or_else(|| {
@@ -492,7 +494,6 @@ impl LanguageServer for Backend {
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         });
         let source_for_format = source.clone();
-        let analysis_for_format = analysis.clone();
         let config_cache = Arc::clone(&self.format_config_cache);
         let formatting_queue_started = std::time::Instant::now();
         let Ok(permit) = Arc::clone(&self.formatting_semaphore).acquire_owned().await else {
@@ -553,16 +554,7 @@ impl LanguageServer for Backend {
             };
             trace_lsp_stage("formatting_config", config_started);
             let formatter_started = std::time::Instant::now();
-            let edits = if let Some(program) = analysis_for_format
-                .as_deref()
-                .and_then(|analysis| analysis.program.as_ref())
-            {
-                trace_lsp_event("formatting_program_reuse");
-                format_document_edits_with_program(&source_for_format, &config, program)
-            } else {
-                trace_lsp_event("formatting_parse_fallback");
-                format_document_edits(&source_for_format, &config)
-            };
+            let edits = format_document_edits(&source_for_format, &config);
             trace_lsp_stage("formatting_engine", formatter_started);
             trace_lsp_count(
                 "formatting_edit_bytes",
@@ -1268,7 +1260,7 @@ impl LanguageServer for Backend {
                     .import_source
                     .as_deref()
                     .and_then(|module| native_import_detail(module, imported))
-                    .map_or_else(|| crate::backend::type_label(&ty), str::to_string);
+                    .unwrap_or_else(|| crate::backend::type_label(&ty));
                 example = symbol
                     .import_source
                     .as_deref()
@@ -2286,6 +2278,8 @@ pub(super) fn diagnostic_has_quick_fix_candidate(diagnostic: &Diagnostic) -> boo
             | "E0310"
             | "E0382"
             | "E0412"
+            | "E0432"
+            | "E3324"
             | "E0599"
             | "E0706"
             | "E0708"
@@ -2643,6 +2637,46 @@ fn quick_fixes_for_diagnostics_with_analysis(
         }
         if diagnostic_code_is(diagnostic, "E0412") {
             push_import_native_type_code_action(&mut actions, uri, source, diagnostic);
+            if let Some(similar) = diagnostic_help_strings(diagnostic)
+                .iter()
+                .find_map(|help| type_name_replacement(help))
+            {
+                push_replace_diagnostic_range_code_action(
+                    &mut actions,
+                    uri,
+                    diagnostic,
+                    format!("Replace with `{similar}`"),
+                    similar,
+                );
+            }
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E3324") {
+            if let Some(strict) = diagnostic_help_strings(diagnostic)
+                .iter()
+                .find_map(|help| type_name_replacement(help))
+            {
+                push_replace_diagnostic_range_code_action(
+                    &mut actions,
+                    uri,
+                    diagnostic,
+                    format!("Replace with `{strict}`"),
+                    strict,
+                );
+            }
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0432") {
+            push_similar_import_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0618") {
+            called_value_fixes::push_called_value_code_action(
+                &mut actions,
+                uri,
+                source,
+                diagnostic,
+            );
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0384") {
@@ -2678,6 +2712,17 @@ fn quick_fixes_for_diagnostics_with_analysis(
         }
         if diagnostic_code_is(diagnostic, "E0706") {
             push_widen_integer_annotation_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0308")
+            && diagnostic.message == conditional_markup_fixes::REFUSED_MARKUP
+        {
+            conditional_markup_fixes::push_conditional_markup_code_action(
+                &mut actions,
+                uri,
+                source,
+                diagnostic,
+            );
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0308")
@@ -5202,6 +5247,41 @@ pub(super) fn signature_return_type_from_detail(detail: &str) -> Option<String> 
         .rsplit_once("=>")
         .map(|(_, ret)| ret.trim().to_string())
         .filter(|ret| !ret.is_empty())
+}
+
+/// Writes the export, or the native module, the import most likely meant.
+fn push_similar_import_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(similar) = diagnostic_help_strings(diagnostic)
+        .iter()
+        .find_map(|help| type_name_replacement(help))
+    else {
+        return;
+    };
+    let is_module = source
+        .get(position_to_byte_offset(source, diagnostic.range.start)..)
+        .is_some_and(|written| written.starts_with('"'));
+    let replacement = if is_module {
+        format!("\"{similar}\"")
+    } else {
+        similar.clone()
+    };
+    push_replace_diagnostic_range_code_action(
+        actions,
+        uri,
+        diagnostic,
+        format!("Replace with `{similar}`"),
+        replacement,
+    );
+}
+
+fn type_name_replacement(help: &str) -> Option<String> {
+    let (_, replacement) = help.strip_prefix("replace `")?.split_once("` with `")?;
+    replacement.strip_suffix('`').map(str::to_string)
 }
 
 fn typeof_category_replacement(help: &str) -> Option<String> {

@@ -1,0 +1,7 @@
+// Each arm gives its value to the declaration, or leaves.
+enum Shape { Circle(i32), Named(string), Nothing }
+function text(shape: Shape): string {
+    const value = match shape { Shape.Circle(r) => r.toString(), Shape.Named(value) => value, Shape.Nothing => { const inner = match 1 { 1 => "one", _ => "?" }; return inner; } };
+    return value;
+}
+function main(): void { print(text(Shape.Circle(2))); print(text(Shape.Named("n"))); print(text(Shape.Nothing)); }

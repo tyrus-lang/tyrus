@@ -13,8 +13,10 @@ fn contained_names(source: &str) -> Vec<String> {
 }
 
 fn confined_names(source: &str) -> Vec<String> {
-    let tokens = lexer::lex(source).expect("lexes");
-    let program = Parser::new(tokens).parse_program().expect("parses");
+    let program = Parser::from_source(source)
+        .expect("lexes")
+        .parse_program()
+        .expect("parses");
     let mut names = analyze_confined_closures(&program).names().to_vec();
     names.sort();
     names
@@ -534,8 +536,10 @@ const main = (): void => {
 }
 
 fn constant_global_names(source: &str) -> Vec<String> {
-    let tokens = lexer::lex(source).expect("lexes");
-    let program = Parser::new(tokens).parse_program().expect("parses");
+    let program = Parser::from_source(source)
+        .expect("lexes")
+        .parse_program()
+        .expect("parses");
     let mut names = analyze_constant_global_arrays(&program).names().to_vec();
     names.sort();
     names

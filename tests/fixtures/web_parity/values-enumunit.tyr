@@ -1,0 +1,17 @@
+enum S {
+    A,
+    B(i32),
+}
+
+function main(): void {
+    const a: S = S.A;
+
+    match (a) {
+        S.A => {
+            print("A");
+        }
+        S.B(n) => {
+            print(n);
+        }
+    }
+}

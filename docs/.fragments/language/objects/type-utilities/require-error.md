@@ -10,11 +10,8 @@ const bad: Strict = { name: "Ada" }; // [!code error]
 ```
 
 ```text
-error[E0401]: missing required field `id`
-  --> src/main.tyr:7:24
-   |
- 7 | const bad: Strict = { name: "Ada" };
-   |                        ^^^^^^^^^^^^^^ field `id` is required by `Require<User, "id">`
-   |
-help: add `id` to the object literal
+error[E2741]: property `id` is missing in object literal for type `Strict`
+at /src/main.tyr:8:7
+const bad: Strict = { name: "Ada" };
+      ^^^
 ```

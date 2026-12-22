@@ -47,12 +47,11 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_closure_call(callback, &callback_params, output_element, &arguments)?
                 .ok_or("internal: map callback returned void")?;
             this.push_array_value(output, output_element, mapped)?;
-            if !this.resolve_type(output_element).is_copy() {
+            if !this.resolve_type(output_element).is_plain_data() {
                 this.emit_owned_native_release(mapped, output_element, &crate::ReleasePlan::Deep);
             }
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "map_result")
             .map_err(|error| error.to_string())
@@ -97,7 +96,6 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.position_at_end(resume);
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "filter_result")
             .map_err(|error| error.to_string())
@@ -209,9 +207,6 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.position_at_end(resume);
             Ok(())
         })?;
-        if let Some((callback, _)) = callback {
-            self.release_synchronous_closure(callback, false)?;
-        }
         let accepted_value = self
             .builder
             .build_load(accepted_type, accepted, "partition_true_result")
@@ -380,6 +375,9 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_int_value();
             this.emit_abort_if_negative(status, "windows", "array.windows")?;
+            if !owned_strings && !this.resolve_type(&view.element_type).is_plain_data() {
+                this.emit_array_own_elements(window, &view.element_type, "windows")?;
+            }
             let value = this
                 .builder
                 .build_load(window_type, window, "windows_value")
@@ -539,9 +537,6 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.position_at_end(skip);
             Ok(())
         })?;
-        if let Some((callback, _)) = callback {
-            self.release_synchronous_closure(callback, false)?;
-        }
         let free = self.declare_libc_fn("tyrus_map_free", &[pointer.into()], None);
         self.builder
             .build_call(free, &[map.into()], "unique_by_free")
@@ -660,9 +655,6 @@ impl<'ctx> Codegen<'ctx> {
                 .into_int_value();
             this.emit_abort_if_negative(status, "groupBy", "array.groupBy")
         })?;
-        if let Some((callback, _)) = callback {
-            self.release_synchronous_closure(callback, false)?;
-        }
         self.record_owned_native_result(
             map.into(),
             Type::Map(
@@ -789,42 +781,47 @@ impl<'ctx> Codegen<'ctx> {
         copy: bool,
         keyed: Option<(usize, Type, bool)>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let target = if copy {
-            let output = self
-                .entry_alloca(view.llvm_array_type, "sorted_output")
-                .unwrap();
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let i64_type = self.context.i64_type();
-            let i32_type = self.context.i32_type();
-            let slice = self.declare_libc_fn(
-                "tyrus_array_slice",
-                &[
-                    pointer.into(),
-                    i64_type.into(),
-                    i64_type.into(),
-                    i64_type.into(),
-                    pointer.into(),
-                ],
-                Some(i32_type.into()),
-            );
-            let size = self.llvm_type(&view.element_type).size_of().unwrap();
-            self.builder
-                .build_call(
-                    slice,
+        let element = self.resolve_type(&view.element_type);
+        let target =
+            if copy && !element.is_plain_data() && self.async_owned_value_supported(&element) {
+                // The sorted array is released on its own, so its elements are too.
+                self.emit_owned_array_copy(view.value.into(), &view.element_type)?
+            } else if copy {
+                let output = self
+                    .entry_alloca(view.llvm_array_type, "sorted_output")
+                    .unwrap();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let i64_type = self.context.i64_type();
+                let i32_type = self.context.i32_type();
+                let slice = self.declare_libc_fn(
+                    "tyrus_array_slice",
                     &[
-                        view.slot.into(),
-                        i64_type.const_zero().into(),
-                        view.length.into(),
-                        size.into(),
-                        output.into(),
+                        pointer.into(),
+                        i64_type.into(),
+                        i64_type.into(),
+                        i64_type.into(),
+                        pointer.into(),
                     ],
-                    "array_to_sorted_copy",
-                )
-                .unwrap();
-            output
-        } else {
-            view.slot
-        };
+                    Some(i32_type.into()),
+                );
+                let size = self.llvm_type(&view.element_type).size_of().unwrap();
+                self.builder
+                    .build_call(
+                        slice,
+                        &[
+                            view.slot.into(),
+                            i64_type.const_zero().into(),
+                            view.length.into(),
+                            size.into(),
+                            output.into(),
+                        ],
+                        "array_to_sorted_copy",
+                    )
+                    .unwrap();
+                output
+            } else {
+                view.slot
+            };
         let target_value = self
             .builder
             .build_load(view.llvm_array_type, target, "stable_sort_array")
@@ -983,9 +980,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(free, &[scratch.into()], "stable_sort_free_scratch")
             .unwrap();
-        if let Some((closure, _)) = callback {
-            self.release_synchronous_closure(closure, false)?;
-        }
         self.builder
             .build_load(view.llvm_array_type, target, "stable_sort_result")
             .map_err(|error| error.to_string())
@@ -1166,22 +1160,10 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_closure_call(callback, &callback_params, &callback_return, &arguments)?
                 .ok_or("internal: flatMap callback returned void")?;
             this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)?;
-            let data = this
-                .builder
-                .build_extract_value(mapped.into_struct_value(), 0, "flat_map.mapped.data")
-                .unwrap();
-            let free = this.declare_libc_fn(
-                "free",
-                &[this
-                    .context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .into()],
-                None,
-            );
-            this.builder.build_call(free, &[data.into()], "").unwrap();
+            // What was pushed is a copy, so the callback's array goes whole.
+            this.emit_owned_native_value_free(mapped, &callback_return);
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, false)?;
         self.builder
             .build_load(output_type, output, "flat_map_result")
             .map_err(|error| error.to_string())

@@ -61,14 +61,6 @@ pub(super) fn async_http_reply_handle(ty: &Type) -> bool {
     )
 }
 
-pub(super) fn async_copy_array(ty: &Type) -> bool {
-    matches!(ty, Type::Array(element) if element.is_copy())
-}
-
-pub(super) fn async_string_array(ty: &Type) -> bool {
-    matches!(ty, Type::Array(element) if matches!(element.as_ref(), Type::Str))
-}
-
 pub(super) fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
     if async_recursive_control_statement_is_lowerable(statement) {
         return true;
@@ -796,6 +788,7 @@ pub(super) fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
             expr,
             arms,
             default,
+            ..
         } => first_await_in_expr(expr)
             .or_else(|| {
                 arms.iter().find_map(|arm| {
@@ -1502,10 +1495,6 @@ pub(super) fn is_mutex_shaped(
     )
 }
 
-pub(super) fn is_supported_mutex_payload(ty: &Type) -> bool {
-    is_supported_channel_payload(ty)
-}
-
 pub(super) fn is_rwlock_shaped(
     type_params: &[crate::ast::TypeParam],
     params: &[Type],
@@ -1533,10 +1522,6 @@ pub(super) fn is_rwlock_shaped(
     )
 }
 
-pub(super) fn is_supported_rwlock_payload(ty: &Type) -> bool {
-    is_supported_channel_payload(ty)
-}
-
 pub(super) fn is_join_handle_array_consuming_shaped(
     type_params: &[crate::ast::TypeParam],
     params: &[Type],
@@ -1561,14 +1546,6 @@ pub(super) fn is_join_handle_array_consuming_shaped(
     )
 }
 
-pub(super) fn is_supported_channel_payload(ty: &Type) -> bool {
-    match transparent_type(ty) {
-        Type::Str => true,
-        Type::Array(element) => element.is_copy(),
-        ty => ty.is_copy(),
-    }
-}
-
 pub(super) fn function_return_type(value: ValueType) -> Option<Type> {
     match value {
         ValueType::Known(Type::Function { ret, .. }) => Some(*ret),
@@ -1587,17 +1564,20 @@ pub(super) fn native_field(name: &str, ty: Type) -> Field {
     }
 }
 
-pub(super) fn promise_settled_result(payload: Type) -> Type {
+/// The result `Promise.allSettled` gives for a promise of `payload`. A promise
+/// of `void` has no value to read, so its result has no such field.
+pub fn promise_settled_result(payload: Type) -> Type {
+    let mut fulfilled = vec![native_field(
+        "status",
+        Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+            "fulfilled".to_string(),
+        )))),
+    )];
+    if !matches!(payload, Type::Void) {
+        fulfilled.push(native_field("value", payload));
+    }
     Type::Union(vec![
-        Type::Object(vec![
-            native_field(
-                "status",
-                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
-                    "fulfilled".to_string(),
-                )))),
-            ),
-            native_field("value", payload),
-        ]),
+        Type::Object(fulfilled),
         Type::Object(vec![
             native_field(
                 "status",
@@ -2372,6 +2352,16 @@ pub(super) fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
     match (expected, actual) {
         (
             Expr {
+                kind: ExprKind::Neg(expected),
+                ..
+            },
+            Expr {
+                kind: ExprKind::Neg(actual),
+                ..
+            },
+        ) => literal_expr_matches(expected, actual),
+        (
+            Expr {
                 kind: ExprKind::StrLit(expected),
                 ..
             },
@@ -2487,6 +2477,98 @@ pub(super) fn is_lit_assignable_to(ty: &Type, expected: &Type) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+/// Whether a value of type `right` is kept in memory the way one of type `left`
+/// is. A value is rebuilt when it is stored as a wider type, but what a function
+/// takes and returns, or what a `Promise` delivers, only exists later: there the
+/// optional and union wrappers and the order of the fields have to agree.
+pub(super) fn is_stored_alike(left: &Type, right: &Type) -> bool {
+    is_stored_alike_with(left, right, &|_| None)
+}
+
+/// [`is_stored_alike`] with the fields of each interface, in the order they are
+/// stored, which is what compares one with an anonymous object.
+pub(super) fn is_stored_alike_with(
+    left: &Type,
+    right: &Type,
+    stored_fields: &dyn Fn(&str) -> Option<Vec<Field>>,
+) -> bool {
+    let is_stored_alike =
+        |left: &Type, right: &Type| is_stored_alike_with(left, right, stored_fields);
+    let (left, right) = (transparent_type(left), transparent_type(right));
+    if left == right {
+        return true;
+    }
+    let is_open = |ty: &Type| {
+        matches!(
+            ty,
+            Type::Infer | Type::Unknown | Type::Never | Type::Generic(_)
+        )
+    };
+    if is_open(left) || is_open(right) {
+        return true;
+    }
+    let all_alike = |left: &[Type], right: &[Type]| {
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(left, right)| is_stored_alike(left, right))
+    };
+    let fields_alike = |left: &[Field], right: &[Field]| {
+        left.len() == right.len()
+            && left.iter().zip(right).all(|(left, right)| {
+                left.name == right.name
+                    && is_stored_alike(&field_value_type(left), &field_value_type(right))
+            })
+    };
+    match (left, right) {
+        (Type::Optional(left), Type::Optional(right))
+        | (Type::Array(left), Type::Array(right))
+        | (Type::Set(left), Type::Set(right)) => is_stored_alike(left, right),
+        (Type::Tuple(left), Type::Tuple(right)) | (Type::Union(left), Type::Union(right)) => {
+            all_alike(left, right)
+        }
+        (Type::Map(key, value), Type::Map(other_key, other_value))
+        | (
+            Type::Result {
+                success: key,
+                error: value,
+            },
+            Type::Result {
+                success: other_key,
+                error: other_value,
+            },
+        ) => is_stored_alike(key, other_key) && is_stored_alike(value, other_value),
+        (Type::Object(left), Type::Object(right)) => fields_alike(left, right),
+        (Type::Object(fields), Type::Named(name)) | (Type::Named(name), Type::Object(fields)) => {
+            stored_fields(name).is_none_or(|stored| fields_alike(fields, &stored))
+        }
+        (
+            Type::Function { params, ret },
+            Type::Function {
+                params: other_params,
+                ret: other_ret,
+            },
+        ) => {
+            params
+                .iter()
+                .zip(other_params)
+                .all(|(left, right)| is_stored_alike(left, right))
+                && is_stored_alike(ret, other_ret)
+        }
+        (
+            Type::Apply { name, args },
+            Type::Apply {
+                name: other_name,
+                args: other_args,
+            },
+        ) => name != other_name || all_alike(args, other_args),
+        (Type::Optional(_) | Type::Union(_) | Type::Object(_) | Type::Tuple(_), _)
+        | (_, Type::Optional(_) | Type::Union(_) | Type::Object(_) | Type::Tuple(_)) => false,
+        _ => true,
     }
 }
 
@@ -2607,7 +2689,11 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                         } if matches!(actual_name.as_str(), "Promise" | "DbPromise")
                             && actual_args.len() == 1 =>
                         {
-                            is_assignable(&args[0], &ValueType::Known(actual_args[0].clone()))
+                            is_stored_alike(&args[0], &actual_args[0])
+                                && is_assignable(
+                                    &args[0],
+                                    &ValueType::Known(actual_args[0].clone()),
+                                )
                         }
                         _ => false,
                     }
@@ -2658,12 +2744,15 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                             .filter(|param| !matches!(param, Type::Optional(_)))
                             .count();
                         actual_required <= expected_required
+                            && actual_params.len() <= expected_params.len()
+                            && is_stored_alike(expected_ret, actual_ret)
                             && expected_params.iter().zip(actual_params).all(
                                 |(expected_param, actual_param)| {
-                                    is_assignable(
-                                        actual_param,
-                                        &ValueType::Known(expected_param.clone()),
-                                    )
+                                    is_stored_alike(expected_param, actual_param)
+                                        && is_assignable(
+                                            actual_param,
+                                            &ValueType::Known(expected_param.clone()),
+                                        )
                                 },
                             )
                             && is_assignable(
@@ -2715,13 +2804,53 @@ pub(super) fn common_union_field_type(variants: &[Type], field: &str) -> Option<
         let field_ty = fields
             .iter()
             .find(|candidate| candidate.name == field)
-            .map(|candidate| candidate.ty.clone())?;
+            .map(field_value_type)?;
         common = match common {
             None => Some(field_ty),
-            Some(existing) => common_field_type(existing, field_ty),
+            Some(existing) => Some(common_field_type(existing, field_ty)?),
         };
     }
     common
+}
+
+/// Why reading `field` of a union is refused, and what to do about it.
+pub(super) fn union_field_refusal(
+    variants: &[Type],
+    field: &str,
+    union: &str,
+) -> (String, Vec<String>) {
+    let types = variants
+        .iter()
+        .map(|variant| match variant {
+            Type::Object(fields) => fields
+                .iter()
+                .find(|candidate| candidate.name == field)
+                .map(field_value_type),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(types) = types else {
+        return (
+            format!("no common field `{field}` on every variant of {union}"),
+            Vec::new(),
+        );
+    };
+    let mut shown: Vec<String> = Vec::new();
+    for ty in types {
+        let ty = format!("`{ty}`");
+        if !shown.contains(&ty) {
+            shown.push(ty);
+        }
+    }
+    (
+        format!(
+            "field `{field}` does not have the same type on every variant of {union}: {}",
+            shown.join(", ")
+        ),
+        vec![format!(
+            "narrow the union to one variant before reading `{field}`"
+        )],
+    )
 }
 
 pub(super) fn common_underlying_type(variants: &[Type]) -> Option<Type> {
@@ -2744,15 +2873,23 @@ pub(super) fn common_field_type(left: Type, right: Type) -> Option<Type> {
     if left == right {
         return Some(left);
     }
-    let left_underlying = match &left {
+    match (&left, &right) {
+        (Type::Optional(inner), other) if inner.as_ref() == other => return Some(left),
+        (other, Type::Optional(inner)) if inner.as_ref() == other => return Some(right),
+        _ => {}
+    }
+    let underlying = |ty: &Type| match ty {
         Type::Lit(expr) => literal_underlying_type(expr),
+        Type::Union(variants)
+            if variants
+                .iter()
+                .all(|variant| matches!(transparent_type(variant), Type::Lit(_))) =>
+        {
+            common_underlying_type(variants)
+        }
         other => Some(other.clone()),
     };
-    let right_underlying = match &right {
-        Type::Lit(expr) => literal_underlying_type(expr),
-        other => Some(other.clone()),
-    };
-    match (left_underlying, right_underlying) {
+    match (underlying(&left), underlying(&right)) {
         (Some(left), Some(right)) if transparent_type(&left) == transparent_type(&right) => {
             Some(left)
         }
@@ -2767,6 +2904,21 @@ pub(super) fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
         }
         (ValueType::Null, ValueType::Known(Type::Optional(_)) | ValueType::Null)
         | (ValueType::Known(Type::Optional(_)), ValueType::Null) => true,
+        (ValueType::Known(optional), other) | (other, ValueType::Known(optional))
+            if matches!(transparent_type(optional), Type::Optional(_)) =>
+        {
+            let Type::Optional(inner) = transparent_type(optional) else {
+                return false;
+            };
+            let other = match other {
+                ValueType::Known(ty) => match transparent_type(ty) {
+                    Type::Optional(inner) => ValueType::Known(inner.as_ref().clone()),
+                    _ => other.clone(),
+                },
+                _ => other.clone(),
+            };
+            types_overlap(&ValueType::Known(inner.as_ref().clone()), &other)
+        }
         (
             ValueType::IntegerLiteral
             | ValueType::NegativeIntegerLiteral
@@ -2778,8 +2930,18 @@ pub(super) fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
             ValueType::IntegerLiteral
             | ValueType::NegativeIntegerLiteral
             | ValueType::UnsignedIntegerLiteral,
-        ) => is_numeric(other),
-        (ValueType::FloatLiteral, other) | (other, ValueType::FloatLiteral) => is_numeric(other),
+        )
+        | (ValueType::FloatLiteral, other)
+        | (other, ValueType::FloatLiteral) => {
+            is_numeric(other)
+                || transparent_value_type(other)
+                    .and_then(union_variants_of)
+                    .is_some_and(|variants| {
+                        variants
+                            .iter()
+                            .any(|variant| is_numeric(&ValueType::Known(variant.clone())))
+                    })
+        }
         (ValueType::Known(left), ValueType::Known(right)) => {
             if matches!(left, Type::Unknown) || matches!(right, Type::Unknown) {
                 true
@@ -2997,6 +3159,13 @@ pub(super) fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
         ValueType::NegativeIntegerLiteral => Type::I32,
         ValueType::FloatLiteral => Type::F64,
         ValueType::Known(ty) => ty.clone(),
+        // `[[], [1]]`: the first row that says what it holds.
+        ValueType::Array(_) => values.iter().find_map(|value| match value {
+            ValueType::Array(row) => {
+                infer_array_element_type(row).map(|element| Type::Array(Box::new(element)))
+            }
+            _ => None,
+        })?,
         _ => return None,
     };
     values
@@ -3104,7 +3273,18 @@ pub(super) fn is_integer_value(ty: &ValueType) -> bool {
 }
 
 pub(super) fn is_optional_value(ty: &ValueType) -> bool {
-    matches!(ty, ValueType::Known(Type::Optional(_)))
+    matches!(ty, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Optional(_)))
+}
+
+/// The type of an optional once it is known to hold a value. A reference to an
+/// optional becomes a reference to the value.
+pub(super) fn present_type(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Optional(inner) => Some(inner.as_ref().clone()),
+        Type::Ref(inner) => present_type(inner).map(|present| Type::Ref(Box::new(present))),
+        Type::MutRef(inner) => present_type(inner).map(|present| Type::MutRef(Box::new(present))),
+        _ => None,
+    }
 }
 
 pub(super) fn is_result_value(ty: &ValueType) -> bool {
@@ -3137,6 +3317,84 @@ pub(super) fn binop_display_name(op: &BinOp) -> &'static str {
     }
 }
 
+/// How to give two operands the one type an operator needs.
+pub(super) fn operand_mismatch_help(
+    operator: &str,
+    left: &ValueType,
+    right: &ValueType,
+    left_expr: &Expr,
+    right_expr: &Expr,
+) -> Option<String> {
+    if operator == "+" && is_string(left) != is_string(right) {
+        return Some(
+            "build the text with a template string, which accepts values of other types"
+                .to_string(),
+        );
+    }
+    let known = |value: &ValueType| match value {
+        ValueType::Known(ty) => Some(transparent_type(ty).clone()),
+        _ => None,
+    };
+    match (known(left), known(right)) {
+        (Some(left_type), Some(right_type)) => {
+            let (from, target) = if numeric_rank(&left_type)? < numeric_rank(&right_type)? {
+                (left_expr, right_type)
+            } else {
+                (right_expr, left_type)
+            };
+            Some(format!(
+                "both operands need the same type; convert one explicitly, for example `{} as {target}`",
+                expression_subject(from).unwrap_or("value")
+            ))
+        }
+        (Some(float), None) | (None, Some(float))
+            if is_float_type(&float)
+                && [left, right].iter().any(|side| {
+                    matches!(
+                        side,
+                        ValueType::IntegerLiteral
+                            | ValueType::NegativeIntegerLiteral
+                            | ValueType::UnsignedIntegerLiteral
+                    )
+                }) =>
+        {
+            let written = [left_expr, right_expr]
+                .into_iter()
+                .find_map(|side| match side.kind() {
+                    ExprKind::IntLit(value) => Some(*value),
+                    _ => None,
+                })
+                .unwrap_or(1);
+            Some(format!(
+                "a `{float}` is combined with floating-point literals: write `{written}.0`, not `{written}`"
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Orders the numeric types by how much of the others they can hold.
+fn numeric_rank(ty: &Type) -> Option<u8> {
+    Some(match ty {
+        Type::U8 => 1,
+        Type::I8 => 2,
+        Type::U16 => 3,
+        Type::I16 => 4,
+        Type::U32 => 5,
+        Type::I32 => 6,
+        Type::Usize => 7,
+        Type::U64 => 8,
+        Type::Isize => 9,
+        Type::I64 => 10,
+        Type::U128 => 11,
+        Type::I128 => 12,
+        Type::F32 => 13,
+        Type::F64 => 14,
+        Type::F128 => 15,
+        _ => return None,
+    })
+}
+
 pub(super) fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Decimal)
 }
@@ -3149,6 +3407,7 @@ pub(super) fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
         "Promise"
+            | "PromiseSettledResult"
             | "Mutex"
             | "MutexGuard"
             | "RwLock"
@@ -3241,37 +3500,6 @@ pub(super) fn type_name_to_type(name: &str) -> Option<Type> {
 
 pub(super) fn is_string(ty: &ValueType) -> bool {
     matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Str))
-}
-
-pub(super) fn is_console_value(ty: &ValueType) -> bool {
-    matches!(ty, ValueType::Unknown | ValueType::Error)
-        || is_numeric(ty)
-        || is_string(ty)
-        || matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Regex | Type::Bool | Type::Char))
-        || matches!(
-            ty,
-            ValueType::Known(known)
-                if matches!(transparent_type(known), Type::Unknown | Type::Lit(_))
-        )
-        || matches!(ty, ValueType::Known(Type::Union(variants)) if variants.iter().all(|v| {
-            is_console_value(&ValueType::Known(v.clone()))
-        }))
-        || matches!(ty, ValueType::Known(Type::Tuple(elements)) if elements.iter().all(|element| {
-            is_console_value(&ValueType::Known(element.clone()))
-        }))
-        || matches!(ty, ValueType::Known(Type::Array(element) | Type::Readonly(element))
-            if is_console_value(&ValueType::Known((**element).clone())))
-        || matches!(
-            ty,
-            ValueType::Known(Type::Named(_) | Type::Object(_)) | ValueType::Object(_)
-        )
-}
-
-pub(super) fn is_template_value(ty: &ValueType) -> bool {
-    if matches!(ty, ValueType::Known(known) if matches!(transparent_type(known), Type::Array(_))) {
-        return false;
-    }
-    is_console_value(ty) || matches!(ty, ValueType::Null)
 }
 
 pub(super) fn expression_path(expr: &Expr) -> Option<String> {
@@ -3916,6 +4144,7 @@ pub(super) fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>)
                     expr,
                     arms,
                     default,
+                    ..
                 },
             ..
         } => {
@@ -4167,6 +4396,9 @@ pub(super) fn tuple_index_type(
 pub(super) fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
     if let Some(path) = expression_path(condition) {
         return Some((path, true));
+    }
+    if let ExprKind::Not(inner) = condition.kind() {
+        return expression_path(inner).map(|path| (path, false));
     }
     let Expr {
         kind: ExprKind::BinOp {
@@ -4434,18 +4666,39 @@ pub(super) fn narrowed_typeof_type(
     }
 }
 
-pub(super) fn variant_discriminant_matches(variant: &Type, field: &str, literal: &Expr) -> bool {
+/// Whether `variant.field === literal` holds for every value of the variant,
+/// or for none. `None` when it depends on the value.
+pub(super) fn variant_discriminant_matches(
+    variant: &Type,
+    field: &str,
+    literal: &Expr,
+) -> Option<bool> {
     let Type::Object(fields) = transparent_type(variant) else {
-        return false;
+        return Some(false);
     };
     let Some(field_ty) = fields
         .iter()
         .find(|candidate| candidate.name == field)
         .map(field_value_type)
     else {
-        return false;
+        return Some(false);
     };
-    matches!(transparent_type(&field_ty), Type::Lit(expected) if literal_expr_matches(expected, literal))
+    type_equals_literal(&field_ty, literal)
+}
+
+fn type_equals_literal(ty: &Type, literal: &Expr) -> Option<bool> {
+    match transparent_type(ty) {
+        Type::Lit(expected) => Some(literal_expr_matches(expected, literal)),
+        Type::Union(variants) => {
+            let mut answers = variants
+                .iter()
+                .map(|variant| type_equals_literal(variant, literal));
+            let first = answers.next()??;
+            answers.all(|answer| answer == Some(first)).then_some(first)
+        }
+        Type::Optional(inner) => type_equals_literal(inner, literal).filter(|answer| !answer),
+        _ => None,
+    }
 }
 
 pub(super) fn match_pattern_variant_indices(
@@ -4500,6 +4753,21 @@ pub(super) fn match_pattern_variant_indices(
     }
 }
 
+/// Whether the payload of an enum pattern only names or compares its fields.
+pub(super) fn is_flat_payload_pattern(payload: &MatchPattern) -> bool {
+    let is_flat = |pattern: &MatchPattern| {
+        matches!(
+            pattern,
+            MatchPattern::Binding(_) | MatchPattern::Wildcard | MatchPattern::Lit(_)
+        )
+    };
+    match payload {
+        MatchPattern::Tuple(elements) => elements.iter().all(is_flat),
+        MatchPattern::Object(_) => true,
+        payload => is_flat(payload),
+    }
+}
+
 pub(super) fn enum_payload_binding_list(count: usize) -> String {
     (0..count)
         .map(|index| {
@@ -4516,6 +4784,10 @@ pub(super) fn enum_payload_binding_list(count: usize) -> String {
 }
 
 pub(super) fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
+    let literal = match literal.kind() {
+        ExprKind::Neg(number) => number,
+        _ => literal,
+    };
     match transparent_type(variant) {
         Type::Lit(expected) => literal_expr_matches(expected, literal),
         Type::Str => matches!(literal.kind(), ExprKind::StrLit(_)),
@@ -4536,7 +4808,9 @@ pub(super) fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
         Type::U128 | Type::Usize => {
             matches!(literal.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
         }
-        Type::F32 | Type::F64 | Type::F128 => matches!(literal.kind(), ExprKind::FloatLit(_)),
+        Type::F32 | Type::F64 | Type::F128 => {
+            matches!(literal.kind(), ExprKind::FloatLit(_) | ExprKind::IntLit(_))
+        }
         Type::Never => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
         Type::Optional(_) => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
         _ => false,
@@ -4558,7 +4832,10 @@ pub(super) fn match_variant_object_fields(
             return false;
         };
         pattern_field.literal.as_ref().is_none_or(|literal| {
-            matches!(transparent_type(&field_value_type(field)), Type::Lit(expected) if literal_expr_matches(expected, literal))
+            match transparent_type(&field_value_type(field)) {
+                Type::Lit(expected) => literal_expr_matches(expected, literal),
+                _ => true,
+            }
         })
     })
 }

@@ -1,4 +1,6 @@
 ```tyrus
+const role: string = "admin";
+
 switch (role) {
     case "admin": {
         print("first");

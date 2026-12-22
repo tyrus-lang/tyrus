@@ -7,12 +7,14 @@ impl Codegen<'_> {
             ExprKind::MethodCall {
                 object,
                 method,
+                type_args,
                 args,
                 ..
             }
             | ExprKind::OptionalMethodCall {
                 object,
                 method,
+                type_args,
                 args,
                 ..
             } => {
@@ -29,7 +31,16 @@ impl Codegen<'_> {
                         .and_then(|fields| fields.into_iter().find(|field| field.name == *method))
                         .and_then(|field| match field.ty {
                             Type::Function { ret, .. } => Some(*ret),
-                            Type::GenericFunction { ret, .. } => Some(*ret),
+                            Type::GenericFunction {
+                                type_params, ret, ..
+                            } => {
+                                let given = type_params
+                                    .iter()
+                                    .zip(type_args)
+                                    .map(|(parameter, ty)| (parameter.name.clone(), ty.clone()))
+                                    .collect();
+                                Some(tyrus_core::type_resolve::substitute(&ret, &given))
+                            }
                             _ => None,
                         })
                     {
@@ -149,6 +160,9 @@ impl Codegen<'_> {
                     {
                         return Some(Type::Str);
                     }
+                }
+                if let Some((_, returned)) = self.method_field_signature(object, method) {
+                    return Some(self.resolve_type(&returned));
                 }
                 let object_type = self.referent_type_hint(object)?;
                 if method == "copy" && args.is_empty() {
@@ -786,6 +800,15 @@ impl Codegen<'_> {
                         }),
                         _ => None,
                     };
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name)
+                    if matches!(name.as_str(), "TcpStream" | "TcpListener" | "UdpSocket"))
+                {
+                    match method.as_str() {
+                        "localAddress" | "peerAddress" => return Some(Type::Str),
+                        "close" => return Some(Type::Void),
+                        _ => {}
+                    }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "TcpStream")
                 {

@@ -385,6 +385,96 @@ const main = async (): Promise<void> => {
 }
 
 #[test]
+fn sqlite_cursor_pages_visit_every_row_once() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::create_dir_all(project.path().join("src/models")).unwrap();
+    fs::write(
+        project.path().join("src/models/User.tyr"),
+        r#"@model("users", { timestamps: false })
+export interface User {
+    name: string;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { DbError, Page } from "tyrus:db";
+import { User } from "./models/User";
+
+const names = (page: Page<User>): string => page.items.map((user) => user.name).join(",");
+
+const main = async (): Promise<void> => {
+    const inserted = await User.insertMany([
+        { name: "Ada" },
+        { name: "Grace" },
+        { name: "Linus" },
+        { name: "Ada" },
+    ]) onfail {
+        printError(inserted.code);
+        return;
+    };
+    const first = await User.findMany({}, { paginate: true, pageSize: 3, cursor: true }) onfail {
+        printError(first.code);
+        return;
+    };
+    print(inserted.length, names(first), first.hasMore ?? false);
+
+    const after = first.nextCursor ?? "missing";
+    const second = await User.findMany({}, { paginate: true, pageSize: 3, cursor: true, after }) onfail {
+        printError(second.code);
+        return;
+    };
+    print(names(second), second.hasMore ?? true);
+
+    const matching = await User.findMany({ name: "Ada" }, { paginate: true, pageSize: 1, cursor: true }) onfail {
+        printError(matching.code);
+        return;
+    };
+    print(names(matching), matching.hasMore ?? false);
+};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "initial_users"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let introspected = project.command(&["db", "introspect"]);
+    assert!(
+        introspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspected.stderr)
+    );
+
+    let output = project.command(&["run", "src/main.tyr"]);
+    assert!(
+        output.status.success(),
+        "status: {}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .ends_with("4 Ada,Grace,Linus true\nAda false\nAda true\n"),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn initial_migrations_validate_model_foreign_key_targets() {
     let cases = [
         (

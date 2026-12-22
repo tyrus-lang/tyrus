@@ -1,6 +1,25 @@
 use super::*;
 
 impl Codegen<'_> {
+    /// What a call to a function or a variable of the project returns, asked
+    /// before the native exports because the two may share a name.
+    fn project_call_type_hint(
+        &self,
+        callee: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Option<Type> {
+        let is_native = callee.starts_with("__tyrus_") && !callee.starts_with("__tyrus_module_");
+        if is_native {
+            return None;
+        }
+        self.narrowed_binding_type(callee)
+            .and_then(|ty| crate::expressions::callable_signature(&ty))
+            .map(|(_, ret)| ret)
+            .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
+            .or_else(|| self.generic_call_return_type(callee, type_args, args))
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn declared_fn_call_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr.kind() {
@@ -10,6 +29,7 @@ impl Codegen<'_> {
                 args,
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
+                .or_else(|| self.project_call_type_hint(callee, type_args, args))
                 .or_else(|| {
                     let is_signal = callee == "signal"
                         || callee == "createSignal"
@@ -270,7 +290,7 @@ impl Codegen<'_> {
                             ExprKind::ArrowFn {
                                 params, ret_type, ..
                             } => Some(self.resolve_type(&Type::Function {
-                                params: params.iter().map(|p| p.ty.clone()).collect(),
+                                params: params.iter().map(Param::received_type).collect(),
                                 ret: Box::new(ret_type.clone()),
                             })),
                             _ => self
@@ -478,13 +498,9 @@ impl Codegen<'_> {
                         .map(|(_, ret)| ret.clone())
                 })
                 .or_else(|| {
-                    self.load_var(callee)
-                        .map(|(_, ty)| ty)
-                        .or_else(|| self.async_prescan_types.get(callee).cloned())
-                        .and_then(|ty| match transparent_codegen_type(&ty) {
-                            Type::Function { ret, .. } => Some((**ret).clone()),
-                            _ => None,
-                        })
+                    self.narrowed_binding_type(callee)
+                        .and_then(|ty| crate::expressions::callable_signature(&ty))
+                        .map(|(_, ret)| ret)
                 })
                 .or_else(|| {
                     if self.fn_signatures.contains_key(callee) || self.load_var(callee).is_some() {

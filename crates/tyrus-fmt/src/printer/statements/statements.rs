@@ -67,7 +67,9 @@ impl Printer {
                 onfail,
             } => {
                 let mut annotation = ty;
-                if *mutable {
+                // `let x: T;` is immutable to the parser when nothing reassigns
+                // it, and only `let` may be declared without a value.
+                if *mutable || value.is_none() {
                     self.push("let ");
                 } else if let (true, Type::Readonly(inner)) = (self.readonly_keyword_allowed, ty) {
                     self.push("readonly const ");
@@ -151,8 +153,10 @@ impl Printer {
                 value,
             } => {
                 self.print_expr(object);
-                self.push(".");
-                self.push(field);
+                if let Some(field) = field {
+                    self.push(".");
+                    self.push(field);
+                }
                 let op_str = Self::assign_op_str(op);
                 self.push(op_str.trim_end());
                 self.push(" ");
@@ -290,7 +294,11 @@ impl Printer {
                     if i > 0 {
                         self.push(", ");
                     }
-                    self.push(&binding.name);
+                    self.push(if binding.discarded {
+                        "_"
+                    } else {
+                        &binding.name
+                    });
                 }
                 self.push("] = ");
                 self.print_expr(value);
@@ -313,7 +321,11 @@ impl Printer {
                     if i > 0 {
                         self.push(", ");
                     }
-                    self.push(&binding.name);
+                    self.push(if binding.discarded {
+                        "_"
+                    } else {
+                        &binding.name
+                    });
                 }
                 self.push("} = ");
                 self.print_expr(value);
@@ -365,10 +377,34 @@ impl Printer {
                 expr,
                 arms,
                 default: _,
+                result,
             } => {
-                self.push("match (");
+                let parenthesized = result
+                    .as_ref()
+                    .is_none_or(|result| result.parenthesized_subject);
+                if let Some(result) = result {
+                    let readonly = match &result.ty {
+                        Type::Readonly(inner)
+                            if !result.mutable && self.readonly_keyword_allowed =>
+                        {
+                            Some(inner.as_ref())
+                        }
+                        _ => None,
+                    };
+                    self.push(match readonly {
+                        Some(_) => "readonly const ",
+                        None if result.mutable => "let ",
+                        None => "const ",
+                    });
+                    self.push(&result.name);
+                    self.print_type_annotation(readonly.unwrap_or(&result.ty));
+                    self.push(" = ");
+                }
+                self.push(if parenthesized { "match (" } else { "match " });
                 self.print_expr(expr);
-                self.push(")");
+                if parenthesized {
+                    self.push(")");
+                }
                 self.open_block();
                 self.indent += 1;
                 for arm in arms {
@@ -383,7 +419,11 @@ impl Printer {
                     if arm.compact {
                         let [
                             Stmt {
-                                kind: StmtKind::Return(Some(expression)),
+                                kind:
+                                    StmtKind::Return(Some(expression))
+                                    | StmtKind::Assign {
+                                        value: expression, ..
+                                    },
                                 ..
                             },
                         ] = arm.body.as_slice()
@@ -392,7 +432,7 @@ impl Printer {
                         };
                         self.push(" ");
                         self.print_expr(expression);
-                        self.push(";");
+                        self.push(if result.is_some() { "," } else { ";" });
                     } else {
                         self.open_block();
                         self.print_body(&arm.body);
@@ -403,6 +443,9 @@ impl Printer {
                 self.indent -= 1;
                 self.newline();
                 self.push("}");
+                if result.is_some() {
+                    self.push(";");
+                }
             }
             StmtKind::Expr(expr) => {
                 let is_if = matches!(expr.kind(), ExprKind::If { .. });

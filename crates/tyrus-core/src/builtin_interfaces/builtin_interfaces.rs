@@ -1706,6 +1706,12 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     );
     interfaces.insert("ScreenInfo".to_string(), crate::web::screen_info_fields());
     interfaces.insert("NetworkInfo".to_string(), crate::web::network_info_fields());
+    interfaces.insert(
+        "PointerEvent".to_string(),
+        crate::web::pointer_event_fields(),
+    );
+    interfaces.insert("WebFile".to_string(), crate::web::web_file_fields());
+    interfaces.insert("WebDate".to_string(), crate::web::web_date_fields());
     interfaces.insert("DragEvent".to_string(), crate::web::drag_event_fields());
     interfaces.insert(
         "DataTransfer".to_string(),

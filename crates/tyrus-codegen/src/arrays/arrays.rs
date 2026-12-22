@@ -68,18 +68,11 @@ impl<'ctx> Codegen<'ctx> {
                 .find(|(candidate, _)| candidate == &field.name)
             {
                 self.validation_target_path.push(field.name.clone());
+                let pending_before = self.pending_owned_native_results.len();
                 let emitted = self.emit_expr_as(expression, &storage_type);
                 self.validation_target_path.pop();
                 let mut emitted = emitted?;
-                boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
-                    && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
-                    && !self
-                        .expr_type_hint(expression)
-                        .map(|hint| self.resolve_type(&hint))
-                        .is_some_and(|hint| {
-                            matches!(transparent_codegen_type(&hint), Type::Optional(_))
-                        })
-                    && self.pending_owned_native_results.is_empty();
+                boxed_here = self.owes_new_box(expression, &storage_type, pending_before);
                 // A field reading a place (`{ options: options }`) copies the
                 // value, and the copy is shallow: it carries the very pointers
                 // the binding allocated and still releases at its own scope
@@ -177,7 +170,7 @@ impl<'ctx> Codegen<'ctx> {
             return false;
         }
         let resolved = self.resolve_type(storage);
-        if resolved.is_copy() {
+        if resolved.is_plain_data() {
             return false;
         }
         // Synchronous code only. An async function accounts for the same
@@ -209,10 +202,7 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(None);
         }
         let storage_type = self.llvm_type(storage);
-        let slot = self
-            .builder
-            .build_alloca(storage_type, "object.field.owned")
-            .map_err(|error| error.to_string())?;
+        let slot = self.entry_alloca(storage_type, "object.field.owned")?;
         self.emit_async_clone_value_into(slot, value, storage)?;
         let cloned = self
             .builder
@@ -314,6 +304,11 @@ impl<'ctx> Codegen<'ctx> {
         let inferred = match first.kind() {
             ExprKind::IntLit(_) => Type::I32,
             ExprKind::FloatLit(_) => Type::F64,
+            // `[[], [1]]`: the first row that says what it holds.
+            ExprKind::ArrayLit(row) if row.is_empty() => values
+                .iter()
+                .filter(|value| matches!(value.kind(), ExprKind::ArrayLit(_)))
+                .find_map(|value| self.array_item_hint(value))?,
             _ => self.array_item_hint(first)?,
         };
         if matches!(first.kind(), ExprKind::UIntLit(_)) {
@@ -325,6 +320,8 @@ impl<'ctx> Codegen<'ctx> {
                 matches!(value.kind(), ExprKind::IntLit(_)) && matches!(inferred, Type::I32)
                     || matches!(value.kind(), ExprKind::FloatLit(_))
                         && matches!(inferred, Type::F64)
+                    || matches!(value.kind(), ExprKind::ArrayLit(row) if row.is_empty())
+                        && matches!(inferred, Type::Array(_))
                     || self.array_item_hint(value).as_ref() == Some(&inferred)
             })
             .then_some(inferred)
@@ -409,7 +406,7 @@ impl<'ctx> Codegen<'ctx> {
     /// true as soon as a `push` added an element of a different origin.
     pub(crate) fn array_owns_elements(&self, element: &Type) -> bool {
         let element = self.resolve_type(element);
-        !element.is_copy()
+        !element.is_plain_data()
             && !matches!(transparent_codegen_type(&element), Type::Str)
             && self.async_owned_value_supported(&element)
             && self.holds_owned_contents(&element, &mut HashSet::default())
@@ -421,11 +418,11 @@ impl<'ctx> Codegen<'ctx> {
     /// per-element drop.
     fn holds_owned_contents(&self, ty: &Type, seen: &mut HashSet<String>) -> bool {
         let ty = self.resolve_type(ty);
-        if ty.is_copy() {
+        if ty.is_plain_data() {
             return false;
         }
         match transparent_codegen_type(&ty) {
-            Type::Named(name) if self.enums.contains_key(name) => false,
+            Type::Named(name) if self.enums.contains_key(name) => self.enum_owns_payload(name),
             Type::Named(name) => match self.interfaces.get(name.as_str()) {
                 Some(fields) if seen.insert(name.clone()) => fields.iter().any(|field| {
                     field.optional || self.holds_owned_contents(&field_storage_type(field), seen)
@@ -579,6 +576,48 @@ impl<'ctx> Codegen<'ctx> {
         Ok(slot)
     }
 
+    /// Gives the array in `slot` its own copy of every element, after a copy
+    /// of the buffer alone left them shared with the array they came from.
+    pub(crate) fn emit_array_own_elements(
+        &mut self,
+        slot: PointerValue<'ctx>,
+        element: &Type,
+        method: &str,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let element_size = self
+            .llvm_type(element)
+            .size_of()
+            .ok_or_else(|| format!("error: type `{element}` has no native size"))?;
+        let clone_element = self.emit_array_element_clone(element)?;
+        let own_elements = self.declare_libc_fn(
+            "tyrus_array_own_elements",
+            &[
+                pointer.into(),
+                self.context.i64_type().into(),
+                pointer.into(),
+            ],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                own_elements,
+                &[
+                    slot.into(),
+                    element_size.into(),
+                    clone_element.as_global_value().as_pointer_value().into(),
+                ],
+                "array_own_elements",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: owning array elements returned void")?
+            .into_int_value();
+        self.emit_abort_if_negative(status, method, "array.method")
+    }
+
     pub(crate) fn emit_array_buffer_release(
         &mut self,
         data: PointerValue<'ctx>,
@@ -624,8 +663,16 @@ impl<'ctx> Codegen<'ctx> {
         let mut spread_buffers = Vec::new();
         for (index, value) in values.iter().enumerate() {
             if let ExprKind::Spread(inner) = value.kind() {
-                let mut source = self.emit_expr(inner)?.into_struct_value();
-                if owns_spread {
+                let whole = Type::Array(Box::new(element.clone()));
+                let mut rebuilt = false;
+                let mut source = if let Some(from) = self.shape_to_convert(inner, &whole) {
+                    let value = self.emit_converted_shape(inner, &from, &whole)?;
+                    rebuilt = self.forget_owned_native_result(value);
+                    value.into_struct_value()
+                } else {
+                    self.emit_expr(inner)?.into_struct_value()
+                };
+                if owns_spread && !rebuilt {
                     let copy = self.emit_owned_array_copy(source.into(), element)?;
                     source = self
                         .builder
@@ -638,7 +685,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_extract_value(source, 0, "spread_data")
                     .unwrap()
                     .into_pointer_value();
-                if owns_spread {
+                if owns_spread || rebuilt {
                     spread_buffers.push(data);
                 }
                 let length = self
@@ -671,7 +718,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let all_fixed = fixed_count as usize == values.len();
-        let on_stack = contained && all_fixed && element.is_copy();
+        let on_stack = contained && all_fixed && element.is_plain_data();
 
         let data = if on_stack {
             self.entry_alloca(
@@ -759,7 +806,7 @@ impl<'ctx> Codegen<'ctx> {
         // binding can tell them apart by whether a plan arrived at all. Without
         // this the empty literal was claimed by nobody and leaked its whole
         // buffer, which grew with everything later pushed into it.
-        let claims_buffer = element.is_copy()
+        let claims_buffer = element.is_plain_data()
             || owns_spread
             || (value_elements > 0 && owned_elements == 0)
             || (value_elements == 0 && !has_spread);
@@ -882,7 +929,7 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
 
         let length = usize_type.const_int(count_val, false);
-        let on_stack = contained && element.is_copy();
+        let on_stack = contained && element.is_plain_data();
         let data = if on_stack {
             self.entry_alloca(
                 element_type.array_type(u32::try_from(count_val).map_err(|_| {
@@ -928,41 +975,14 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
 
-        if !element.is_copy() && !matches!(transparent_codegen_type(element), Type::Str) {
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let clone_element = self.emit_array_element_clone(element)?;
+        if !element.is_plain_data() && !matches!(transparent_codegen_type(element), Type::Str) {
             let array_struct_type = array_type.into_struct_type();
             let array_alloca = self
                 .builder
                 .build_alloca(array_struct_type, "array.repeat.own")
                 .unwrap();
             self.builder.build_store(array_alloca, array).unwrap();
-            let own_elements = self.declare_libc_fn(
-                "tyrus_array_own_elements",
-                &[
-                    pointer.into(),
-                    self.context.i64_type().into(),
-                    pointer.into(),
-                ],
-                Some(self.context.i32_type().into()),
-            );
-            let status = self
-                .builder
-                .build_call(
-                    own_elements,
-                    &[
-                        array_alloca.into(),
-                        element_size.into(),
-                        clone_element.as_global_value().as_pointer_value().into(),
-                    ],
-                    "array.repeat.own_elements",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_int_value();
-            self.emit_abort_if_negative(status, "array repeat", "array.repeat.own")?;
+            self.emit_array_own_elements(array_alloca, element, "array repeat")?;
             array = self
                 .builder
                 .build_load(array_struct_type, array_alloca, "array.repeat.owned")
@@ -972,7 +992,7 @@ impl<'ctx> Codegen<'ctx> {
 
         if on_stack {
             self.array_literal_on_stack = true;
-        } else if !element.is_copy() {
+        } else if !element.is_plain_data() {
             self.record_owned_native_result_with(
                 array.into(),
                 Type::Array(Box::new(element.clone())),
@@ -1004,7 +1024,8 @@ impl<'ctx> Codegen<'ctx> {
         let tuple_type = Type::Tuple(elements.to_vec());
         let mut tuple = self.llvm_type(&tuple_type).into_struct_type().get_undef();
         for (index, (value, element)) in values.iter().zip(elements).enumerate() {
-            let value = self.emit_expr_as(value, element)?;
+            let emitted = self.emit_expr_as(value, element)?;
+            let value = self.own_copied_function(value, emitted, element)?;
             tuple = self
                 .builder
                 .build_insert_value(tuple, value, index as u32, "tuple_element")
@@ -1060,6 +1081,9 @@ impl<'ctx> Codegen<'ctx> {
                 "tuple_to_array_copy",
             )
             .map_err(|error| error.to_string())?;
+        if !self.resolve_type(element).is_plain_data() {
+            self.emit_array_own_elements(output, element, "tuple")?;
+        }
         let result = self
             .builder
             .build_load(llvm_array_type, output, "tuple_to_array_result")
@@ -1108,7 +1132,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
 
         if let Some((array_ty, plan)) = self.take_owned_native_result_with_type(array_value) {
-            let kept_value = if element.is_copy() {
+            let kept_value = if element.is_plain_data() {
                 element_value
             } else if matches!(transparent_codegen_type(&element), Type::Str) {
                 let duplicated: BasicValueEnum<'ctx> =

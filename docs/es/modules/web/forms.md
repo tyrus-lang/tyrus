@@ -60,3 +60,13 @@ form("setError", "{\"email\":\"Invalid email address\"}");
 ## Datos de formulario del navegador
 
 `getFormData(selector)` devuelve JSON para el formulario coincidente. Los nombres de controles repetidos se convierten en arrays. Los controles de archivo se convierten en objetos con metadatos `name`, `type`, `size` y `lastModified`; no se incluyen los bytes del archivo. `serializeForm(selector)` devuelve datos codificados para URL y conserva los campos repetidos.
+
+## Funciones
+
+| Función | Firma | Descripción |
+|---------|-------|-------------|
+| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Controlador reactivo con valores seguros, errores, campos tocados, validez, reinicio y estado de envío. |
+| `createFieldValidator` | `(ruleName: string, param?: string) => (val: string) => string` | Regla de validacion componible que devuelve mensaje de error o cadena vacia. |
+| `resetForm` | `(selector: string) => void` | Restablece los campos del formulario que coincide con el selector. |
+| `getFormData` | `(selector: string) => string` | Devuelve las entradas como JSON, conserva los nombres repetidos como arrays y los archivos como objetos de metadatos. |
+| `serializeForm` | `(selector: string) => string` | Serializa campos en una cadena de consulta y conserva los nombres repetidos. |

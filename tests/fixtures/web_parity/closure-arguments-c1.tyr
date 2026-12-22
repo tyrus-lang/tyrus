@@ -1,0 +1,11 @@
+function use(f: (() => string) => string, p: string): string {
+    return f(() => {
+        return p;
+    });
+}
+
+function main(): void {
+    print(use((x) => {
+        return x();
+    }, "p".repeat(5)));
+}

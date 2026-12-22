@@ -1,0 +1,11 @@
+interface P {
+    x: i32;
+}
+
+function main(): void {
+    const p: P = { x: 1 };
+    const q: P = { ...p, x: 2 };
+    print(q.x);
+    const r = { ...p, x: 5 };
+    print(r.x);
+}

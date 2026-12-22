@@ -1,0 +1,24 @@
+type Setting = "auto" | i32;
+
+function compare(value: i32 | string, text: string, count: i32): void {
+    print(value === text, value !== text, value === count, count === value);
+    print(value === `n${count}`);
+}
+
+export function run(): void {
+    compare("n1", "n1", 1);
+    compare(1, "n1", 1);
+
+    // A binding that starts with one type of its union still compares with the others.
+    const code: i32 | string = 404;
+    print(code === "404", code === 404, code !== 5);
+    const ratio: f64 | string = 1.5;
+    print(ratio === 1.5, ratio === 2, ratio === "x");
+    const setting: Setting = "auto";
+    print(setting === "auto", setting === 3);
+    const maybe: (i32 | string)? = 3;
+    print(maybe === 3, maybe === "x");
+
+    const list: (i32 | string)[] = [1, "a"];
+    print(list[0] === 1, list[1] === "a", list[1] === "b");
+}

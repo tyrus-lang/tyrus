@@ -1,26 +1,25 @@
 ```tyrus
-enum EventKind {
-    Click,
-    KeyPress,
-    Submit,
+enum InputEvent {
+    Click { x: i32, y: i32 },
+    KeyPress { key: string },
+    Submit { formId: string },
 }
 
-type Event =
-    | { kind: EventKind.Click; x: i32; y: i32 }
-    | { kind: EventKind.KeyPress; key: string }
-    | { kind: EventKind.Submit; formId: string };
-
-const handleEvent = (event: Event): void => {
+const handleEvent = (event: InputEvent): void => {
     match (event) {
-        ({ kind: EventKind.Click, x, y }) => {
-            print(`Click at (${x}, ${y})`); // "Click at (10, 20)"
+        InputEvent.Click { x, y } => {
+            print(`Click at (${x}, ${y})`);
         }
-        ({ kind: EventKind.KeyPress, key }) => {
-            print(`Key: ${key}`); // "Key: enter"
+        InputEvent.KeyPress { key } => {
+            print(`Key: ${key}`);
         }
-        ({ kind: EventKind.Submit, formId }) => {
-            print(`Submit: ${formId}`); // "Submit: login"
+        InputEvent.Submit { formId } => {
+            print(`Submit: ${formId}`);
         }
     }
 };
+
+handleEvent(InputEvent.Click { x: 10, y: 20 }); // Click at (10, 20)
+handleEvent(InputEvent.KeyPress { key: "enter" }); // Key: enter
+handleEvent(InputEvent.Submit { formId: "login" }); // Submit: login
 ```

@@ -1,0 +1,8 @@
+function f(b: u64): string {
+    match (b) {
+        18446744073709551615 => { return "max"; }
+        9007199254740993 => { return "odd"; }
+        _ => { return "f"; }
+    }
+}
+function main(): void { print(f(18446744073709551615), f(9007199254740993), f(1)); }

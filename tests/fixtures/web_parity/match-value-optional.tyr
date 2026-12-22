@@ -1,0 +1,8 @@
+interface User { id: i32; name: string; }
+function find(id: i32): User? { if (id === 1) { const u: User = { id, name: "Ada" }; return u; } return; }
+function main(): void {
+    const user = match find(1) { (user) => user, _ => { return; } };
+    print(user.name);
+    const list: string[] = match find(2) { (user) => [user.name], _ => [] };
+    print(list.length);
+}

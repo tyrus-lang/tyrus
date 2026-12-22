@@ -13,7 +13,7 @@ const invalid: Example = { code: "1234567" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@length(8)` failed for `code`: value must have exactly 8 characters
+error[E3165]: `@length(8)` failed for `code`: value must have exactly 8 characters
 at /src/main.tyr:6:34
 const invalid: Example = { code: "1234567" };
                                  ^^^^^^^^^

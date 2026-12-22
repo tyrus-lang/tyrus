@@ -247,7 +247,7 @@ function main(): void {
     assert!(!build.status.success(), "the build should have failed");
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stderr.contains("Expected Semicolon"),
+        stderr.contains("Expected `;`"),
         "unexpected diagnostic: {stderr}"
     );
 }

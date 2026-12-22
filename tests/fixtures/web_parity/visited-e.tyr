@@ -1,0 +1,14 @@
+function main(): void {
+    let p: Map<string, i32> = Map([
+        ["a", 1],
+        ["b", 2],
+    ]);
+
+    for (const __tyrus_forof_item_67 of p.entries()) {
+        const [k, v] = __tyrus_forof_item_67;
+        p.set(k + "z", v);
+        print(k);
+    }
+
+    print(p.size);
+}

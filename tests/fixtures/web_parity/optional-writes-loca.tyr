@@ -1,0 +1,25 @@
+interface P {
+    name: string;
+    n: i32;
+}
+
+const fetchP = async (): Promise<P?> => {
+    return {
+        name: "a" + "b",
+        n: 1,
+    };
+};
+
+async function main(): Promise<void> {
+    let p = await fetchP();
+
+    if (p) {
+        p.name = "q" + "w";
+        p.name += "e";
+        await fetchP();
+        p.n += 1;
+        print(p);
+    }
+
+    print(p?.name ?? "-");
+}

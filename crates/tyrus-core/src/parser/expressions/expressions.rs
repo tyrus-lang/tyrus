@@ -36,7 +36,7 @@ impl Parser {
                     return Ok(ExprKind::IntLit(i128::MIN).spanned(self.finish_span(__start)));
                 }
                 self.advance();
-                return Err("integer literal does not fit in i128".to_string());
+                return Err(self.fail("integer literal does not fit in i128".to_string()));
             }
             self.advance();
             let expr = self.parse_unary()?;
@@ -133,7 +133,8 @@ impl Parser {
             }
             Some(Token::TemplateLit(_)) => {
                 if let Some(Token::TemplateLit(source)) = self.advance().cloned() {
-                    self.parse_template_literal(&source)
+                    let parts = self.parse_template_literal(&source, self.previous_span())?;
+                    Ok(ExprKind::TemplateLit(parts).spanned(self.finish_span(__start)))
                 } else {
                     unreachable!()
                 }
@@ -176,7 +177,7 @@ impl Parser {
                         self.advance();
                         Ok(ExprKind::UIntLit(value).spanned(self.finish_span(__start)))
                     }
-                    Err(_) => Err("integer literal does not fit in u128".to_string()),
+                    Err(_) => Err(self.fail("integer literal does not fit in u128".to_string())),
                 }
             }
             Some(Token::FloatLit(_)) => {
@@ -211,7 +212,10 @@ impl Parser {
                     unreachable!()
                 }
             }
-            Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
+            Some(Token::FloatOverflowLit) => {
+                let literal = self.token_ranges.get(self.pos).cloned();
+                Err(self.inexact_float(literal))
+            }
             Some(Token::True) => {
                 self.advance();
                 Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start)))
@@ -559,33 +563,7 @@ impl Parser {
                 self.parse_expr_from_ident(name.to_string())
             }
 
-            Some(Token::If) => {
-                self.advance();
-                self.expect(&Token::LParen)?;
-                let cond = self.parse_expr()?;
-                self.expect(&Token::RParen)?;
-                let then_block = self.parse_block()?;
-
-                let else_block = if matches!(self.peek(), Some(Token::Else)) {
-                    self.advance();
-                    if matches!(self.peek(), Some(Token::If)) {
-                        let value = self.parse_expr()?;
-                        let span = value.span;
-                        Some(vec![StmtKind::Expr(value).spanned(span)])
-                    } else {
-                        Some(self.parse_block()?)
-                    }
-                } else {
-                    None
-                };
-
-                Ok(ExprKind::If {
-                    cond: Box::new(cond),
-                    then_block,
-                    else_block,
-                }
-                .spanned(self.finish_span(__start)))
-            }
+            Some(Token::If) => self.parse_if(&mut 0),
 
             Some(Token::Loop) => {
                 self.advance();
@@ -602,20 +580,19 @@ impl Parser {
                     Ok(elem) => Ok(elem),
                     Err(jsx_err) => {
                         self.reset(mark.clone());
-                        if self.arrow_signature_at(self.pos) {
-                            if let Ok((type_params, params, ret_type, throws, body)) =
+                        if self.arrow_signature_at(self.pos)
+                            && let Ok((type_params, params, ret_type, throws, body)) =
                                 self.parse_arrow_fn_parts()
-                            {
-                                return Ok(ExprKind::ArrowFn {
-                                    is_async: false,
-                                    type_params,
-                                    params,
-                                    ret_type,
-                                    throws,
-                                    body,
-                                }
-                                .spanned(self.finish_span(__start)));
+                        {
+                            return Ok(ExprKind::ArrowFn {
+                                is_async: false,
+                                type_params,
+                                params,
+                                ret_type,
+                                throws,
+                                body,
                             }
+                            .spanned(self.finish_span(__start)));
                         }
                         self.reset(mark);
                         Err(jsx_err)
@@ -624,10 +601,44 @@ impl Parser {
             }
 
             other => {
-                let message = format!("Expected an expression, found {}", found(&other));
+                let message = if matches!(other, Some(Token::Match)) {
+                    "`match` gives a value only to a declaration, as in `const value = match subject { ... };`".to_string()
+                } else {
+                    format!("Expected an expression, found {}", found(&other))
+                };
                 Err(self.fail(message))
             }
         }
+    }
+
+    /// An `if` with every `else if` that follows it. The branches of a chain
+    /// are side by side, so a long one is not a deep one.
+    fn parse_if(&mut self, links: &mut usize) -> Result<Expr, String> {
+        let start = self.start_span();
+        self.expect(&Token::If)?;
+        self.expect(&Token::LParen)?;
+        let cond = self.parse_expr()?;
+        self.expect(&Token::RParen)?;
+        let then_block = self.parse_block()?;
+        let else_block = if matches!(self.peek(), Some(Token::Else)) {
+            self.advance();
+            if matches!(self.peek(), Some(Token::If)) {
+                self.link_chain(links)?;
+                let value = self.parse_if(links)?;
+                let span = value.span;
+                Some(vec![StmtKind::Expr(value).spanned(span)])
+            } else {
+                Some(self.parse_block()?)
+            }
+        } else {
+            None
+        };
+        Ok(ExprKind::If {
+            cond: Box::new(cond),
+            then_block,
+            else_block,
+        }
+        .spanned(self.finish_span(start)))
     }
 
     pub(super) fn parse_jsx_element(&mut self) -> Result<Expr, String> {
@@ -795,22 +806,18 @@ impl Parser {
                 return Err(format!("Unclosed JSX tag `<{tag}>` at end of file"));
             }
 
-            let mut text_parts = Vec::new();
-            while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
-                let token_index = self.pos;
-                let gap_before = self.jsx_gap_before(token_index);
-                let text = jsx_token_to_text(self.advance().unwrap());
-                if matches!(self.tokens.get(token_index), Some(Token::Unrecognized(_))) {
-                    self.jsx_text_tokens.insert(token_index);
-                }
-                text_parts.push((text, gap_before));
+            children.push(self.parse_jsx_text());
+        }
+
+        // What a component receives is a value, and the spaces around it are
+        // not part of it.
+        if tag.starts_with(char::is_uppercase) {
+            let blank = |child: Option<&JsxChild>| matches!(child, Some(JsxChild::Text(text)) if text == " ");
+            if blank(children.last()) {
+                children.pop();
             }
-            if !text_parts.is_empty() {
-                let trailing_space = self.jsx_gap_before(self.pos);
-                children.push(JsxChild::Text(decode_jsx_entities(
-                    &build_jsx_text(&text_parts, trailing_space, self.has_source_ranges()),
-                    false,
-                )));
+            if blank(children.first()) {
+                children.remove(0);
             }
         }
 
@@ -822,6 +829,26 @@ impl Parser {
             span,
         }))
         .spanned(span))
+    }
+
+    /// The text of an element up to its next child. Any run of white space in it
+    /// counts as one space.
+    fn parse_jsx_text(&mut self) -> JsxChild {
+        let mut text = String::new();
+        while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
+            let index = self.pos;
+            if let Some(Token::Unrecognized(raw)) = self.advance() {
+                let words = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+                let space = |edge: bool| if edge { " " } else { "" };
+                text.push_str(space(raw.starts_with(char::is_whitespace)));
+                text.push_str(&words);
+                text.push_str(space(
+                    !words.is_empty() && raw.ends_with(char::is_whitespace),
+                ));
+                self.jsx_text_tokens.insert(index);
+            }
+        }
+        JsxChild::Text(decode_jsx_entities(&text, false))
     }
 
     pub(super) fn parse_jsx_fragment(&mut self) -> Result<Expr, String> {
@@ -870,93 +897,98 @@ impl Parser {
                 return Err("Unclosed JSX fragment `<>` at end of file".to_string());
             }
 
-            let mut text_parts = Vec::new();
-            while !matches!(self.peek(), Some(Token::Lt | Token::LBrace) | None) {
-                let token_index = self.pos;
-                let gap_before = self.jsx_gap_before(token_index);
-                let text = jsx_token_to_text(self.advance().unwrap());
-                if matches!(self.tokens.get(token_index), Some(Token::Unrecognized(_))) {
-                    self.jsx_text_tokens.insert(token_index);
-                }
-                text_parts.push((text, gap_before));
-            }
-            if !text_parts.is_empty() {
-                let trailing_space = self.jsx_gap_before(self.pos);
-                children.push(JsxChild::Text(decode_jsx_entities(
-                    &build_jsx_text(&text_parts, trailing_space, self.has_source_ranges()),
-                    false,
-                )));
-            }
+            children.push(self.parse_jsx_text());
         }
 
         let span = self.finish_span(__start);
         Ok(ExprKind::JsxFragment(Box::new(JsxFragment { children, span })).spanned(span))
     }
 
-    pub(super) fn parse_template_literal(&self, source: &str) -> Result<Expr, String> {
-        let __start = self.start_span();
+    fn inexact_float(&mut self, literal: Option<std::ops::Range<usize>>) -> String {
+        self.stash_plain("float literal does not fit in f64".to_string(), literal)
+    }
+
+    /// `literal` is the span of the whole token, so that what is inside an
+    /// interpolation keeps its place in the file.
+    pub(super) fn parse_template_literal(
+        &mut self,
+        source: &str,
+        literal: Span,
+    ) -> Result<Vec<TemplatePart>, String> {
+        let content = source;
+        let content_start = (!literal.is_dummy()
+            && literal.to_range().len() == source.len() + "``".len())
+        .then(|| literal.to_range().start + "`".len());
         let mut parts = Vec::new();
-        let mut text_start = 0;
-        let bytes = source.as_bytes();
-        let mut i = 0;
-
-        while i + 1 < bytes.len() {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if bytes[i] != b'$' || bytes[i + 1] != b'{' {
-                i += 1;
-                continue;
-            }
-
-            if text_start < i {
-                parts.push(TemplatePart::Text(crate::lexer::decode_string_content(
-                    &source[text_start..i],
-                )));
-            }
-
-            let expr_start = i + 2;
-            let mut depth = 1;
-            i = expr_start;
-            while i < bytes.len() && depth > 0 {
-                match bytes[i] {
-                    b'{' => depth += 1,
-                    b'}' => depth -= 1,
-                    b'\"' | b'\'' => {
-                        let quote = bytes[i];
-                        i += 1;
-                        while i < bytes.len() && bytes[i] != quote {
-                            i += if bytes[i] == b'\\' { 2 } else { 1 };
+        let whole = || (!literal.is_dummy()).then(|| literal.to_range());
+        let pieces =
+            split_template_literal(source).map_err(|message| self.stash_plain(message, whole()))?;
+        for piece in pieces {
+            match piece {
+                TemplatePiece::Text(text) => parts.push(TemplatePart::Text(
+                    crate::lexer::decode_string_content(text),
+                )),
+                TemplatePiece::Interpolation(source) => {
+                    let (expression_source, format_spec) = Self::split_template_format_spec(source);
+                    // The interpolation is a slice of `content`.
+                    let offset = content_start.map(|start| {
+                        start + expression_source.as_ptr().addr() - content.as_ptr().addr()
+                    });
+                    let lexed = crate::lexer::lex_spanned(expression_source).map_err(|error| {
+                        let range = offset
+                            .map(|offset| error.range.start + offset..error.range.end + offset);
+                        self.stash_plain(
+                            "Invalid token in template interpolation".to_string(),
+                            range.or_else(whole),
+                        )
+                    })?;
+                    let (tokens, mut ranges): (Vec<_>, Vec<_>) = lexed.into_iter().unzip();
+                    let mut parser = if let Some(offset) = offset {
+                        for range in &mut ranges {
+                            *range = range.start + offset..range.end + offset;
                         }
-                    }
-                    _ => {}
+                        Parser::new_with_ranges(tokens, ranges)
+                    } else {
+                        Parser::new(tokens)
+                    };
+                    parser.depth = self.depth;
+                    let parsed = parser.parse_expr().and_then(|expression| {
+                        if parser.peek().is_none() {
+                            return Ok(expression);
+                        }
+                        let unread = parser.token_ranges.get(parser.pos).cloned();
+                        Err(parser.stash_plain(
+                            "Unexpected token in template interpolation".to_string(),
+                            unread,
+                        ))
+                    });
+                    let expression = match parsed {
+                        Ok(expression) => expression,
+                        Err(message) => {
+                            let mut error = parser.failure(message);
+                            error.at_end_of_input = false;
+                            error.message = error
+                                .message
+                                .replace("found end of file", "found the end of the interpolation");
+                            if error.span.is_none() {
+                                error.span = parser
+                                    .token_ranges
+                                    .get(
+                                        parser.pos.min(parser.token_ranges.len().saturating_sub(1)),
+                                    )
+                                    .cloned()
+                                    .or_else(whole);
+                            }
+                            let message = error.message.clone();
+                            self.pending_error.get_or_insert(error);
+                            return Err(message);
+                        }
+                    };
+                    parts.push(TemplatePart::Expr(expression, format_spec));
                 }
-                i += 1;
             }
-            if depth != 0 {
-                return Err("Unclosed interpolation in template literal".to_string());
-            }
-
-            let (expression_source, format_spec) =
-                Self::split_template_format_spec(&source[expr_start..i - 1]);
-            let tokens = crate::lexer::lex(expression_source)
-                .map_err(|_| "Invalid token in template interpolation".to_string())?;
-            let mut parser = Parser::new(tokens);
-            let expression = parser.parse_expr()?;
-            if parser.peek().is_some() {
-                return Err("Unexpected token in template interpolation".to_string());
-            }
-            parts.push(TemplatePart::Expr(expression, format_spec));
-            text_start = i;
         }
-
-        if text_start < source.len() {
-            parts.push(TemplatePart::Text(crate::lexer::decode_string_content(
-                &source[text_start..],
-            )));
-        }
-        Ok(ExprKind::TemplateLit(parts).spanned(self.finish_span(__start)))
+        Ok(parts)
     }
 
     pub(super) fn parse_expr_from_ident(&mut self, name: String) -> Result<Expr, String> {
@@ -1206,7 +1238,11 @@ impl Parser {
             Some(Token::SpecialFloatLit(f)) => {
                 Ok(ExprKind::FloatLit(f.clone()).spanned(self.finish_span(__start)))
             }
-            Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
+            Some(Token::FloatOverflowLit) => {
+                let literal =
+                    (!self.previous_span().is_dummy()).then(|| self.previous_span().to_range());
+                Err(self.inexact_float(literal))
+            }
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
             Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
             Some(Token::Null) => Ok(ExprKind::Null.spanned(self.finish_span(__start))),
@@ -1214,139 +1250,20 @@ impl Parser {
             other => Err(format!("Expected literal, found {}", found(&other))),
         }
     }
-}
 
-impl Parser {
-    fn has_source_ranges(&self) -> bool {
-        self.token_ranges
-            .iter()
-            .any(|range| range.start != range.end || range.start != 0)
-    }
-
-    fn jsx_gap_before(&self, token_index: usize) -> bool {
-        let Some(current) = self.token_ranges.get(token_index) else {
-            return false;
-        };
-        let Some(previous) = token_index
-            .checked_sub(1)
-            .and_then(|previous| self.token_ranges.get(previous))
-        else {
-            return false;
-        };
-        current.start > previous.end
-    }
-}
-
-fn jsx_token_to_text(token: &Token) -> String {
-    match token {
-        Token::Ident(s) => s.clone(),
-        Token::StringLit(s) | Token::Unrecognized(s) => s.clone(),
-        Token::IntLit(n) => n.to_string(),
-        Token::FloatLit(f) => f.text().to_string(),
-        Token::DecimalLit(d) => d.text().to_string(),
-        Token::LParen => "(".to_string(),
-        Token::RParen => ")".to_string(),
-        Token::LBracket => "[".to_string(),
-        Token::RBracket => "]".to_string(),
-        Token::Colon => ":".to_string(),
-        Token::Comma => ",".to_string(),
-        Token::Dot => ".".to_string(),
-        Token::DotDot => "..".to_string(),
-        Token::DotDotEq => "..=".to_string(),
-        Token::Ellipsis => "...".to_string(),
-        Token::OptChain => "?.".to_string(),
-        Token::NullCoalesce => "??".to_string(),
-        Token::Bang => "!".to_string(),
-        Token::Question => "?".to_string(),
-        Token::Plus => "+".to_string(),
-        Token::PlusPlus => "++".to_string(),
-        Token::Minus => "-".to_string(),
-        Token::MinusMinus => "--".to_string(),
-        Token::Star => "*".to_string(),
-        Token::Percent => "%".to_string(),
-        Token::Slash => "/".to_string(),
-        Token::Eq => "=".to_string(),
-        Token::EqEqEq => "===".to_string(),
-        Token::NotEqEq => "!==".to_string(),
-        Token::Arrow => "=>".to_string(),
-        Token::Semicolon => ";".to_string(),
-        Token::Ampersand => "&".to_string(),
-        Token::Pipe => "|".to_string(),
-        Token::Caret => "^".to_string(),
-        Token::Tilde => "~".to_string(),
-        Token::AtSign => "@".to_string(),
-        Token::Lt => "<".to_string(),
-        Token::Gt => ">".to_string(),
-        Token::Lte => "<=".to_string(),
-        Token::Gte => ">=".to_string(),
-        Token::And => "and".to_string(),
-        Token::Or => "or".to_string(),
-        Token::Shl => "<<".to_string(),
-        Token::Shr => ">>".to_string(),
-        Token::UShr => ">>>".to_string(),
-        Token::Power => "**".to_string(),
-        token if keyword_as_name(token).is_some() => keyword_as_name(token).unwrap().to_string(),
-        _ => format!("{token:?}"),
-    }
-}
-
-fn build_jsx_text(
-    parts: &[(String, bool)],
-    trailing_space: bool,
-    has_source_ranges: bool,
-) -> String {
-    if !has_source_ranges {
-        let legacy_parts = parts
-            .iter()
-            .map(|(part, _)| part.clone())
-            .collect::<Vec<_>>();
-        return build_jsx_text_legacy(&legacy_parts);
-    }
-
-    let mut text = String::new();
-    for (part, gap_before) in parts {
-        if *gap_before {
-            text.push(' ');
+    /// A literal in a pattern, where a number can be negative.
+    pub(super) fn parse_pattern_literal(&mut self) -> Result<Expr, String> {
+        let start = self.start_span();
+        if !matches!(self.peek(), Some(Token::Minus)) {
+            return self.parse_literal_expr();
         }
-        text.push_str(part);
-    }
-    if trailing_space && !text.is_empty() {
-        text.push(' ');
-    }
-    text
-}
-
-fn build_jsx_text_legacy(parts: &[String]) -> String {
-    let mut text = String::new();
-    for part in parts {
-        if !text.is_empty()
-            && !matches!(
-                part.as_str(),
-                "(" | ")"
-                    | "["
-                    | "]"
-                    | "."
-                    | ".."
-                    | "..."
-                    | ","
-                    | ":"
-                    | ";"
-                    | "!"
-                    | "?"
-                    | "++"
-                    | "--"
-                    | "-"
-            )
-            && !text.ends_with('(')
-            && !text.ends_with('[')
-            && !text.ends_with('.')
-            && !text.ends_with('-')
-        {
-            text.push(' ');
+        self.advance();
+        let number = self.parse_literal_expr()?;
+        if !matches!(number.kind(), ExprKind::IntLit(_) | ExprKind::FloatLit(_)) {
+            return Err("Expected a number after `-` in a pattern".to_string());
         }
-        text.push_str(part);
+        Ok(ExprKind::Neg(Box::new(number)).spanned(self.finish_span(start)))
     }
-    text
 }
 
 include!("../html_entities.rs");
@@ -1437,3 +1354,48 @@ const C1_HTML_REPLACEMENTS: [u32; 32] = [
     0x152, 0x8D, 0x17D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC,
     0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178,
 ];
+
+/// One piece of a template literal, exactly as it was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplatePiece<'a> {
+    Text(&'a str),
+    /// What is between `${` and its `}`, format specifier included.
+    Interpolation(&'a str),
+}
+
+/// Splits what is between the backticks of a template literal into its text
+/// and its interpolations.
+pub fn split_template_literal(source: &str) -> Result<Vec<TemplatePiece<'_>>, String> {
+    let mut pieces = Vec::new();
+    let mut text_start = 0;
+    let bytes = source.as_bytes();
+    let mut i = 0;
+
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] != b'$' || bytes[i + 1] != b'{' {
+            i += 1;
+            continue;
+        }
+
+        if text_start < i {
+            pieces.push(TemplatePiece::Text(&source[text_start..i]));
+        }
+
+        let expr_start = i + 2;
+        let Some(end) = crate::lexer::interpolation_end(source, expr_start) else {
+            return Err("Unclosed interpolation in template literal".to_string());
+        };
+        pieces.push(TemplatePiece::Interpolation(&source[expr_start..end]));
+        i = end + 1;
+        text_start = i;
+    }
+
+    if text_start < source.len() {
+        pieces.push(TemplatePiece::Text(&source[text_start..]));
+    }
+    Ok(pieces)
+}

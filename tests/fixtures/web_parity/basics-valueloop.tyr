@@ -1,0 +1,35 @@
+function main(): void {
+    const items: i32[] = [3, 8, 12, 5];
+    let total: i32 = 0;
+
+    for (const item of items) {
+        if (item === 8) {
+            continue;
+        }
+
+        if (item === 12) {
+            break;
+        }
+
+        total += item;
+    }
+
+    print(total);
+    let i: i32 = 0;
+
+    while (true) {
+        i++;
+
+        if (i > 4) {
+            break;
+        }
+    }
+
+    print(i);
+
+    do {
+        i--;
+    } while (i > 2);
+
+    print(i);
+}

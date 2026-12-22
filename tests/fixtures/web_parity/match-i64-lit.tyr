@@ -1,0 +1,8 @@
+function f(x: i64): string {
+    match (x) {
+        -2 => { return "a"; }
+        5 => { return "c"; }
+        _ => { return "b"; }
+    }
+}
+function main(): void { print(f(-2), f(5)); }

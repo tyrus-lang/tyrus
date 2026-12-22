@@ -13,7 +13,7 @@ const invalid: Example = { alphaName: "user123" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@regex(/^[a-z]+$/)` failed for `alphaName`: value must match /^[a-z]+$/
+error[E3165]: `@regex(/^[a-z]+$/)` failed for `alphaName`: value must match /^[a-z]+$/
 at /src/main.tyr:6:39
 const invalid: Example = { alphaName: "user123" };
                                       ^^^^^^^^^

@@ -1,0 +1,26 @@
+async function w(): Promise<void> {
+    return;
+}
+
+async function f(n: i32): Promise<string> {
+    let s: string = `a${n}`;
+    await w();
+
+    try {
+        if (n > 0) {
+            return s;
+        }
+    } catch (e: Error) {
+        print("no");
+    } finally {
+        s = `b${n}`;
+        print(s);
+    }
+
+    return "z";
+}
+
+async function main(): Promise<void> {
+    print(await f(1));
+    print(await f(0));
+}

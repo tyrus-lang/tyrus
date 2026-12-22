@@ -1,0 +1,13 @@
+import { joinAll, JoinHandle, sleepAsync, spawn } from "tyrus:task";
+const one = async (n: i32): Promise<void> throws Error => { await sleepAsync(1); if (n > 1) { throw { message: `bad ${n}`, code: "E" }; } };
+const two = async (n: i32): Promise<string> => { await sleepAsync(1); return `v${n}`.toUpperCase(); };
+const quiet = async (n: i32): Promise<void> => { await sleepAsync(1); print(n); };
+async function main(): Promise<void> {
+    const rs: PromiseSettledResult<void>[] = await Promise.allSettled([one(1), one(2)]);
+    for (const r of rs) { if (r.status === "rejected") { print(r.reason.message); } else { print(r.status); } }
+    const ss = await Promise.allSettled([two(1), two(2)]);
+    for (const r of ss) { if (r.status === "fulfilled") { print(r.value); } }
+    const go = (n: i32): JoinHandle<void> => spawn(async (): Promise<void> => await quiet(n));
+    await joinAll([go(1), go(2)]);
+    await Promise.all([quiet(3), quiet(4)]);
+}

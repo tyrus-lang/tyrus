@@ -1882,7 +1882,7 @@ fn simd_native_metadata_exposes_generic_signatures_parameters_and_examples() {
         ),
     ] {
         assert_eq!(
-            crate::native::native_import_detail("tyrus:simd", name),
+            crate::native::native_import_detail("tyrus:simd", name).as_deref(),
             Some("<T>(left: T[], right: T[]) => Result<T[], SimdError>")
         );
         assert_eq!(
@@ -1908,7 +1908,7 @@ fn simd_native_metadata_exposes_generic_signatures_parameters_and_examples() {
 #[test]
 fn task_sleep_native_metadata_exposes_synchronous_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:task", "sleep"),
+        crate::native::native_import_detail("tyrus:task", "sleep").as_deref(),
         Some("(ms: u64) => void")
     );
     assert_eq!(
@@ -1924,7 +1924,7 @@ fn task_sleep_native_metadata_exposes_synchronous_signature() {
 #[test]
 fn task_sleep_async_native_metadata_exposes_promise_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:task", "sleepAsync"),
+        crate::native::native_import_detail("tyrus:task", "sleepAsync").as_deref(),
         Some("(ms: u64) => Promise<void>")
     );
     assert_eq!(
@@ -1940,12 +1940,16 @@ fn task_sleep_async_native_metadata_exposes_promise_signature() {
 #[test]
 fn tasks_cancel_native_metadata_exposes_generic_promise_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:task", "cancel"),
-        Some("<T>(promise: Promise<T>, reason: string) => boolean")
+        crate::native::native_import_detail("tyrus:task", "cancel").as_deref(),
+        Some("<T>(promise: Promise<T>, reason: string, graceMillis?: u64) => boolean")
     );
     assert_eq!(
         crate::native::native_parameter_names("tyrus:task", "cancel"),
-        Some(vec!["promise".to_string(), "reason".to_string()])
+        Some(vec![
+            "promise".to_string(),
+            "reason".to_string(),
+            "graceMillis".to_string()
+        ])
     );
     assert_eq!(
         crate::native::native_import_example("tyrus:task", "cancel", "stop"),
@@ -1956,7 +1960,7 @@ fn tasks_cancel_native_metadata_exposes_generic_promise_signature() {
 #[test]
 fn tasks_spawn_native_metadata_exposes_generic_join_handle_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:task", "spawn"),
+        crate::native::native_import_detail("tyrus:task", "spawn").as_deref(),
         Some("<T>(task: () => Promise<T>) => JoinHandle<T>")
     );
     assert_eq!(
@@ -2024,20 +2028,20 @@ fn exposes_native_module_signatures() {
         "(string, string) => Result<void, FsError>"
     );
     assert_eq!(
-        native_import_detail("tyrus:fs", "writeFileSync"),
-        Some("(path: string, data: string, encoding: string) => void")
+        native_import_detail("tyrus:fs", "writeFileSync").as_deref(),
+        Some("(path: string, data: string) => Result<void, FsError>")
     );
     assert!(native_import_type("tyrus:fs", "missing").is_none());
     assert_eq!(
-        native_import_detail("tyrus:http", "createRouter"),
+        native_import_detail("tyrus:http", "createRouter").as_deref(),
         Some("() => HttpRouter")
     );
     assert_eq!(
-        native_import_detail("tyrus:web", "fetchJson"),
+        native_import_detail("tyrus:web", "fetchJson").as_deref(),
         Some("<T>(url: string, signal?: unknown) => Promise<Result<T, WebError>>")
     );
     assert_eq!(
-        native_import_detail("tyrus:web", "postJson"),
+        native_import_detail("tyrus:web", "postJson").as_deref(),
         Some("<T>(url: string, body: unknown, signal?: unknown) => Promise<Result<T, WebError>>")
     );
     assert_eq!(
@@ -2059,7 +2063,7 @@ fn exposes_native_module_signatures() {
         "HttpStatus"
     );
     assert_eq!(
-        native_import_detail("tyrus:http", "HttpStatus"),
+        native_import_detail("tyrus:http", "HttpStatus").as_deref(),
         Some("enum HttpStatus")
     );
     assert_eq!(
@@ -2069,7 +2073,7 @@ fn exposes_native_module_signatures() {
         "HttpReply"
     );
     assert_eq!(
-        native_import_detail("tyrus:http", "HttpReply"),
+        native_import_detail("tyrus:http", "HttpReply").as_deref(),
         Some("type HttpReply<T>")
     );
     assert_eq!(
@@ -2079,7 +2083,7 @@ fn exposes_native_module_signatures() {
         "HttpRouter"
     );
     assert_eq!(
-        native_import_detail("tyrus:http", "HttpRouter"),
+        native_import_detail("tyrus:http", "HttpRouter").as_deref(),
         Some("type HttpRouter")
     );
     for name in [
@@ -2094,7 +2098,10 @@ fn exposes_native_module_signatures() {
             name
         );
         assert_eq!(
-            native_import_detail("tyrus:http", name),
+            native_import_detail("tyrus:http", name)
+                .unwrap()
+                .split(" {")
+                .next(),
             Some(detail.as_str())
         );
     }
@@ -2103,13 +2110,13 @@ fn exposes_native_module_signatures() {
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
     assert_eq!(
-        native_import_detail("tyrus:http", "connectWebSocket"),
+        native_import_detail("tyrus:http", "connectWebSocket").as_deref(),
         Some("(url: string, protocols?: string[]) => Promise<Result<WebSocket, HttpError>>")
     );
     assert_eq!(
-        native_import_detail("tyrus:http", "fetch"),
+        native_import_detail("tyrus:http", "fetch").as_deref(),
         Some(
-            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse>; streaming: fetch.stream(url, options?) => Promise<HttpClientStreamResponse>; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace"
+            "(url: string, options?: FetchOptions) => Promise<Result<HttpClientResponse, HttpError>>, with fetch.stream for a streaming response and fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query and fetch.trace for each method"
         )
     );
     assert_eq!(
@@ -2117,19 +2124,19 @@ fn exposes_native_module_signatures() {
         "(string, u64?) => Promise<Result<u64, NetError>>"
     );
     assert_eq!(
-        native_import_detail("tyrus:net", "UdpSocket"),
+        native_import_detail("tyrus:net", "UdpSocket").as_deref(),
         Some("type UdpSocket")
     );
     assert_eq!(
-        native_import_detail("tyrus:net", "tcpConnect"),
+        native_import_detail("tyrus:net", "tcpConnect").as_deref(),
         Some("(address: string, timeoutMs?: u64) => Promise<Result<TcpStream, NetError>>")
     );
     assert_eq!(
-        native_import_detail("tyrus:net", "udpBind"),
+        native_import_detail("tyrus:net", "udpBind").as_deref(),
         Some("(address: string) => Promise<Result<UdpSocket, NetError>>")
     );
     assert_eq!(
-        native_import_detail("tyrus:net", "ping"),
+        native_import_detail("tyrus:net", "ping").as_deref(),
         Some("(address: string, timeoutMs?: u64) => Promise<Result<u64, NetError>>")
     );
     assert_eq!(
@@ -2149,11 +2156,11 @@ fn exposes_native_module_signatures() {
         "PlainDate"
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "plainDateFrom"),
+        native_import_detail("tyrus:temporal", "plainDateFrom").as_deref(),
         Some("(value: string) => Result<PlainDate, TemporalError>")
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "instantFrom"),
+        native_import_detail("tyrus:temporal", "instantFrom").as_deref(),
         Some("(value: string) => Result<Instant, TemporalError>")
     );
     assert_eq!(
@@ -2163,11 +2170,11 @@ fn exposes_native_module_signatures() {
         "(PlainDate, i64) => Result<PlainDate, TemporalError>"
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "plainDateDaysUntil"),
+        native_import_detail("tyrus:temporal", "plainDateDaysUntil").as_deref(),
         Some("(start: PlainDate, end: PlainDate) => Result<i64, TemporalError>")
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "plainDateDayOfWeek"),
+        native_import_detail("tyrus:temporal", "plainDateDayOfWeek").as_deref(),
         Some("(date: PlainDate) => Result<u32, TemporalError>")
     );
     assert_eq!(
@@ -2177,15 +2184,15 @@ fn exposes_native_module_signatures() {
         "PlainTime"
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "plainTimeFrom"),
+        native_import_detail("tyrus:temporal", "plainTimeFrom").as_deref(),
         Some("(value: string) => Result<PlainTime, TemporalError>")
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "plainTimeSecondsUntil"),
+        native_import_detail("tyrus:temporal", "plainTimeSecondsUntil").as_deref(),
         Some("(start: PlainTime, end: PlainTime) => Result<i64, TemporalError>")
     );
     assert_eq!(
-        native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
+        native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds").as_deref(),
         Some("(time: PlainTime, nanoseconds: i64) => Result<PlainTime, TemporalError>")
     );
     let base64_decode =
@@ -2206,7 +2213,7 @@ fn exposes_native_module_signatures() {
         "(MultiSelectOptions) => string[]"
     );
     assert_eq!(
-        native_import_detail("tyrus:cli", "confirm"),
+        native_import_detail("tyrus:cli", "confirm").as_deref(),
         Some("(options: ConfirmOptions) => boolean")
     );
     assert_eq!(
@@ -2216,8 +2223,8 @@ fn exposes_native_module_signatures() {
         "() => boolean"
     );
     assert_eq!(
-        native_import_detail("tyrus:cli", "isTTY"),
-        Some("() => boolean - true when stdout is an interactive terminal")
+        native_import_detail("tyrus:cli", "isTTY").as_deref(),
+        Some("() => boolean, true when stdout is an interactive terminal")
     );
     assert_eq!(
         native_import_type("tyrus:utils", "figlet")
@@ -2226,7 +2233,7 @@ fn exposes_native_module_signatures() {
         "__Figlet"
     );
     assert_eq!(
-        native_import_detail("tyrus:utils", "figlet"),
+        native_import_detail("tyrus:utils", "figlet").as_deref(),
         Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
     );
     assert_eq!(
@@ -2236,7 +2243,7 @@ fn exposes_native_module_signatures() {
         "(string) => usize[]"
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "suffixArray"),
+        native_import_detail("tyrus:algorithm", "suffixArray").as_deref(),
         Some(
             "(text: string) => usize[], starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"
         )
@@ -2252,7 +2259,7 @@ fn exposes_native_module_signatures() {
         "(string) => SuffixTree"
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "suffixTreeUkkonen"),
+        native_import_detail("tyrus:algorithm", "suffixTreeUkkonen").as_deref(),
         Some(
             "(text: string) => SuffixTree, suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"
         )
@@ -2275,7 +2282,7 @@ fn exposes_native_module_signatures() {
         "(usize[][], usize) => Lca"
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "lcaBinaryLifting"),
+        native_import_detail("tyrus:algorithm", "lcaBinaryLifting").as_deref(),
         Some(
             "(adj: usize[][], root: usize) => Lca, lowest common ancestor tables built with binary lifting (query)"
         )
@@ -2297,7 +2304,7 @@ fn exposes_native_module_signatures() {
         "(usize[][], usize) => Hld"
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "heavyLightDecomposition"),
+        native_import_detail("tyrus:algorithm", "heavyLightDecomposition").as_deref(),
         Some(
             "(adj: usize[][], root: usize) => Hld, heavy-light decomposition over a tree (queryPath, position, head)"
         )
@@ -2324,7 +2331,7 @@ fn exposes_native_module_signatures() {
         "(usize[][]) => Centroid"
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "centroidDecomposition"),
+        native_import_detail("tyrus:algorithm", "centroidDecomposition").as_deref(),
         Some("(adj: usize[][]) => Centroid, centroid decomposition over a tree (parentOf, depth)")
     );
     assert_eq!(
@@ -2461,7 +2468,10 @@ fn exposes_stream_capability_types() {
                 .to_string(),
             name
         );
-        assert_eq!(native_import_detail("tyrus:stream", name), Some(detail));
+        assert_eq!(
+            native_import_detail("tyrus:stream", name).as_deref(),
+            Some(detail)
+        );
         assert_eq!(
             native_parameter_names("tyrus:stream", name),
             Some(Vec::new())
@@ -2479,7 +2489,7 @@ fn exposes_stream_capability_types() {
         );
     }
     assert_eq!(
-        native_import_detail("tyrus:stream", "StreamError"),
+        native_import_detail("tyrus:stream", "StreamError").as_deref(),
         Some("interface StreamError { readonly code: string, readonly message: string }")
     );
     assert!(
@@ -2594,7 +2604,7 @@ fn indexes_native_exports_for_auto_import() {
 
     assert_eq!(
         write_file.ty,
-        "(path: string, data: string, encoding: string) => void"
+        "(path: string, data: string) => Result<void, FsError>"
     );
     assert_eq!(
         import_source_for_export(None, &write_file.uri).as_deref(),
@@ -2633,7 +2643,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         analysis.diagnostics
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "bubbleSortInfo"),
+        native_import_detail("tyrus:algorithm", "bubbleSortInfo").as_deref(),
         Some(
             "(values: i32[]) => BubbleSortInfo, sorted and original snapshots with deterministic Bubble Sort metrics"
         )
@@ -2669,7 +2679,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         ),
     ] {
         assert_eq!(
-            native_import_detail("tyrus:algorithm", function),
+            native_import_detail("tyrus:algorithm", function).as_deref(),
             Some(detail)
         );
         assert_eq!(
@@ -2692,7 +2702,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         export.name == "StringSearchInfo" && export.kind == SymbolKind::Interface
     }));
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
+        native_import_detail("tyrus:algorithm", "boyerMooreInfo").as_deref(),
         Some("(text: string, pattern: string) => BoyerMooreInfo, bad-character search metrics")
     );
     assert!(
@@ -2701,7 +2711,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         })
     );
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
+        native_import_detail("tyrus:algorithm", "ahoCorasickInfo").as_deref(),
         Some(
             "(text: string, patterns: string[]) => AhoCorasickInfo, multi-pattern automaton metrics"
         )
@@ -2710,7 +2720,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         export.name == "AhoCorasickInfo" && export.kind == SymbolKind::Interface
     }));
     assert_eq!(
-        native_import_detail("tyrus:algorithm", "suffixArrayInfo"),
+        native_import_detail("tyrus:algorithm", "suffixArrayInfo").as_deref(),
         Some(
             "(text: string) => SuffixArrayInfo, deterministic suffix sorting rounds and comparison metrics"
         )
@@ -2753,7 +2763,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
 fn builds_usage_examples_for_native_and_internal_functions() {
     assert_eq!(
         native_import_example("tyrus:fs", "writeFileSync", "writeFileSync").as_deref(),
-        Some("writeFileSync(\"file.txt\", \"Hello from tyrus\", \"utf8\");")
+        Some("writeFileSync(\"file.txt\", \"Hello from tyrus\")?;")
     );
     assert_eq!(
         native_import_example("tyrus:utils", "figlet", "figlet").as_deref(),
@@ -2801,7 +2811,7 @@ fn inserts_function_calls_as_snippets() {
     );
     assert_eq!(
         native.insert_text.as_deref(),
-        Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding})")
+        Some("writeFileSync(${1:path}, ${2:data})")
     );
 
     apply_function_snippet_with_terminator(
@@ -2812,7 +2822,7 @@ fn inserts_function_calls_as_snippets() {
     );
     assert_eq!(
         native.insert_text.as_deref(),
-        Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding});$0")
+        Some("writeFileSync(${1:path}, ${2:data});$0")
     );
 }
 
@@ -3703,8 +3713,8 @@ fn type_name_diagnostic(source: &str, name: &str) -> Diagnostic {
 #[test]
 fn every_http_export_is_known_to_editor_support() {
     let indexed = crate::native::native_exports()
-        .into_iter()
-        .map(|export| export.name)
+        .iter()
+        .map(|export| export.name.clone())
         .collect::<Vec<_>>();
 
     for name in tyrus_core::module_loader::native_export_names("tyrus:http") {

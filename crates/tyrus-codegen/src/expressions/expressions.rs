@@ -85,40 +85,6 @@ fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty)
 }
 
-fn promise_native_field(name: &str, ty: Type) -> Field {
-    Field {
-        name: name.to_string(),
-        ty,
-        readonly: false,
-        optional: false,
-        decorators: Vec::new(),
-        span: Span::DUMMY,
-    }
-}
-
-fn promise_settled_codegen_type(payload: Type) -> Type {
-    Type::Union(vec![
-        Type::Object(vec![
-            promise_native_field(
-                "status",
-                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
-                    "fulfilled".to_string(),
-                )))),
-            ),
-            promise_native_field("value", payload),
-        ]),
-        Type::Object(vec![
-            promise_native_field(
-                "status",
-                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
-                    "rejected".to_string(),
-                )))),
-            ),
-            promise_native_field("reason", Type::Named("Error".to_string())),
-        ]),
-    ])
-}
-
 fn int_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
     tyrus_core::numeric_types::integer_type_bounds(transparent_codegen_type(ty))
 }
@@ -167,6 +133,7 @@ mod db_calls;
 mod field_access;
 #[path = "fn_calls/fn_calls.rs"]
 mod fn_calls;
+pub(crate) use fn_calls::callable_signature;
 #[path = "fs_calls/fs_calls.rs"]
 mod fs_calls;
 #[path = "math_calls/math_calls.rs"]
@@ -189,6 +156,11 @@ mod temporal_plain_calls;
 mod type_hints;
 #[path = "web_calls/web_calls.rs"]
 mod web_calls;
+
+/// A regex is kept as its pattern, so its text has to be made.
+fn is_regex(ty: &Type) -> bool {
+    matches!(transparent_codegen_type(ty), Type::Regex)
+}
 
 impl<'ctx> Codegen<'ctx> {
     // The async splitter rewrites an awaited expression to an `await#N` local.
@@ -599,6 +571,11 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(argument.kind(), ExprKind::Null | ExprKind::None) {
             return;
         }
+        // A box that took over the release of what it holds is released once,
+        // with the other temporaries of the statement.
+        if self.pending_plan(value).is_some() {
+            return;
+        }
         let source_is_optional = self
             .expr_type_hint(argument)
             .map(|hint| self.resolve_type(&hint))
@@ -619,7 +596,10 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         element: &Type,
     ) -> Result<(), String> {
-        if matches!(argument.kind(), ExprKind::Null | ExprKind::None) || !value.is_pointer_value() {
+        if matches!(argument.kind(), ExprKind::Null | ExprKind::None)
+            || !value.is_pointer_value()
+            || self.pending_plan(value).is_some()
+        {
             return Ok(());
         }
         let source_is_optional = self
@@ -783,16 +763,6 @@ impl<'ctx> Codegen<'ctx> {
             })
     }
 
-    pub(super) fn owned_http_server_expression(&self, expression: &Expr) -> bool {
-        matches!(expression.kind(), ExprKind::MethodCall { method, .. } if method == "start")
-            && self.expr_type_hint(expression).is_some_and(|ty| {
-                matches!(
-                    self.resolve_type(&ty),
-                    Type::Named(name) if name == "HttpServer"
-                )
-            })
-    }
-
     pub(super) fn owned_optional_sync_guard_expression(&self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { method, .. } = expression.kind() else {
             return false;
@@ -847,27 +817,7 @@ impl<'ctx> Codegen<'ctx> {
             let value = args
                 .first()
                 .ok_or_else(|| format!("error: `Sender.{method}` expects a value argument"))?;
-            let emitted = self.emit_expr_as(value, &payload_ty)?;
-            let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
-                self.emit_string_clone(emitted.into_struct_value(), "channel.send.string.clone")?
-            } else {
-                emitted
-            };
-            let boxed = self.heap_alloc(self.llvm_type(&payload_ty), "channel.send.payload")?;
-            self.builder
-                .build_store(boxed, emitted)
-                .map_err(|error| error.to_string())?;
-            let drop_symbol = match transparent_codegen_type(&payload_ty) {
-                Type::Str => "tyrus_drop_async_string",
-                Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
-                _ if payload_ty.is_copy() => "tyrus_drop_async_box",
-                _ => {
-                    return Err(format!(
-                        "error: channel payload `{payload_ty}` is not supported by native code generation"
-                    ));
-                }
-            };
-            let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+            let (boxed, drop_payload) = self.box_shared_payload(value, &payload_ty, "channel")?;
             let sender = self.emit_expr(object)?.into_pointer_value();
             if method == "send" {
                 let send = self.declare_libc_fn(
@@ -1238,7 +1188,23 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_lines)]
+    /// Emits `expr`. A `Promise` a call hands back, or a lock just built,
+    /// belongs to the statement until something keeps it.
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        let value = self.emit_expr_value(expr)?;
+        if value.is_pointer_value()
+            && (self.owned_promise_expression(expr)
+                || self.owned_mutex_expression(expr)
+                || self.owned_rwlock_expression(expr)
+                || self.owned_semaphore_expression(expr))
+            && let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty))
+        {
+            self.record_owned_native_result(value, ty);
+        }
+        Ok(value)
+    }
+
+    fn emit_expr_value(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         if let Some((slot, ty)) = self
             .async_await_values
             .last()
@@ -1407,55 +1373,8 @@ impl<'ctx> Codegen<'ctx> {
                 let Type::Function { params, ret } = self.resolve_type(&callee_ty) else {
                     return Err(format!("error: `{callee_ty}` is not callable"));
                 };
-                let closure = self.emit_expr(callee)?.into_struct_value();
-                let pointer = self
-                    .builder
-                    .build_extract_value(closure, 0, "call_value_function")
-                    .unwrap()
-                    .into_pointer_value();
-                let environment = self
-                    .builder
-                    .build_extract_value(closure, 1, "call_value_environment")
-                    .unwrap();
-                let mut call_args = vec![environment.into()];
-                let mut closure_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
-                if matches!(
-                    callee.kind(),
-                    ExprKind::ArrowFn { .. }
-                        | ExprKind::FnCall { .. }
-                        | ExprKind::MethodCall { .. }
-                        | ExprKind::CallValue { .. }
-                ) {
-                    closure_temporaries.push(closure.into());
-                }
-                for (arg, param) in args.iter().zip(params.iter()) {
-                    if self.is_mut_ref_parameter(param) {
-                        call_args.push(self.emit_mut_ref_argument(arg)?.into());
-                        continue;
-                    }
-                    let value = self.emit_expr_as(arg, param)?;
-                    if self.is_temporary_closure_argument(arg, param) {
-                        closure_temporaries.push(value);
-                    }
-                    call_args.push(value.into());
-                }
-                let call = self
-                    .builder
-                    .build_indirect_call(
-                        self.llvm_closure_fn_type(&params, &ret),
-                        pointer,
-                        &call_args,
-                        "call_value",
-                    )
-                    .unwrap();
-                let result = call
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into());
-                for temporary in closure_temporaries {
-                    self.emit_closure_release(temporary)?;
-                }
-                Ok(result)
+                let closure = self.emit_expr(callee)?;
+                self.emit_closure_value_call(closure, Some(callee), &params, &ret, args)
             }
             Expr {
                 kind: ExprKind::IntLit(n),
@@ -1505,7 +1424,10 @@ impl<'ctx> Codegen<'ctx> {
                     && let Type::Union(ref variants) =
                         transparent_codegen_type(&declared_ty).clone()
                 {
-                    if let Some(concrete) = self.load_concrete_type(name) {
+                    // Several variants may still be left; the tag says which.
+                    if let Some(concrete) = self.load_concrete_type(name)
+                        && !matches!(transparent_codegen_type(&concrete), Type::Union(_))
+                    {
                         let s = Codegen::type_string_for_variant(&concrete);
                         let global = self.const_string_abi(&s, "typeof").into_struct_value();
                         return Ok(global.into());
@@ -1673,15 +1595,7 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.emit_native_constant(name) {
                         return Ok(result);
                     }
-                    if let Some(ty) = match name.as_str() {
-                        "digest" => Some(Type::Named("DigestNamespace".to_string())),
-                        "hmac" => Some(Type::Named("HmacNamespace".to_string())),
-                        "cipher" => Some(Type::Named("CipherNamespace".to_string())),
-                        "rand" => Some(Type::Named("RandNamespace".to_string())),
-                        "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
-                        "jwt" => Some(Type::Named("JwtNamespace".to_string())),
-                        _ => None,
-                    } {
+                    if let Some(ty) = type_hints::native_namespace_type(name) {
                         let llvm_ty = self.llvm_type(&ty);
                         let global =
                             self.module
@@ -1697,7 +1611,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Err(format!("internal: `{name}` not in codegen scope"));
                 };
                 let resolved_ty = transparent_codegen_type(&ty);
-                if let Type::Optional(inner) = &ty
+                if let Type::Optional(inner) = resolved_ty
                     && let Some(concrete) = self.load_concrete_type(name)
                     && transparent_codegen_type(&concrete) == transparent_codegen_type(inner)
                 {
@@ -1712,11 +1626,33 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     return Ok(value);
                 }
+                let settled = self
+                    .load_concrete_type(name)
+                    .filter(|ty| !matches!(transparent_codegen_type(ty), Type::Optional(_)));
+                let (ptr, ty) = match (resolved_ty, settled) {
+                    (Type::Optional(inner), Some(_)) => {
+                        let present = self
+                            .builder
+                            .build_load(self.llvm_type(&ty), ptr, name)
+                            .unwrap()
+                            .into_pointer_value();
+                        (present, self.resolve_type(inner))
+                    }
+                    _ => (ptr, ty.clone()),
+                };
+                let resolved_ty = transparent_codegen_type(&ty);
                 if let Some(value) = self.load_narrowed_variant(name, ptr, resolved_ty) {
                     return value;
                 }
                 let llvm_ty = self.llvm_type(&ty);
                 let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
+                if let Type::Union(variants) = resolved_ty
+                    && let Some(Type::Union(left)) = self
+                        .load_concrete_type(name)
+                        .map(|ty| transparent_codegen_type(&ty).clone())
+                {
+                    return self.emit_union_retag(val, variants, &left);
+                }
                 Ok(val)
             }
 
@@ -1827,6 +1763,9 @@ impl<'ctx> Codegen<'ctx> {
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
                 let resolved_ty = transparent_codegen_type(&ty);
+                if matches!(resolved_ty, Type::Optional(_)) {
+                    return self.emit_expr(&Expr::synthetic(ExprKind::Ident(name.clone())));
+                }
                 if let Some(value) = self.load_narrowed_variant(name, ptr, resolved_ty) {
                     return value;
                 }
@@ -1988,7 +1927,7 @@ impl<'ctx> Codegen<'ctx> {
                         else_expr,
                     },
                 ..
-            } => self.emit_ternary(cond, then_expr, else_expr),
+            } => self.emit_ternary(cond, then_expr, else_expr, None),
 
             Expr {
                 kind:
@@ -2440,6 +2379,7 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or_else(|| format!("error: interface `{name}` has no field `{field_name}`"))?;
             let storage_type = field_storage_type(&fields[index]);
             self.validation_target_path.push(field_name.clone());
+            let pending_before = self.pending_owned_native_results.len();
             let emitted = self.emit_expr_as(expression, &storage_type);
             self.validation_target_path.pop();
             let value = emitted?;
@@ -2456,15 +2396,7 @@ impl<'ctx> Codegen<'ctx> {
             // when this used to register the box but leave it dangling for
             // that fallback to find: both it and this function's own
             // discard freed the same pointer.
-            let boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
-                && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
-                && !self
-                    .expr_type_hint(expression)
-                    .map(|hint| self.resolve_type(&hint))
-                    .is_some_and(|hint| {
-                        matches!(transparent_codegen_type(&hint), Type::Optional(_))
-                    })
-                && self.pending_owned_native_results.is_empty();
+            let boxed_here = self.owes_new_box(expression, &storage_type, pending_before);
             if boxed_here {
                 self.record_owned_native_result_with(
                     value,
@@ -2680,7 +2612,7 @@ impl<'ctx> Codegen<'ctx> {
         self.record_owned_native_result_with(
             result,
             Type::Optional(Box::new(inner.clone())),
-            crate::ReleasePlan::Value,
+            crate::ReleasePlan::Deep,
         );
         Ok(result)
     }
@@ -2922,7 +2854,10 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         hint: Option<&Type>,
     ) -> Result<StructValue<'ctx>, String> {
-        if value.is_struct_value() && value.into_struct_value().get_type() == self.string_type() {
+        if hint.is_some_and(is_regex) {
+            return Ok(self.emit_format_regex(value.into_struct_value()));
+        }
+        if self.is_string_value(value) {
             return Ok(value.into_struct_value());
         }
         if value.is_float_value() {
@@ -3000,12 +2935,17 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(Type::Union(variants)) = hint.map(transparent_codegen_type) {
             return self.emit_template_union_string(value, variants);
         }
+        if matches!(hint.map(transparent_codegen_type), Some(Type::Decimal)) {
+            return self.emit_format_decimal(value.into_struct_value());
+        }
         Err(format!(
             "error: unsupported value in template interpolation (type `{}`)",
             hint.map_or_else(|| "unknown".to_string(), std::string::ToString::to_string)
         ))
     }
 
+    /// The text of the variant `value` holds. Releasing it is always right: a
+    /// string variant still belongs to the union and is handed out as borrowed.
     fn emit_template_union_string(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -3069,7 +3009,10 @@ impl<'ctx> Codegen<'ctx> {
                 variant,
                 &format!("template.union.value.{index}"),
             )?;
-            let rendered = self.emit_template_value_string(payload, Some(variant))?;
+            let mut rendered = self.emit_template_value_string(payload, Some(variant))?;
+            if self.is_string_value(payload) && !is_regex(variant) {
+                rendered = self.borrowed_string(rendered)?;
+            }
             let incoming = self
                 .builder
                 .get_insert_block()
@@ -3372,7 +3315,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         None => {
                             let text = self.emit_template_value_string(value, hint.as_ref())?;
-                            if !value.is_struct_value() {
+                            if !self.is_string_value(value) || hint.as_ref().is_some_and(is_regex) {
                                 disposable_intermediates.push(text);
                             }
                             text
@@ -3471,59 +3414,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(thunk)
     }
 
-    fn emit_escaping_env_drop(
-        &mut self,
-        symbol: &str,
-        environment_type: inkwell::types::StructType<'ctx>,
-        captures: &[(String, PointerValue<'ctx>, Type)],
-    ) -> Result<Option<FunctionValue<'ctx>>, String> {
-        if !captures
-            .iter()
-            .any(|(_, _, ty)| self.escaping_capture_is_owned(ty) || self.capture_is_closure(ty))
-        {
-            return Ok(None);
-        }
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let restore = self.builder.get_insert_block();
-        let drop = self.module.add_function(
-            &format!("{symbol}_environment_drop"),
-            self.context.void_type().fn_type(&[pointer.into()], false),
-            None,
-        );
-        let entry = self.context.append_basic_block(drop, "entry");
-        self.builder.position_at_end(entry);
-        let environment = drop.get_first_param().unwrap().into_pointer_value();
-        for (index, (name, _, ty)) in captures.iter().enumerate() {
-            let owned = self.escaping_capture_is_owned(ty);
-            let closure = self.capture_is_closure(ty);
-            if !owned && !closure {
-                continue;
-            }
-            let field = self
-                .builder
-                .build_struct_gep(environment_type, environment, index as u32 + 2, name)
-                .unwrap();
-            if owned {
-                self.emit_async_drop_value_in_place(drop, field, ty)?;
-            } else {
-                let captured = self
-                    .builder
-                    .build_load(self.llvm_type(ty), field, name)
-                    .unwrap();
-                self.emit_closure_release(captured)?;
-            }
-        }
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[environment.into()], "")
-            .unwrap();
-        self.builder.build_return(None).unwrap();
-        if let Some(block) = restore {
-            self.builder.position_at_end(block);
-        }
-        Ok(Some(drop))
-    }
-
     pub(super) fn emit_expr_for_side_effects(
         &mut self,
         expr: &Expr,
@@ -3541,20 +3431,6 @@ impl<'ctx> Codegen<'ctx> {
                 right,
             } => self.emit_logical_side_effect(op, left, right, fn_val),
             _ => {
-                if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty))
-                    && matches!(transparent_codegen_type(&ty), Type::Function { .. })
-                    && matches!(
-                        expr.kind(),
-                        ExprKind::FnCall { .. }
-                            | ExprKind::MethodCall { .. }
-                            | ExprKind::CallValue { .. }
-                            | ExprKind::ArrowFn { .. }
-                    )
-                {
-                    let value = self.emit_expr(expr)?;
-                    self.emit_closure_release(value)?;
-                    return Ok(());
-                }
                 let value = self.emit_expr(expr)?;
                 if !self.async_results.is_empty()
                     && let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty))
@@ -3655,12 +3531,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(right_block);
         self.push_scope();
-        if matches!(op, BinOp::And)
-            && let Some(name) = Self::detect_optional_presence_narrowing(left)
-            && let Some(concrete) = self.optional_present_type(&name)
-        {
-            self.store_concrete_type(&name, concrete);
-        }
+        self.apply_condition_narrowing(left, matches!(op, BinOp::And));
         let right_value = self.emit_condition_value(right)?;
         self.pop_scope();
         self.builder
@@ -3736,6 +3607,13 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_union_literal_equality(lv, rv, left_expr, right_expr)?
         {
             Ok(equality)
+        } else if let Some(union) = self
+            .expr_type_hint(left_expr)
+            .map(|ty| self.resolve_type(&ty))
+            .filter(|ty| matches!(transparent_codegen_type(ty), Type::Union(_)))
+            && lv.get_type() == rv.get_type()
+        {
+            Ok(self.emit_structural_equality(lv, rv, &union)?.into())
         } else if lv.is_float_value() && rv.is_float_value() {
             Ok(self
                 .builder
@@ -4031,6 +3909,12 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(transparent_codegen_type(object_type), Type::Str) && field == "length" {
             return Some(Type::Usize);
         }
+        if let Type::Apply { name, args } = transparent_codegen_type(object_type)
+            && matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+            && field == "value"
+        {
+            return args.first().cloned();
+        }
         if let Type::Apply { name, args } = transparent_codegen_type(object_type) {
             let side = match (name.as_str(), args.as_slice(), field) {
                 ("DuplexStream", [read, _], "readable")
@@ -4070,8 +3954,48 @@ impl<'ctx> Codegen<'ctx> {
                 .iter()
                 .find(|candidate| candidate.name == *field)
                 .map(field_storage_type),
+            Type::Union(variants) => {
+                let types = variants
+                    .iter()
+                    .map(|variant| {
+                        let ty = self.field_type_on(&self.resolve_type(variant), field)?;
+                        Some(self.resolve_type(&ty))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let first = types.first()?;
+                if types.iter().all(|ty| ty == first) {
+                    return Some(self.literal_free_type(first));
+                }
+                if let Some(present) = types.iter().find_map(|ty| match ty {
+                    Type::Optional(inner) => Some(inner.as_ref()),
+                    _ => None,
+                }) && types.iter().all(|ty| {
+                    ty == present
+                        || matches!(ty, Type::Optional(inner) if inner.as_ref() == present)
+                }) {
+                    return Some(Type::Optional(Box::new(present.clone())));
+                }
+                let first = self.underlying_literal_type(first);
+                types
+                    .iter()
+                    .all(|ty| self.underlying_literal_type(ty) == first)
+                    .then_some(first)
+            }
             _ => None,
         }
+    }
+
+    fn literal_free_type(&self, ty: &Type) -> Type {
+        match transparent_codegen_type(ty) {
+            Type::Lit(literal) => self.lit_underlying_type(literal),
+            _ => ty.clone(),
+        }
+    }
+
+    /// `string` for `"a"` and for `"a" | "b"`; any other type as it is.
+    fn underlying_literal_type(&self, ty: &Type) -> Type {
+        self.payload_free_union_underlying(ty)
+            .map_or_else(|| self.literal_free_type(ty), |(_, underlying)| underlying)
     }
 
     pub(super) fn resolve_binding_type(
@@ -4115,7 +4039,7 @@ impl<'ctx> Codegen<'ctx> {
                 ret_type
             };
             return Ok(self.resolve_type(&Type::Function {
-                params: params.iter().map(|p| p.ty.clone()).collect(),
+                params: params.iter().map(Param::received_type).collect(),
                 ret: Box::new(ret),
             }));
         }
@@ -4265,8 +4189,21 @@ impl<'ctx> Codegen<'ctx> {
         is_dec: bool,
         is_post: bool,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let val = self.emit_expr(inner)?;
-        let (ptr, ty) = self.load_var_for_mutation(inner)?;
+        let (ptr, ty) = self.emit_present_place_ptr(inner)?;
+        let val = self
+            .builder
+            .build_load(self.llvm_type(&ty), ptr, "changed.value")
+            .map_err(|error| error.to_string())?;
+        if matches!(transparent_codegen_type(&ty), Type::Decimal) {
+            let one = Expr::synthetic(ExprKind::DecimalLit(tyrus_core::ast::DecimalLiteral::new(
+                "1",
+            )));
+            let op = if is_dec { BinOp::Sub } else { BinOp::Add };
+            let one = self.emit_expr(&one)?;
+            let result = self.emit_decimal_operation(&op, val, one)?;
+            self.builder.build_store(ptr, result).unwrap();
+            return Ok(if is_post { val } else { result });
+        }
         let llvm_ty = self.llvm_type(&ty);
         let one = self.numeric_one(llvm_ty);
         let result = if val.is_int_value() {
@@ -4331,17 +4268,64 @@ impl<'ctx> Codegen<'ctx> {
             )
     }
 
-    fn ternary_common_arm_type(&mut self, then_expr: &Expr, else_expr: &Expr) -> Option<Type> {
-        let then_ty = self.expr_type_hint(then_expr)?;
-        let else_ty = self.expr_type_hint(else_expr)?;
-        if then_ty == else_ty || !is_integer_type(&then_ty) || !is_integer_type(&else_ty) {
+    /// The type of a ternary: the one of whichever arm can hold the other.
+    pub(crate) fn ternary_type_hint(
+        &self,
+        cond: &Expr,
+        then_expr: &Expr,
+        else_expr: &Expr,
+    ) -> Option<Type> {
+        let (then_ty, else_ty) = match self.ternary_arm_types(cond, then_expr, else_expr) {
+            (Some(then_ty), Some(else_ty)) => (then_ty, else_ty),
+            (then_ty, else_ty) => return then_ty.or(else_ty),
+        };
+        if let Some(common) =
+            Self::ternary_common_arm_type((then_expr, &then_ty), (else_expr, &else_ty))
+        {
+            return Some(common);
+        }
+        let width = |ty: &Type| match transparent_codegen_type(ty) {
+            Type::Union(_) => 2,
+            Type::Optional(_) => 1,
+            _ => 0,
+        };
+        Some(if width(&else_ty) > width(&then_ty) {
+            else_ty
+        } else {
+            then_ty
+        })
+    }
+
+    /// The type of each arm, with what the condition settles for it.
+    fn ternary_arm_types(
+        &self,
+        cond: &Expr,
+        then_expr: &Expr,
+        else_expr: &Expr,
+    ) -> (Option<Type>, Option<Type>) {
+        let arm_type = |arm: &Expr, holds: bool| {
+            let settled = self.condition_types(cond, holds);
+            let known = self.present_in_arm.borrow().len();
+            self.present_in_arm.borrow_mut().extend(settled);
+            let ty = self.expr_type_hint(arm);
+            self.present_in_arm.borrow_mut().truncate(known);
+            ty
+        };
+        (arm_type(then_expr, true), arm_type(else_expr, false))
+    }
+
+    fn ternary_common_arm_type(
+        (then_expr, then_ty): (&Expr, &Type),
+        (else_expr, else_ty): (&Expr, &Type),
+    ) -> Option<Type> {
+        if then_ty == else_ty || !is_integer_type(then_ty) || !is_integer_type(else_ty) {
             return None;
         }
         let then_is_literal = Self::is_bare_integer_literal(then_expr);
         let else_is_literal = Self::is_bare_integer_literal(else_expr);
         match (then_is_literal, else_is_literal) {
-            (true, false) => Some(else_ty),
-            (false, true) => Some(then_ty),
+            (true, false) => Some(else_ty.clone()),
+            (false, true) => Some(then_ty.clone()),
             _ => None,
         }
     }
@@ -4354,11 +4338,12 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_ternary(
+    pub(crate) fn emit_ternary(
         &mut self,
         cond: &Expr,
         then_expr: &Expr,
         else_expr: &Expr,
+        expected: Option<&Type>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let current_fn = self
             .builder
@@ -4366,9 +4351,24 @@ impl<'ctx> Codegen<'ctx> {
             .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: ternary outside function")?;
         let cond_val = self.emit_condition_value(cond)?;
-        let arm_ty = self.ternary_common_arm_type(then_expr, else_expr);
+        let arm_ty = expected
+            .cloned()
+            .or_else(|| {
+                let (then_ty, else_ty) = self.ternary_arm_types(cond, then_expr, else_expr);
+                Self::ternary_common_arm_type((then_expr, &then_ty?), (else_expr, &else_ty?))
+            })
+            .or_else(|| {
+                self.ternary_type_hint(cond, then_expr, else_expr)
+                    .filter(|ty| {
+                        matches!(
+                            transparent_codegen_type(ty),
+                            Type::Optional(_) | Type::Union(_)
+                        )
+                    })
+            });
 
-        if Self::detect_optional_presence_narrowing(cond).is_none()
+        if self.condition_types(cond, true).is_empty()
+            && self.condition_types(cond, false).is_empty()
             && self.ternary_arm_is_branchless(then_expr)
             && self.ternary_arm_is_branchless(else_expr)
         {
@@ -4396,6 +4396,14 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        let result_ty = arm_ty
+            .clone()
+            .or_else(|| self.ternary_type_hint(cond, then_expr, else_expr));
+        let owned_ty = self.owned_arm_type(then_expr, else_expr, result_ty.as_ref());
+        let moved_ty = result_ty
+            .as_ref()
+            .filter(|ty| self.moves_without_copy(ty))
+            .cloned();
         let then_bb = self.context.append_basic_block(current_fn, "tern.then");
         let else_bb = self.context.append_basic_block(current_fn, "tern.else");
         let merge_bb = self.context.append_basic_block(current_fn, "tern.merge");
@@ -4407,13 +4415,13 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(then_bb);
         self.push_scope();
-        if let Some(name) = Self::detect_optional_presence_narrowing(cond)
-            && let Some(concrete) = self.optional_present_type(&name)
-        {
-            self.store_concrete_type(&name, concrete);
-        }
+        self.apply_condition_narrowing(cond, true);
         let pending_before_then = self.pending_owned_native_result_refs();
         let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
+        let then_val = self.own_arm_value(then_val, owned_ty.as_ref(), &pending_before_then)?;
+        let then_moved = moved_ty
+            .as_ref()
+            .map(|_| self.take_made_ownership(then_val));
         let then_owned = self.take_owned_native_result_with_type(then_val);
         let then_locals = self.take_arm_local_owned_results(&pending_before_then);
         self.pop_scope();
@@ -4421,10 +4429,17 @@ impl<'ctx> Codegen<'ctx> {
         let then_exit = self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(else_bb);
+        self.push_scope();
+        self.apply_condition_narrowing(cond, false);
         let pending_before_else = self.pending_owned_native_result_refs();
         let else_val = self.emit_ternary_arm(else_expr, arm_ty.as_ref())?;
+        let else_val = self.own_arm_value(else_val, owned_ty.as_ref(), &pending_before_else)?;
+        let else_moved = moved_ty
+            .as_ref()
+            .map(|_| self.take_made_ownership(else_val));
         let else_owned = self.take_owned_native_result_with_type(else_val);
         let else_locals = self.take_arm_local_owned_results(&pending_before_else);
+        self.pop_scope();
         let else_end = self.builder.get_insert_block().unwrap();
         let else_exit = self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -4435,6 +4450,19 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
         let result = phi.as_basic_value();
+        if let (Some(ty), Some(then_moved), Some(else_moved)) = (moved_ty, then_moved, else_moved) {
+            let none = self.context.bool_type().const_zero();
+            let owned = self
+                .builder
+                .build_phi(self.context.bool_type(), "tern.owned")
+                .unwrap();
+            owned.add_incoming(&[
+                (&then_moved.unwrap_or(none), then_end),
+                (&else_moved.unwrap_or(none), else_end),
+            ]);
+            let owned = owned.as_basic_value().into_int_value();
+            self.record_conditionally_owned_result(result, ty, owned);
+        }
         for (locals, exit) in [(then_locals, then_exit), (else_locals, else_exit)] {
             for (value, ty, plan) in locals {
                 self.carry_arm_local_owned_result(value, ty, &plan, branch, exit, merge_bb);
@@ -4455,6 +4483,62 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(result)
+    }
+
+    /// The type both arms must own their value as. What an arm allocated may be
+    /// the value itself or only a part of it, and whoever receives the value has
+    /// one way to release it, so once one arm may allocate both own theirs.
+    fn owned_arm_type(
+        &self,
+        then_expr: &Expr,
+        else_expr: &Expr,
+        ty: Option<&Type>,
+    ) -> Option<Type> {
+        let ty = self.resolve_type(ty?);
+        let arms = [then_expr, else_expr];
+        let may_allocate = arms.iter().any(|arm| {
+            !tyrus_core::ast::is_borrowed_place(arm)
+                && !matches!(
+                    arm.kind(),
+                    ExprKind::StrLit(_)
+                        | ExprKind::IntLit(_)
+                        | ExprKind::UIntLit(_)
+                        | ExprKind::FloatLit(_)
+                        | ExprKind::BoolLit(_)
+                )
+                && !matches!(arm.kind(), ExprKind::ArrayLit(values) if values.is_empty())
+        });
+        let tracked = self.async_results.is_empty() || self.async_temporaries_tracked > 0;
+        (may_allocate && tracked && (ty.is_plain_data() || self.async_owned_value_supported(&ty)))
+            .then_some(ty)
+    }
+
+    /// Gives an arm's value an owner of its own, and releases what the arm
+    /// allocated to build it while still on that arm.
+    fn own_arm_value(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Option<&Type>,
+        pending_before: &[inkwell::llvm_sys::prelude::LLVMValueRef],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Some(ty) = ty.filter(|ty| value.get_type() == self.llvm_type(ty)) else {
+            return Ok(value);
+        };
+        let owned = if ty.is_plain_data() {
+            value
+        } else if matches!(self.pending_plan(value), Some(ReleasePlan::Deep)) {
+            self.take_owned_native_result(value);
+            value
+        } else {
+            self.clone_value(value, ty)?
+        };
+        for (local, ty, plan) in self.take_arm_local_owned_results(pending_before) {
+            self.emit_owned_native_release(local, &ty, &plan);
+        }
+        if !ty.is_plain_data() {
+            self.record_owned_native_result(owned, ty.clone());
+        }
+        Ok(owned)
     }
 
     /// A value an arm allocated but did not yield, such as the `Result` a `?`
@@ -4716,15 +4800,6 @@ impl<'ctx> Codegen<'ctx> {
             ThrownValue::Coded("TemporalError"),
             false,
         )
-    }
-
-    fn load_var_for_mutation(&self, expr: &Expr) -> Result<(PointerValue<'ctx>, Type), String> {
-        match expr.kind() {
-            ExprKind::Ident(name) => self
-                .load_var(name)
-                .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
-            _ => Err("internal: increment/decrement target must be a variable".to_string()),
-        }
     }
 
     fn numeric_one(&self, ty: BasicTypeEnum<'ctx>) -> BasicValueEnum<'ctx> {

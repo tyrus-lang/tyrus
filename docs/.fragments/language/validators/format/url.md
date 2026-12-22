@@ -13,7 +13,7 @@ const invalid: Example = { website: "not-a-url" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@url()` failed for `website`: value must be a valid URL
+error[E3165]: `@url()` failed for `website`: value must be a valid URL
 at /src/main.tyr:6:37
 const invalid: Example = { website: "not-a-url" };
                                     ^^^^^^^^^^^

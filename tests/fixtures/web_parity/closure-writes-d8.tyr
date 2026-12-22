@@ -1,0 +1,18 @@
+function main(): void {
+    let text = "t".repeat(5);
+    const add = (s: string): void => {
+        text += s;
+    };
+    add("a".repeat(5));
+    text = "lit";
+    add("b");
+    const other = "o".repeat(6);
+    text = other.copy();
+    add("c".repeat(4));
+    print(text, other);
+    const list = ["l".repeat(6)];
+    text = list[0];
+    add("d");
+    add("e");
+    print(text, list);
+}

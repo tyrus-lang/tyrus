@@ -90,6 +90,9 @@ impl super::Backend {
             })
             .or(cached_env_schema);
         let entry_point = is_entry_point_uri(uri);
+        let web_target = uri
+            .to_file_path()
+            .is_ok_and(|file| tyrus_core::project::is_web_module(&file));
         let db_backend = self.db_backend_for_uri(uri).await.ok();
         let (db_schema, db_schema_error) = match self.db_schema_for_uri(uri).await {
             Ok(snapshot) => (Some(snapshot), None),
@@ -138,6 +141,7 @@ impl super::Backend {
             db_schema: db_schema.as_deref(),
             db_schema_error: db_schema_error.as_deref(),
             db_backend: db_backend.as_ref(),
+            web_target,
             ..AnalyzeContext::default()
         };
         let mut analysis = if let Some((tokens, program)) = parsed.as_ref() {
@@ -195,7 +199,12 @@ impl super::Backend {
         let import_diagnostics = analysis
             .diagnostics
             .iter()
-            .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583" | "E3308"))
+            .filter(|diagnostic| {
+                matches!(
+                    diagnostic.code.as_str(),
+                    "E0432" | "E0583" | "E3308" | "E3323"
+                )
+            })
             .cloned()
             .collect::<Vec<_>>();
         register_implicit_db_error_fields(&imports.db_models, &mut imports.interfaces);
@@ -234,6 +243,7 @@ impl super::Backend {
                 db_schema: db_schema.as_deref(),
                 db_schema_error: db_schema_error.as_deref(),
                 db_backend: db_backend.as_ref(),
+                web_target,
                 ..imports.context()
             };
             let contextual_analysis_started = std::time::Instant::now();

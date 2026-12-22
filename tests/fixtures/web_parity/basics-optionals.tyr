@@ -1,0 +1,26 @@
+interface A {
+    name: string;
+    b?: B;
+}
+
+interface B {
+    v: i32;
+}
+
+function main(): void {
+    const a: A = { name: "x" };
+
+    const c: A = {
+        name: "y",
+        b: { v: 4 },
+    };
+
+    print(a.b?.v ?? -1, c.b?.v ?? -1);
+
+    if (c.b) {
+        print(c.b.v);
+    }
+
+    let o: i32?;
+    print(o ?? 3);
+}

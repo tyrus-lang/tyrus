@@ -23,14 +23,20 @@ use tyrus_core::span::Span;
 #[path = "throw_regions/throw_regions.rs"]
 pub(crate) mod throw_regions;
 
+#[path = "closure_ownership/closure_ownership.rs"]
+mod closure_ownership;
+#[path = "enum_ownership/enum_ownership.rs"]
+mod enum_ownership;
 #[path = "generic_specializations/generic_specializations.rs"]
 mod generic_specializations;
 #[path = "layout/layout.rs"]
 mod layout;
 #[path = "mut_ref_params/mut_ref_params.rs"]
 mod mut_ref_params;
+#[path = "shape_conversion/shape_conversion.rs"]
+mod shape_conversion;
 #[path = "value_ownership/value_ownership.rs"]
-mod value_ownership;
+pub(crate) mod value_ownership;
 
 #[path = "validation/validation.rs"]
 mod validation;
@@ -42,6 +48,8 @@ mod async_analysis;
 mod async_errors;
 #[path = "async_frame/async_frame.rs"]
 mod async_frame;
+#[path = "async_scope_exit/async_scope_exit.rs"]
+pub(crate) mod async_scope_exit;
 #[path = "async_segments/async_segments.rs"]
 mod async_segments;
 #[path = "async_shadowing/async_shadowing.rs"]
@@ -131,28 +139,28 @@ impl<'ctx> Codegen<'ctx> {
             vars: vec![HashMap::default()],
             resource_vars: vec![HashMap::default()],
             var_concrete_types: vec![HashMap::default()],
+            condition_settled_types: vec![HashMap::default()],
+            present_in_arm: std::cell::RefCell::new(Vec::new()),
             non_zero_vars: vec![HashSet::default()],
             narrowed_paths: vec![HashSet::default()],
-            owned_closure_vars: vec![HashSet::default()],
-            owned_closure_drop_fns: vec![HashMap::default()],
             owned_native_vars: vec![HashMap::default()],
             for_index_hint: None,
             pending_owned_native_results: Vec::new(),
             async_capture_param_count: 0,
             pending_owned_native_guard: Vec::new(),
+            lent_bindings: HashSet::default(),
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::default()],
             mutable_string_ownership: vec![HashMap::default()],
             string_array_ownership: vec![HashMap::default()],
-            pending_closure_drop_fn: None,
             capture_test_assertions: false,
             contained_arrays: tyrus_core::escape_analysis::ContainedArrays::default(),
             constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays::default(),
             checked_indexes: tyrus_core::bounds_check::CheckedIndexes::default(),
             confined_closures: tyrus_core::escape_analysis::ConfinedClosures::default(),
+            exit_narrowing: tyrus_core::exit_narrowing::ExitNarrowing::default(),
             borrowed_bindings: tyrus_core::borrowed_bindings::BorrowedBindings::default(),
             confined_closure_pending: false,
-            closure_env_on_stack: false,
             stack_array_pending: false,
             array_literal_on_stack: false,
             fns: HashMap::default(),
@@ -161,11 +169,8 @@ impl<'ctx> Codegen<'ctx> {
             user_validator_names: HashSet::default(),
             extension_methods: Vec::new(),
             behavior_targets: HashMap::default(),
-            fn_owned_returns: HashSet::default(),
             fn_db_async_returns: HashSet::default(),
-            for_of_iterable_cleanups: Vec::new(),
             interned_strings: std::cell::RefCell::new(HashMap::default()),
-            fn_conditionally_owned_returns: HashSet::default(),
             fn_throws: HashMap::default(),
             throwing_closures: HashSet::default(),
             throw_frames: Vec::new(),
@@ -290,10 +295,9 @@ impl<'ctx> Codegen<'ctx> {
         self.vars.push(HashMap::default());
         self.resource_vars.push(HashMap::default());
         self.var_concrete_types.push(HashMap::default());
+        self.condition_settled_types.push(HashMap::default());
         self.non_zero_vars.push(HashSet::default());
         self.narrowed_paths.push(HashSet::default());
-        self.owned_closure_vars.push(HashSet::default());
-        self.owned_closure_drop_fns.push(HashMap::default());
         self.owned_native_vars.push(HashMap::default());
         self.conditionally_owned_vars.push(HashMap::default());
         self.mutable_string_ownership.push(HashMap::default());
@@ -304,8 +308,6 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             self.emit_deferred_finalizers_in_current_scope(ScopeExitReason::Normal)
                 .expect("internal: validated deferred finalizer failed during code generation");
-            let _ =
-                self.emit_owned_closure_cleanups_in_scope(self.owned_closure_vars.len() - 1, None);
             self.emit_owned_native_cleanups_in_scope(self.owned_native_vars.len() - 1, None);
             self.emit_conditionally_owned_cleanups_in_scope(
                 self.conditionally_owned_vars.len() - 1,
@@ -326,10 +328,9 @@ impl<'ctx> Codegen<'ctx> {
         self.catch_error_subtypes
             .retain(|storage| storage.scope_depth <= depth);
         self.var_concrete_types.pop();
+        self.condition_settled_types.pop();
         self.non_zero_vars.pop();
         self.narrowed_paths.pop();
-        self.owned_closure_vars.pop();
-        self.owned_closure_drop_fns.pop();
         self.owned_native_vars.pop();
         self.conditionally_owned_vars.pop();
         self.mutable_string_ownership.pop();
@@ -358,102 +359,6 @@ impl<'ctx> Codegen<'ctx> {
             .rev()
             .find_map(|scope| scope.get(name).copied())
             .unwrap_or(false)
-    }
-
-    pub(super) fn mark_owned_closure(&mut self, name: &str) {
-        if let Some(scope) = self.owned_closure_vars.last_mut() {
-            scope.insert(name.to_string());
-        }
-        if let Some(drop) = self.pending_closure_drop_fn.take()
-            && let Some(scope) = self.owned_closure_drop_fns.last_mut()
-        {
-            scope.insert(name.to_string(), drop);
-        }
-    }
-
-    pub(super) fn mark_owned_dynamic_closure(&mut self, name: &str) {
-        if let Some(scope) = self.owned_closure_vars.last_mut() {
-            scope.insert(name.to_string());
-        }
-    }
-
-    pub(super) fn is_owned_closure_binding(&self, name: &str) -> bool {
-        self.owned_closure_vars
-            .iter()
-            .any(|scope| scope.contains(name))
-    }
-
-    pub(super) fn is_temporary_closure_argument(&self, argument: &Expr, param_type: &Type) -> bool {
-        matches!(
-            transparent_codegen_type(&self.resolve_type(param_type)),
-            Type::Function { .. }
-        ) && matches!(
-            argument.kind(),
-            ExprKind::ArrowFn { .. }
-                | ExprKind::FnCall { .. }
-                | ExprKind::MethodCall { .. }
-                | ExprKind::CallValue { .. }
-        )
-    }
-
-    fn closure_environment(&self, value: BasicValueEnum<'ctx>) -> PointerValue<'ctx> {
-        self.builder
-            .build_extract_value(value.into_struct_value(), 1, "closure.env")
-            .unwrap()
-            .into_pointer_value()
-    }
-
-    pub(super) fn emit_closure_release(
-        &mut self,
-        value: BasicValueEnum<'ctx>,
-    ) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let environment = self.closure_environment(value);
-        let release = self.declare_libc_fn("tyrus_closure_release", &[pointer.into()], None);
-        self.builder
-            .build_call(release, &[environment.into()], "")
-            .unwrap();
-        Ok(())
-    }
-
-    pub(super) fn emit_closure_retain(&mut self, value: BasicValueEnum<'ctx>) {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let environment = self.closure_environment(value);
-        let retain = self.declare_libc_fn("tyrus_closure_retain", &[pointer.into()], None);
-        self.builder
-            .build_call(retain, &[environment.into()], "")
-            .unwrap();
-    }
-
-    fn emit_owned_closure_cleanups_in_scope(
-        &mut self,
-        scope_index: usize,
-        exclude: Option<&str>,
-    ) -> Result<(), String> {
-        let mut names = self.owned_closure_vars[scope_index]
-            .iter()
-            .filter(|name| exclude != Some(name.as_str()))
-            .cloned()
-            .collect::<Vec<_>>();
-        names.sort();
-        for name in names {
-            let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
-                continue;
-            };
-            let value = self
-                .builder
-                .build_load(self.llvm_type(&ty), slot, "closure.cleanup")
-                .map_err(|error| error.to_string())?;
-            if let Some(drop) = self.owned_closure_drop_fns[scope_index].get(&name).copied() {
-                let environment = self.closure_environment(value);
-                self.builder
-                    .build_call(drop, &[environment.into()], "")
-                    .unwrap();
-            } else {
-                self.emit_closure_release(value)?;
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn emit_owned_value_cleanups(
@@ -488,9 +393,6 @@ impl<'ctx> Codegen<'ctx> {
         floor: usize,
         exclude: Option<&str>,
     ) -> Result<(), String> {
-        for scope_index in (floor..self.owned_closure_vars.len()).rev() {
-            self.emit_owned_closure_cleanups_in_scope(scope_index, exclude)?;
-        }
         for scope_index in (floor..self.owned_native_vars.len()).rev() {
             self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
         }
@@ -523,15 +425,10 @@ impl<'ctx> Codegen<'ctx> {
     /// anything, with the same floor.
     pub(crate) fn has_owned_value_cleanups_to_depth(&self, depth: usize) -> bool {
         let floor = depth.max(1);
-        self.owned_closure_vars
+        self.owned_native_vars
             .iter()
             .skip(floor)
             .any(|scope| !scope.is_empty())
-            || self
-                .owned_native_vars
-                .iter()
-                .skip(floor)
-                .any(|scope| !scope.is_empty())
             || self
                 .conditionally_owned_vars
                 .iter()
@@ -711,7 +608,13 @@ impl<'ctx> Codegen<'ctx> {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
-        if self.async_owned_value_supported(ty)
+        // The guard of a `tryLock()` nobody kept: its box is memory, and the
+        // guard inside it is the lock itself.
+        let unkept_guard = matches!(
+            transparent_codegen_type(ty),
+            Type::Optional(inner) if async_move_only_native_handle(&self.resolve_type(inner))
+        );
+        if (unkept_guard || self.async_owned_value_supported(ty))
             && let Some(function) = self
                 .builder
                 .get_insert_block()
@@ -749,7 +652,7 @@ impl<'ctx> Codegen<'ctx> {
             return;
         }
         if let Type::Array(element) = transparent_codegen_type(ty)
-            && !element.is_copy()
+            && !element.is_plain_data()
         {
             let slot = self
                 .entry_alloca(self.llvm_type(ty), "native.cleanup.owned.array")
@@ -790,7 +693,7 @@ impl<'ctx> Codegen<'ctx> {
                     .expect("releasing a native string result is always emittable");
                 return;
             }
-            Type::Array(element) if element.is_copy() => self
+            Type::Array(element) if element.is_plain_data() => self
                 .builder
                 .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
                 .unwrap()
@@ -833,6 +736,15 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("tyrus_websocket_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into()], "websocket.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Named(name) if counted_network_handle_release(name).is_some() => {
+                let symbol = counted_network_handle_release(name)
+                    .expect("the guard found the release of this handle");
+                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "network.handle.drop")
                     .unwrap();
                 return;
             }
@@ -1112,10 +1024,10 @@ impl<'ctx> Codegen<'ctx> {
         let mut names = self.conditionally_owned_vars[scope_index]
             .iter()
             .filter(|(name, _)| exclude != Some(name.as_str()))
-            .map(|(name, bit)| (name.clone(), *bit))
+            .map(|(name, flag)| (name.clone(), *flag))
             .collect::<Vec<_>>();
         names.sort_by(|left, right| left.0.cmp(&right.0));
-        for (name, bit) in names {
+        for (name, flag) in names {
             let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
                 continue;
             };
@@ -1130,7 +1042,9 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(self.llvm_type(&ty), slot, "conditional.owned.cleanup")
                 .unwrap();
-            self.emit_conditionally_owned_release(value, &ty, bit, function);
+            // Cleared first, so a scope entered again starts without a value.
+            let owned = self.take_ownership_flag(flag);
+            self.emit_conditionally_owned_release(value, &ty, owned, function);
         }
     }
 
@@ -1520,6 +1434,15 @@ impl<'ctx> Codegen<'ctx> {
         if !self.async_results.is_empty() && self.async_temporaries_tracked == 0 {
             return;
         }
+        // One value has one release. Whoever made it registered first, and
+        // knows whether what it holds is owned too.
+        if self
+            .pending_owned_native_results
+            .iter()
+            .any(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+        {
+            return;
+        }
         self.pending_owned_native_results.push((value, ty, plan));
     }
 
@@ -1597,10 +1520,15 @@ impl<'ctx> Codegen<'ctx> {
         // `async_temporaries_tracked` to start recording anything at all: the
         // frame freed the array at scope exit and the sweep freed it again at
         // the end of the very statement that declared it.
-        let (_, _, plan) = self.pending_owned_native_results.remove(index);
-        if self.async_results.is_empty()
-            && let Some(scope) = self.owned_native_vars.last_mut()
-        {
+        let (_, ty, plan) = self.pending_owned_native_results.remove(index);
+        if !self.async_results.is_empty() {
+            return;
+        }
+        if self.moves_without_copy(&ty) {
+            let owned = self.context.bool_type().const_int(1, false);
+            self.set_ownership_flag(self.conditionally_owned_vars.len() - 1, name, owned)
+                .expect("internal: an ownership flag needs an enclosing function");
+        } else if let Some(scope) = self.owned_native_vars.last_mut() {
             scope.insert(name.to_string(), plan);
         }
     }
@@ -1611,7 +1539,7 @@ impl<'ctx> Codegen<'ctx> {
         ty: Type,
         bit: IntValue<'ctx>,
     ) {
-        if !self.async_results.is_empty() {
+        if self.leaves_temporaries_unregistered() {
             return;
         }
         self.pending_conditionally_owned_results
@@ -1631,10 +1559,9 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         let (_, _, bit) = self.pending_conditionally_owned_results.remove(index);
-        if self.async_results.is_empty()
-            && let Some(scope) = self.conditionally_owned_vars.last_mut()
-        {
-            scope.insert(name.to_string(), bit);
+        if self.async_results.is_empty() {
+            self.set_ownership_flag(self.conditionally_owned_vars.len() - 1, name, bit)
+                .expect("internal: an ownership flag needs an enclosing function");
         }
     }
 
@@ -1709,7 +1636,13 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_native_vars[scope_index].remove(name);
         self.string_array_ownership[scope_index].remove(name);
         self.mutable_string_ownership[scope_index].remove(name);
-        self.conditionally_owned_vars[scope_index].remove(name);
+        // Only the path that gives the value away stops releasing it.
+        if let Some(flag) = self.conditionally_owned_vars[scope_index]
+            .get(name)
+            .copied()
+        {
+            self.take_ownership_flag(flag);
+        }
         let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
             return;
         };
@@ -1732,9 +1665,10 @@ impl<'ctx> Codegen<'ctx> {
         if !self.async_results.is_empty() {
             return;
         }
-        // These two keep their ownership in a slot read at run time, and the
+        // These keep their ownership in a slot read at run time, and the
         // assignment updates it there.
-        if self.mutable_string_ownership_slot(name).is_some()
+        if self.moves_without_copy(ty)
+            || self.mutable_string_ownership_slot(name).is_some()
             || self.string_array_ownership_slot(name).is_some()
         {
             return;
@@ -1770,30 +1704,40 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_native_vars[scope_index].get(name).cloned()
     }
 
+    /// Releases what a binding held under its ownership flag before `value`,
+    /// read from `source`, replaces it, and says who releases the new one.
     pub(super) fn prepare_conditionally_owned_assignment(
         &mut self,
         name: &str,
         slot: PointerValue<'ctx>,
         ty: &Type,
         value: BasicValueEnum<'ctx>,
-    ) {
+        source: &Expr,
+    ) -> Result<(), String> {
         if !self.async_results.is_empty() {
-            return;
+            return Ok(());
         }
-        let owns_new_value = self
+        let Some(scope_index) = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(name))
+        else {
+            return Ok(());
+        };
+        let owned = if self.moves_without_copy(ty) {
+            if matches!(source.kind(), ExprKind::Ident(source) if source == name) {
+                return Ok(());
+            }
+            self.take_moved_ownership(source, value)
+        } else if let Some(index) = self
             .pending_conditionally_owned_results
             .iter()
-            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref());
-        let Some(pending_index) = owns_new_value else {
-            return;
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+        {
+            self.pending_conditionally_owned_results.remove(index).2
+        } else {
+            return Ok(());
         };
-        let scope_index = (0..self.vars.len())
-            .rev()
-            .find(|index| self.vars[*index].contains_key(name));
-        let Some(scope_index) = scope_index else {
-            return;
-        };
-        if let Some(previous_bit) = self.conditionally_owned_vars[scope_index]
+        if let Some(flag) = self.conditionally_owned_vars[scope_index]
             .get(name)
             .copied()
             && let Some(function) = self
@@ -1805,28 +1749,39 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(self.llvm_type(ty), slot, "conditional.replace.previous")
                 .unwrap();
-            self.emit_conditionally_owned_release(previous, ty, previous_bit, function);
+            let previous_owned = self.take_ownership_flag(flag);
+            self.emit_conditionally_owned_release(previous, ty, previous_owned, function);
         }
-        let (_, _, bit) = self
-            .pending_conditionally_owned_results
-            .remove(pending_index);
-        self.conditionally_owned_vars[scope_index].insert(name.to_string(), bit);
+        self.set_ownership_flag(scope_index, name, owned)
     }
 
-    pub(super) fn discard_owned_native_result(&mut self) {
+    /// Takes what the current statement left pending, owned and conditionally
+    /// owned, out of the pending lists.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn take_statement_results(
+        &mut self,
+    ) -> (
+        Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+        Vec<(BasicValueEnum<'ctx>, Type, IntValue<'ctx>)>,
+    ) {
         let guard = self
             .pending_owned_native_guard
             .last()
             .map_or(0, |(_, guard)| *guard);
         let guard = guard.min(self.pending_owned_native_results.len());
         let pending = self.pending_owned_native_results.split_off(guard);
-        for (value, ty, plan) in pending {
-            self.emit_owned_native_release(value, &ty, &plan);
-        }
         let conditional_guard = guard.min(self.pending_conditionally_owned_results.len());
         let conditional = self
             .pending_conditionally_owned_results
             .split_off(conditional_guard);
+        (pending, conditional)
+    }
+
+    pub(super) fn discard_owned_native_result(&mut self) {
+        let (pending, conditional) = self.take_statement_results();
+        for (value, ty, plan) in pending {
+            self.emit_owned_native_release(value, &ty, &plan);
+        }
         for (value, ty, bit) in conditional {
             let Some(function) = self
                 .builder
@@ -1836,12 +1791,6 @@ impl<'ctx> Codegen<'ctx> {
                 continue;
             };
             self.emit_conditionally_owned_release(value, &ty, bit, function);
-        }
-    }
-
-    pub(super) fn emit_for_of_iterable_cleanups(&mut self) {
-        for (value, ty, plan) in self.for_of_iterable_cleanups.clone().into_iter().rev() {
-            self.emit_owned_native_release(value, &ty, &plan);
         }
     }
 
@@ -1914,6 +1863,19 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
+    /// The bindings of the module that no local hides. They live as long as the
+    /// program does, so a closure reads them where they are, as a function does.
+    pub(super) fn module_vars(&self) -> HashMap<String, (PointerValue<'ctx>, Type)> {
+        self.vars
+            .iter()
+            .flat_map(|scope| scope.keys())
+            .filter_map(|name| {
+                let binding = self.load_var(name)?;
+                binding.0.is_const().then(|| (name.clone(), binding))
+            })
+            .collect()
+    }
+
     pub(super) fn numeric_to_string_allocates(
         &self,
         object: &Expr,
@@ -1944,6 +1906,24 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {
+        let closure = match expression.kind() {
+            ExprKind::CallValue { callee, .. } => self.expr_type_hint(callee),
+            ExprKind::FnCall { callee, .. } if !self.fn_signatures.contains_key(callee) => {
+                self.load_var(callee).map(|(_, ty)| ty)
+            }
+            ExprKind::MethodCall { object, method, .. } => {
+                if let Some((_, ret)) = self.method_field_signature(object, method) {
+                    return self.async_owned_value_supported(&ret);
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some((_, ret)) =
+            closure.and_then(|ty| crate::expressions::callable_signature(&self.resolve_type(&ty)))
+        {
+            return self.async_owned_value_supported(&ret);
+        }
         let ExprKind::FnCall {
             callee,
             type_args,
@@ -2030,6 +2010,39 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    /// Records the variant a value just stored in a union has. A union whose
+    /// variants disagree on whether a field may be absent keeps its whole type,
+    /// because that is the type the checker gives to its fields.
+    pub(super) fn store_assigned_variant(&mut self, name: &str, variants: &[Type], concrete: Type) {
+        let union = Type::Union(variants.to_vec());
+        let differs = self.object_field_names(&concrete).iter().any(|field| {
+            matches!(self.field_type_on(&union, field), Some(Type::Optional(_)))
+                && !matches!(
+                    self.field_type_on(&concrete, field),
+                    Some(Type::Optional(_))
+                )
+        });
+        if differs {
+            self.clear_concrete_type(name);
+        } else {
+            self.store_concrete_type(name, concrete);
+        }
+    }
+
+    fn object_field_names(&self, ty: &Type) -> Vec<String> {
+        let resolved = self.resolve_type(ty);
+        let names = |fields: &[Field]| fields.iter().map(|field| field.name.clone()).collect();
+        match transparent_codegen_type(&resolved) {
+            Type::Named(name) => self
+                .interfaces
+                .get(name)
+                .map(|fields| names(fields))
+                .unwrap_or_default(),
+            Type::Object(fields) => names(fields),
+            _ => Vec::new(),
+        }
+    }
+
     pub(super) fn store_concrete_type(&mut self, name: &str, concrete: Type) {
         if let Some(scope) = self.var_concrete_types.last_mut() {
             scope.insert(name.to_string(), concrete);
@@ -2037,6 +2050,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn load_concrete_type(&self, name: &str) -> Option<Type> {
+        if let Some((_, ty)) = self
+            .present_in_arm
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(present, _)| present == name)
+        {
+            return Some(ty.clone());
+        }
         for scope in self.var_concrete_types.iter().rev() {
             if let Some(ty) = scope.get(name) {
                 return Some(ty.clone());
@@ -2054,11 +2076,48 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Forgets what an assignment of a value that may be of any of the types
+    /// `assigned` to `name` makes untrue. `None` is an optional value or a
+    /// whole `Result`, which nothing known about the binding describes.
+    pub(super) fn keep_concrete_types_holding(&mut self, name: &str, assigned: Option<&Type>) {
+        let holds = |known: &Type| {
+            let known = match transparent_codegen_type(known) {
+                Type::Union(variants) => variants.as_slice(),
+                known => std::slice::from_ref(known),
+            };
+            let assigned = match assigned.map(transparent_codegen_type) {
+                Some(Type::Union(variants)) => variants.as_slice(),
+                Some(assigned) => std::slice::from_ref(assigned),
+                None => return false,
+            };
+            assigned.iter().all(|ty| known.contains(ty))
+        };
+        for scope in self
+            .var_concrete_types
+            .iter_mut()
+            .chain(&mut self.condition_settled_types)
+        {
+            if scope.get(name).is_some_and(|known| !holds(known)) {
+                scope.remove(name);
+            }
+        }
+    }
+
     /// A loop may come back to its start after its body assigned a union, so
-    /// nothing known before the loop holds inside it.
+    /// only what conditions settled before the loop holds inside it: the
+    /// checker refuses an assignment there that would change it.
     pub(super) fn clear_concrete_types_assigned_in(&mut self, body: &[Stmt]) {
         for (name, _) in tyrus_core::escape_analysis::closure_assigned_captures(&[], body) {
-            self.clear_concrete_type(&name);
+            for (concrete, settled) in self
+                .var_concrete_types
+                .iter_mut()
+                .zip(&self.condition_settled_types)
+            {
+                match settled.get(&name) {
+                    Some(ty) => concrete.insert(name.clone(), ty.clone()),
+                    None => concrete.remove(&name),
+                };
+            }
         }
     }
 
@@ -2195,55 +2254,9 @@ impl<'ctx> Codegen<'ctx> {
             else_expr,
         } = expr.kind()
         {
-            let function = self
-                .builder
-                .get_insert_block()
-                .and_then(inkwell::basic_block::BasicBlock::get_parent)
-                .ok_or("internal: union ternary outside function")?;
-            let condition = self.emit_condition_value(cond)?;
-            let then_block = self
-                .context
-                .append_basic_block(function, "union.ternary.then");
-            let else_block = self
-                .context
-                .append_basic_block(function, "union.ternary.else");
-            let merge = self
-                .context
-                .append_basic_block(function, "union.ternary.merge");
-            self.builder
-                .build_conditional_branch(condition, then_block, else_block)
-                .map_err(|error| error.to_string())?;
-
-            self.builder.position_at_end(then_block);
-            let (then_value, _) = self.build_union_value(variants, then_expr, name)?;
-            let then_from = self
-                .builder
-                .get_insert_block()
-                .ok_or("internal: union ternary then-branch left no block")?;
-            self.builder
-                .build_unconditional_branch(merge)
-                .map_err(|error| error.to_string())?;
-
-            self.builder.position_at_end(else_block);
-            let (else_value, _) = self.build_union_value(variants, else_expr, name)?;
-            let else_from = self
-                .builder
-                .get_insert_block()
-                .ok_or("internal: union ternary else-branch left no block")?;
-            self.builder
-                .build_unconditional_branch(merge)
-                .map_err(|error| error.to_string())?;
-
-            self.builder.position_at_end(merge);
-            let phi = self
-                .builder
-                .build_phi(self.union_llvm_type(variants), name)
-                .map_err(|error| error.to_string())?;
-            phi.add_incoming(&[
-                (&then_value as &dyn inkwell::values::BasicValue, then_from),
-                (&else_value as &dyn inkwell::values::BasicValue, else_from),
-            ]);
-            return Ok((phi.as_basic_value(), Type::Union(variants.to_vec())));
+            let union = Type::Union(variants.to_vec());
+            let value = self.emit_ternary(cond, then_expr, else_expr, Some(&union))?;
+            return Ok((value, union));
         }
         if self
             .expr_type_hint(expr)
@@ -2341,7 +2354,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn union_payload_slot(
+    pub(crate) fn union_payload_slot(
         &self,
         variants: &[Type],
         union_ptr: PointerValue<'ctx>,
@@ -2395,6 +2408,9 @@ impl<'ctx> Codegen<'ctx> {
             .get_insert_block()
             .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: union field access outside a function")?;
+        let common = self
+            .field_type_on(&Type::Union(variants.to_vec()), field)
+            .unwrap_or(Type::Unknown);
         let tag = self.load_union_tag(variants, union_ptr)?;
         let merge = self
             .context
@@ -2442,6 +2458,28 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_extract_value(payload, index, field)
                 .map_err(|error| error.to_string())?;
+            let value = match self.field_type_on(&resolved, field) {
+                // The variant always has the field, another one may not. The
+                // object still owns the value, so the place it is read from
+                // lives as long as the read.
+                Some(ty)
+                    if matches!(&common, Type::Optional(inner)
+                        if **inner == self.resolve_type(&ty)) =>
+                {
+                    let present = self.entry_alloca(self.llvm_type(&ty), "union.field.present")?;
+                    self.builder
+                        .build_store(present, value)
+                        .map_err(|error| error.to_string())?;
+                    present.into()
+                }
+                Some(ty) if ty != common => match self.payload_free_union_underlying(&ty) {
+                    Some((literals, _)) => {
+                        self.emit_union_underlying_value(value, &literals, field)?
+                    }
+                    None => value,
+                },
+                _ => value,
+            };
             let end = self
                 .builder
                 .get_insert_block()
@@ -2640,15 +2678,15 @@ impl<'ctx> Codegen<'ctx> {
         }
         let targets = source_variants
             .iter()
-            .map(|variant| {
-                Self::union_retag_target(variant, target_variants).ok_or_else(|| {
-                    format!(
-                        "internal: union variant `{variant}` has no counterpart in `{}`",
-                        Type::Union(target_variants.to_vec())
-                    )
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|variant| Self::union_retag_target(variant, target_variants))
+            .collect::<Vec<_>>();
+        if targets.iter().all(Option::is_none) {
+            return Err(format!(
+                "internal: no variant of `{}` has a counterpart in `{}`",
+                Type::Union(source_variants.to_vec()),
+                Type::Union(target_variants.to_vec())
+            ));
+        }
         let function = self
             .builder
             .get_insert_block()
@@ -2689,6 +2727,13 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| format!("union retag switch: {error}"))?;
         for ((variant, target_index), block) in source_variants.iter().zip(targets).zip(blocks) {
             self.builder.position_at_end(block);
+            // A condition already ruled this variant out.
+            let Some(target_index) = target_index else {
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|error| format!("union retag branch: {error}"))?;
+                continue;
+            };
             let payload = self.load_union_payload(
                 source_variants,
                 source_slot,
@@ -3646,34 +3691,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.fn_throws.insert(name.clone(), throws.clone());
             }
         }
-        for item in &program.items {
-            if let Item::FnDecl {
-                name, params, body, ..
-            } = item
-            {
-                match returns_owned_container_analysis(
-                    params,
-                    body,
-                    &self.fn_owned_returns,
-                    &self.fn_conditionally_owned_returns,
-                ) {
-                    Some(bits)
-                        if !bits.is_empty()
-                            && bits.iter().all(|b| *b == ReturnOwnership::Owned) =>
-                    {
-                        self.fn_owned_returns.insert(name.clone());
-                    }
-                    Some(bits)
-                        if bits.iter().any(|b| {
-                            matches!(b, ReturnOwnership::Owned | ReturnOwnership::Forwarded)
-                        }) =>
-                    {
-                        self.fn_conditionally_owned_returns.insert(name.clone());
-                    }
-                    _ => {}
-                }
-            }
-        }
         self.fn_db_async_returns = db_async_returning_functions(&program.items);
         validate_async_codegen_support(program)?;
         let mut generic_defs = tyrus_core::type_resolve::GenericDefs::collect(program);
@@ -4128,11 +4145,7 @@ impl<'ctx> Codegen<'ctx> {
         let codegen_types: Vec<_> = params
             .iter()
             .map(|param| {
-                let ty = if param.optional && param.default_value.is_none() && !param.rest {
-                    Type::Optional(Box::new(param.ty.clone()))
-                } else {
-                    param.ty.clone()
-                };
+                let ty = param.received_type();
                 self.resolve_type(&ty)
             })
             .collect();
@@ -4168,6 +4181,21 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn emit_item(&mut self, item: &Item) -> Result<(), String> {
+        // Learned one item at a time: two modules may have the same spans.
+        let outer = std::mem::take(&mut self.exit_narrowing);
+        match item {
+            Item::FnDecl { params, body, .. } => self.exit_narrowing.learn(params, body),
+            Item::Stmt(statement) => self
+                .exit_narrowing
+                .learn(&[], std::slice::from_ref(statement)),
+            _ => {}
+        }
+        let emitted = self.emit_item_kind(item);
+        self.exit_narrowing = outer;
+        emitted
+    }
+
+    fn emit_item_kind(&mut self, item: &Item) -> Result<(), String> {
         match item {
             Item::InterfaceDecl { .. } => Ok(()),
             Item::BehaviorInterfaceDecl { name, methods, .. } => {
@@ -4646,6 +4674,7 @@ impl<'ctx> Codegen<'ctx> {
                                         block: target,
                                         finally_depth,
                                         validation_depth: self.validation_cleanup_scopes.len(),
+                                        error_cleanup_depth: self.async_error_cleanups.len(),
                                         scope_depth: self.owned_native_vars.len(),
                                         value_slot: None,
                                     }
@@ -4700,6 +4729,7 @@ impl<'ctx> Codegen<'ctx> {
                             body: finally_body.clone(),
                             catches_throw: true,
                             loop_depth: self.loop_stack.len() + recursive_loop_depth,
+                            scope_depth: self.owned_native_vars.len(),
                         });
                     }
                     self.push_scope();
@@ -4743,6 +4773,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.builder.position_at_end(loop_body);
                     self.push_scope();
+                    self.apply_condition_narrowing(condition, true);
                     self.emit_recursive_control_statements(
                         before,
                         outer_index,
@@ -4825,6 +4856,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.builder.position_at_end(loop_body);
                     self.push_scope();
+                    self.apply_condition_narrowing(condition, true);
                     self.emit_recursive_control_statements(
                         before,
                         outer_index,
@@ -5479,7 +5511,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.transfer_owned_native_result(name, emitted);
             if matches!(value.kind(), ExprKind::ArrayLit(_))
-                && matches!(transparent_codegen_type(&resolved_ty), Type::Array(element) if element.is_copy())
+                && matches!(transparent_codegen_type(&resolved_ty), Type::Array(element) if element.is_plain_data())
             {
                 self.mark_owned_synchronous_value(name);
             }
@@ -5703,146 +5735,6 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
     fields
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReturnOwnership {
-    Owned,
-    Borrowed,
-    Forwarded,
-}
-
-fn returns_owned_container_analysis(
-    params: &[Param],
-    body: &[Stmt],
-    owned_returning_fns: &HashSet<String>,
-    conditionally_owned_returning_fns: &HashSet<String>,
-) -> Option<Vec<ReturnOwnership>> {
-    fn allocates(expr: &Expr, owned_returning_fns: &HashSet<String>) -> bool {
-        matches!(
-            expr.kind(),
-            ExprKind::NewMap { .. } | ExprKind::NewSet { .. }
-        ) || matches!(expr.kind(), ExprKind::FnCall { callee, .. } if owned_returning_fns.contains(callee))
-            || matches!(expr.kind(), ExprKind::FnCall { callee, .. } if tyrus_core::algorithm::is_collection_constructor_target(callee))
-    }
-
-    fn forwards_conditional(
-        expr: &Expr,
-        conditionally_owned_returning_fns: &HashSet<String>,
-    ) -> bool {
-        matches!(expr.kind(), ExprKind::FnCall { callee, .. } if conditionally_owned_returning_fns.contains(callee))
-    }
-
-    fn shadows_param(params: &[Param], name: &str) -> bool {
-        params
-            .iter()
-            .any(|param| matches!(&param.pattern, ParamPattern::Name(p) if p == name))
-    }
-
-    fn walk<'a>(
-        body: &'a [Stmt],
-        params: &[Param],
-        owned_returning_fns: &HashSet<String>,
-        conditionally_owned_returning_fns: &HashSet<String>,
-        mut owned: HashSet<&'a str>,
-        mut forwarded: HashSet<&'a str>,
-        bits: &mut Vec<ReturnOwnership>,
-    ) -> bool {
-        for stmt in body {
-            match stmt.kind() {
-                StmtKind::Return(expr) => bits.push(match expr {
-                    Some(expr) => match expr.kind() {
-                        ExprKind::Ident(name) if owned.contains(name.as_str()) => {
-                            ReturnOwnership::Owned
-                        }
-                        ExprKind::Ident(name) if forwarded.contains(name.as_str()) => {
-                            ReturnOwnership::Forwarded
-                        }
-                        ExprKind::Ident(_) => ReturnOwnership::Borrowed,
-                        _ if forwards_conditional(expr, conditionally_owned_returning_fns) => {
-                            ReturnOwnership::Forwarded
-                        }
-                        _ if allocates(expr, owned_returning_fns) => ReturnOwnership::Owned,
-                        _ => ReturnOwnership::Borrowed,
-                    },
-                    None => ReturnOwnership::Borrowed,
-                }),
-                StmtKind::VarDecl {
-                    mutable: false,
-                    name,
-                    value: Some(value),
-                    ..
-                } => {
-                    if allocates(value, owned_returning_fns) && !shadows_param(params, name) {
-                        owned.insert(name.as_str());
-                        forwarded.remove(name.as_str());
-                    } else if forwards_conditional(value, conditionally_owned_returning_fns)
-                        && !shadows_param(params, name)
-                    {
-                        forwarded.insert(name.as_str());
-                        owned.remove(name.as_str());
-                    } else {
-                        owned.remove(name.as_str());
-                        forwarded.remove(name.as_str());
-                    }
-                }
-                StmtKind::VarDecl { .. }
-                | StmtKind::Assign { .. }
-                | StmtKind::IndexAssign { .. }
-                | StmtKind::FieldAssign { .. }
-                | StmtKind::ArrayDestructure { .. }
-                | StmtKind::ObjectDestructure { .. } => {}
-                StmtKind::Expr(expr) => match expr.kind() {
-                    ExprKind::MethodCall { .. } | ExprKind::FnCall { .. } => {}
-                    ExprKind::If {
-                        then_block,
-                        else_block,
-                        ..
-                    } => {
-                        if !walk(
-                            then_block,
-                            params,
-                            owned_returning_fns,
-                            conditionally_owned_returning_fns,
-                            owned.clone(),
-                            forwarded.clone(),
-                            bits,
-                        ) {
-                            return false;
-                        }
-                        if let Some(else_block) = else_block
-                            && !walk(
-                                else_block,
-                                params,
-                                owned_returning_fns,
-                                conditionally_owned_returning_fns,
-                                owned.clone(),
-                                forwarded.clone(),
-                                bits,
-                            )
-                        {
-                            return false;
-                        }
-                    }
-                    _ => return false,
-                },
-                _ => return false,
-            }
-        }
-        true
-    }
-
-    let mut bits = Vec::new();
-    walk(
-        body,
-        params,
-        owned_returning_fns,
-        conditionally_owned_returning_fns,
-        HashSet::default(),
-        HashSet::default(),
-        &mut bits,
-    )
-    .then_some(bits)
-}
-
 fn db_async_returning_functions(items: &[Item]) -> HashSet<String> {
     fn collect_returns<'a>(statements: &'a [Stmt], returns: &mut Vec<&'a Expr>) {
         for statement in statements {
@@ -5994,7 +5886,7 @@ pub(crate) fn join_handle_payload(ty: &Type) -> Option<&Type> {
     }
 }
 
-fn simple_async_statement_expression(statement: &Stmt) -> Option<&Expr> {
+pub(crate) fn simple_async_statement_expression(statement: &Stmt) -> Option<&Expr> {
     match statement.kind() {
         StmtKind::VarDecl { value, .. } => value.as_ref(),
         StmtKind::Assign { value, .. }
@@ -7546,15 +7438,31 @@ fn async_http_reply_handle(ty: &Type) -> bool {
     )
 }
 
+fn counted_network_handle_release(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "HttpClientResponse" => "tyrus_http_client_response_free",
+        "HttpClientStreamResponse" => "tyrus_http_client_stream_response_free",
+        "TcpStream" => "tyrus_net_tcp_stream_free",
+        "TcpListener" => "tyrus_net_tcp_listener_free",
+        "UdpSocket" => "tyrus_net_udp_socket_free",
+        _ => return None,
+    })
+}
+
 fn async_optional_copy(ty: &Type) -> bool {
-    matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_copy())
+    matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_plain_data())
 }
 
 pub(super) fn async_move_only_native_handle(ty: &Type) -> bool {
     match transparent_codegen_type(ty) {
+        ty if tyrus_core::native_handles::is_single_owner_collection(ty) => true,
         Type::Named(name) => {
             tyrus_core::native_handles::is_opaque_handle_name(name)
-                && !matches!(name.as_str(), "HttpServer" | "Semaphore" | "WebSocket")
+                && !matches!(
+                    name.as_str(),
+                    "ChildProcess" | "HttpServer" | "Semaphore" | "WebSocket"
+                )
+                && counted_network_handle_release(name).is_none()
         }
         Type::Apply { name, args } => {
             matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
@@ -7578,7 +7486,7 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
         transparent_codegen_type(ty),
         Type::Apply { name, args }
             if matches!(name.as_str(), "ReadableStream" | "WritableStream") && args.len() == 1
-    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess" | "WebSocket"))
+    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess" | "WebSocket") || counted_network_handle_release(name).is_some())
 }
 
 fn async_frame_ownable_shape(ty: &Type) -> bool {
@@ -7590,11 +7498,13 @@ fn async_frame_ownable_shape(ty: &Type) -> bool {
             | Type::Result { .. }
             | Type::Union(_)
             | Type::Tuple(_)
-    )
+            | Type::Optional(_)
+            | Type::Function { .. }
+    ) || async_promise_handle(ty)
 }
 
 fn async_copy_array(ty: &Type) -> bool {
-    matches!(transparent_codegen_type(ty), Type::Array(element) if element.is_copy())
+    matches!(transparent_codegen_type(ty), Type::Array(element) if element.is_plain_data())
 }
 
 fn async_string_array(ty: &Type) -> bool {

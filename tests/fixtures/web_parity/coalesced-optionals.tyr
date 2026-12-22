@@ -1,0 +1,62 @@
+// `a ?? b` keeps the absence when `b` may be absent too.
+interface Item {
+    name: string;
+    tags: string[];
+}
+
+interface Names {
+    nick?: string;
+    full?: string;
+    age?: i32;
+    years?: i32;
+}
+
+const find = (step: i32): Item? => {
+    if (step > 0) {
+        return { name: `item ${step}`, tags: [`tag ${step}`] };
+    }
+
+    return;
+};
+
+const label = (names: Names): string => names.nick ?? names.full ?? "nobody";
+
+const later = async (step: i32): Promise<string?> => {
+    if (step > 0) {
+        return `later ${step}`;
+    }
+
+    return;
+};
+
+async function main(): Promise<void> {
+    for (let step = 0; step < 3; step++) {
+        const found = find(step - 1) ?? find(step);
+        let words = [`word ${step}`];
+        const word = words.at(4) ?? words.pop();
+        let pairs: Map<string, string> = { };
+
+        print(found?.name ?? "-", found?.tags?.length ?? 0, word ?? "empty");
+        pairs.set("k", `value ${step}`);
+
+        let kept: string? = pairs.get("k") ?? pairs.get("q");
+
+        kept = kept ?? pairs.get("k");
+        print(pairs.get("q") ?? pairs.get("k") ?? "none", kept ?? "lost");
+
+        const nothing = pairs.get("q") ?? words.at(0);
+
+        if (!nothing) {
+            print("absent");
+        }
+    }
+
+    print(label({ nick: "ada" }), label({ full: `full ${1}` }), label({}));
+
+    const names: Names = { years: 7 };
+    const age: i32? = names.age ?? names.years;
+    const first = await later(0);
+    const second = await later(2);
+
+    print(age ?? -1, first ?? second ?? "never");
+}

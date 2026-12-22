@@ -1,0 +1,34 @@
+enum E {
+    A(string),
+    B,
+}
+
+function main(): void {
+    const l = [
+        E.A("a".repeat(5)),
+        E.B,
+    ];
+
+    const r = l.map((e) => {
+        match (e) {
+            E.A(t) => {
+                return t;
+            }
+            E.B => {
+                return "b";
+            }
+        }
+    });
+    print(r);
+    const i = l.findIndex((e) => {
+        match (e) {
+            E.A(t) => {
+                return false;
+            }
+            E.B => {
+                return true;
+            }
+        }
+    });
+    print(i);
+}

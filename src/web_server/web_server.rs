@@ -243,20 +243,20 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     };
 
     if method == "POST" {
-        if target_file.is_file() {
-            if let Ok(content) = fs::read(&target_file) {
-                let mime = guess_mime_type(&target_file);
-                send_response(&mut stream, 200, "OK", mime, &content, true);
-                return;
-            }
+        if target_file.is_file()
+            && let Ok(content) = fs::read(&target_file)
+        {
+            let mime = guess_mime_type(&target_file);
+            send_response(&mut stream, 200, "OK", mime, &content, true);
+            return;
         }
         let public_fallback = root.join("public").join(sanitized);
-        if public_fallback.is_file() {
-            if let Ok(content) = fs::read(&public_fallback) {
-                let mime = guess_mime_type(&public_fallback);
-                send_response(&mut stream, 200, "OK", mime, &content, true);
-                return;
-            }
+        if public_fallback.is_file()
+            && let Ok(content) = fs::read(&public_fallback)
+        {
+            let mime = guess_mime_type(&public_fallback);
+            send_response(&mut stream, 200, "OK", mime, &content, true);
+            return;
         }
         send_response(
             &mut stream,
@@ -269,45 +269,45 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
         return;
     }
 
-    if target_file.is_file() {
-        if let Ok(content) = fs::read(&target_file) {
-            let mime = guess_mime_type(&target_file);
-            send_file_response(&mut stream, mime, content, !is_head);
-            return;
-        }
+    if target_file.is_file()
+        && let Ok(content) = fs::read(&target_file)
+    {
+        let mime = guess_mime_type(&target_file);
+        send_file_response(&mut stream, mime, content, !is_head);
+        return;
     }
 
     let public_fallback = root.join("public").join(sanitized);
-    if public_fallback.is_file() {
-        if let Ok(content) = fs::read(&public_fallback) {
-            let mime = guess_mime_type(&public_fallback);
-            send_file_response(&mut stream, mime, content, !is_head);
-            return;
-        }
+    if public_fallback.is_file()
+        && let Ok(content) = fs::read(&public_fallback)
+    {
+        let mime = guess_mime_type(&public_fallback);
+        send_file_response(&mut stream, mime, content, !is_head);
+        return;
     }
 
-    if let Some(candidate) = resolve_dev_artifact(root, sanitized) {
-        if let Ok(content) = fs::read(&candidate) {
-            let mime = guess_mime_type(&candidate);
-            send_file_response(&mut stream, mime, content, !is_head);
-            return;
-        }
+    if let Some(candidate) = resolve_dev_artifact(root, sanitized)
+        && let Ok(content) = fs::read(&candidate)
+    {
+        let mime = guess_mime_type(&candidate);
+        send_file_response(&mut stream, mime, content, !is_head);
+        return;
     }
 
     if target_file.is_dir() {
         let index = target_file.join("index.html");
-        if index.is_file() {
-            if let Ok(content) = fs::read(&index) {
-                send_response(
-                    &mut stream,
-                    200,
-                    "OK",
-                    "text/html; charset=utf-8",
-                    &content,
-                    !is_head,
-                );
-                return;
-            }
+        if index.is_file()
+            && let Ok(content) = fs::read(&index)
+        {
+            send_response(
+                &mut stream,
+                200,
+                "OK",
+                "text/html; charset=utf-8",
+                &content,
+                !is_head,
+            );
+            return;
         }
     }
 
@@ -536,6 +536,76 @@ const DEV_RELOAD_SCRIPT: &str = r#"(() => {
 })();"#;
 
 const DEV_INSPECTOR_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Tyrus Reactive Inspector</title></head><body><script src=\"/__tyrus/devtools.js\"></script></body></html>";
+
+fn send_response(
+    stream: &mut TcpStream,
+    status_code: u16,
+    status_text: &str,
+    content_type: &str,
+    body: &[u8],
+    send_body: bool,
+) {
+    let header = format!(
+        "HTTP/1.1 {status_code} {status_text}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Cache-Control: no-cache\r\n\
+         \r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    if send_body {
+        let _ = stream.write_all(body);
+    }
+    let _ = stream.flush();
+}
+
+fn guess_mime_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|s| s.to_str()).unwrap_or("") {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let mut bytes = Vec::with_capacity(input.len());
+    let mut chars = input.bytes();
+    while let Some(b) = chars.next() {
+        if b == b'%' {
+            let h1 = chars.next();
+            let h2 = chars.next();
+            if let (Some(c1), Some(c2)) = (h1, h2) {
+                if let Ok(hex_str) = std::str::from_utf8(&[c1, c2])
+                    && let Ok(decoded) = u8::from_str_radix(hex_str, 16)
+                {
+                    bytes.push(decoded);
+                    continue;
+                }
+                bytes.push(b'%');
+                bytes.push(c1);
+                bytes.push(c2);
+            } else {
+                bytes.push(b'%');
+            }
+        } else {
+            bytes.push(b);
+        }
+    }
+    String::from_utf8_lossy(&bytes).to_string()
+}
 
 #[cfg(test)]
 mod tests {
@@ -879,74 +949,4 @@ global.fetch = async () => { requests += 1; return { ok: true, json: async () =>
             String::from_utf8_lossy(&output.stderr)
         );
     }
-}
-
-fn send_response(
-    stream: &mut TcpStream,
-    status_code: u16,
-    status_text: &str,
-    content_type: &str,
-    body: &[u8],
-    send_body: bool,
-) {
-    let header = format!(
-        "HTTP/1.1 {status_code} {status_text}\r\n\
-         Content-Type: {content_type}\r\n\
-         Content-Length: {}\r\n\
-         Connection: close\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Cache-Control: no-cache\r\n\
-         \r\n",
-        body.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    if send_body {
-        let _ = stream.write_all(body);
-    }
-    let _ = stream.flush();
-}
-
-fn guess_mime_type(path: &Path) -> &'static str {
-    match path.extension().and_then(|s| s.to_str()).unwrap_or("") {
-        "html" | "htm" => "text/html; charset=utf-8",
-        "js" | "mjs" => "application/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" | "map" => "application/json; charset=utf-8",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "ico" => "image/x-icon",
-        "wasm" => "application/wasm",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-fn percent_decode(input: &str) -> String {
-    let mut bytes = Vec::with_capacity(input.len());
-    let mut chars = input.bytes();
-    while let Some(b) = chars.next() {
-        if b == b'%' {
-            let h1 = chars.next();
-            let h2 = chars.next();
-            if let (Some(c1), Some(c2)) = (h1, h2) {
-                if let Ok(hex_str) = std::str::from_utf8(&[c1, c2]) {
-                    if let Ok(decoded) = u8::from_str_radix(hex_str, 16) {
-                        bytes.push(decoded);
-                        continue;
-                    }
-                }
-                bytes.push(b'%');
-                bytes.push(c1);
-                bytes.push(c2);
-            } else {
-                bytes.push(b'%');
-            }
-        } else {
-            bytes.push(b);
-        }
-    }
-    String::from_utf8_lossy(&bytes).to_string()
 }

@@ -1,0 +1,4 @@
+// The text made for a `decimal`, a regex or a union is released after use.
+function t(u: i32 | string | decimal): string { return `v${u}`; }
+function f(u: f64 | boolean | string): string { return `v${u}`; }
+function main(): void { print(t(123456789)); print(f(1234567.125), f(true)); print(t("s".repeat(30))); const d: decimal = 1.5; print(t(d)); const u: i64 | string = 123456789; print(`${u}`); const s = "q".repeat(20); const w: i32 | string = s; print(`${w}`, `${w}!`); }

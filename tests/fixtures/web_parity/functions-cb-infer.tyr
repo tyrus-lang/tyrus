@@ -1,0 +1,9 @@
+const apply = <T>(v: T, f: (T) => T): T => {
+    return f(v);
+};
+
+function main(): void {
+    print(apply(4, (q) => {
+        return q * 2;
+    }));
+}

@@ -1,0 +1,6 @@
+function main(): void {
+    const add = (a: i32, b: i32 = 5): i32 => {
+        return a + b;
+    };
+    print(add(1), add(1, 2));
+}

@@ -17,7 +17,7 @@ const main = (): void => {
 ```text
 error[E0308]: type mismatch for `charCodeAt`: expected `usize`, found `string`
 at /src/main.tyr:3:23
-    const code: i32 = letter.charCodeAt("0"); // [!code error]
+    const code: i32 = letter.charCodeAt("0");
                       ^^^^^^^^^^^^^^^^^^^^^^
 help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```

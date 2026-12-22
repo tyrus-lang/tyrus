@@ -1,0 +1,18 @@
+async function make(p: string): Promise<string[]> {
+    return [
+        p + "1",
+        p + "2",
+    ];
+}
+
+async function main(): Promise<void> {
+    const l = await make("r".repeat(20));
+
+    for (const f of l.concat(["w".repeat(6)])) {
+        print("x".repeat(3), f);
+    }
+
+    for (const f of ["h".repeat(5)]) {
+        print(f, await make("j".repeat(6)));
+    }
+}

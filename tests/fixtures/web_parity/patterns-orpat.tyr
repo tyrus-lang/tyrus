@@ -1,0 +1,17 @@
+function f(n: i32): string {
+    match (n) {
+        1 | 2 => {
+            return "low";
+        }
+        x if (x > 10) => {
+            return `big ${x}`;
+        }
+        _ => {
+            return "mid";
+        }
+    }
+}
+
+function main(): void {
+    print(f(2), f(12), f(5));
+}

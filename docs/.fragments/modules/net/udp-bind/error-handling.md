@@ -1,5 +1,5 @@
 ```tyrus
-import { NetError, udpBind } from "tyrus:net";
+import { NetError, UdpSocket, udpBind } from "tyrus:net";
 
 async function openSocket(): Promise<void> {
     const result: Result<UdpSocket, NetError> = await udpBind("");

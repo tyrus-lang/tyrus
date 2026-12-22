@@ -1,0 +1,7 @@
+function f(x: f64): string {
+    match (x) {
+        1.5 => { return "a"; }
+        _ => { return "b"; }
+    }
+}
+function main(): void { print(f(1.5), f(2.0)); }

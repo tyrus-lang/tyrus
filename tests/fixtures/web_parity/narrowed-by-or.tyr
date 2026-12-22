@@ -1,0 +1,14 @@
+const f = (a?: i32, b?: string): string => {
+    if (!a || !b) {
+        return "none";
+    }
+
+    return `${a + 1}${b.length}${b}`;
+};
+
+function main(): void {
+    print(f(1, "xy"));
+    let e: i32?;
+    print(f(e, "q"));
+    print(f(3));
+}

@@ -1,16 +1,18 @@
 ---
 title: Tipo TouchEvent
-description: Cantidad de puntos de contacto activos.
+description: Número de puntos de contacto activos.
 ---
 
 # TouchEvent
 
-Datos simplificados de toque expuestos por los handlers de eventos web de Tyrus:
+Recibido por `onTouchStart`, `onTouchMove` y `onTouchEnd`. Para un gesto que también funcione con ratón o lápiz, usa [`PointerEvent`](./pointerevent.md):
 
 | Campo | Tipo | Descripción |
 |-------|------|-------------|
-| `touchesCount` | `i32` | Cantidad de puntos de contacto activos. |
-
-
+| `target` | [`EventTarget`](./eventtarget.md) | El elemento al que se despachó el evento. |
+| `currentTarget` | [`EventTarget`](./eventtarget.md) | El elemento cuyo manejador se está ejecutando. |
+| `touchesCount` | `i32` | Número de dedos en la pantalla. |
+| `preventDefault` | `() => void` | Cancela la acción predeterminada del navegador. |
+| `stopPropagation` | `() => void` | Evita que el evento llegue a los elementos superiores. |
 
 <!-- @include: ../../../../.fragments/modules/web/types/touchevent.md -->

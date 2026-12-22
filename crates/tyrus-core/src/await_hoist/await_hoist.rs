@@ -9,13 +9,19 @@
 //! ```
 //!
 //! The type checker and the code generator both run on the rewritten program,
-//! so what one accepts the other can lower. An `await` is moved only when it is
-//! the first thing in its statement with an observable effect: everything
-//! evaluated before it must be a literal, a name or pure arithmetic over them.
-//! Moving it past a call, an increment, a `?` or an unwrap would reorder
-//! effects, and an `await` in a branch that may not run (`&&`, `||`, `??`, a
-//! ternary arm) must not run unconditionally; those stay where they are and
-//! keep their existing diagnostic.
+//! so what one accepts the other can lower. Whatever the statement evaluates
+//! before the `await` and has an observable effect, such as a call, moves into a
+//! `const` of its own first, so the order of effects is the one that was written:
+//!
+//! ```text
+//! show(next(), await load())     =>   const await#0 = next();
+//!                                     const await#1 = await load();
+//!                                     show(await#0, await#1)
+//! ```
+//!
+//! An `await` in a branch that may not run (`&&`, `||`, `??`, a ternary arm) must
+//! not run unconditionally; it stays where it is and keeps its own lowering or
+//! diagnostic.
 
 use crate::ast::{
     AssignOp, BinOp, Expr, ExprKind, Item, OnFailHandler, Program, Stmt, StmtKind, TemplatePart,
@@ -23,7 +29,8 @@ use crate::ast::{
 };
 use crate::async_shapes::collect_await_expressions;
 
-/// Prefix of the names given to hoisted `await` results. `#` cannot appear in
+/// Prefix of the names given to hoisted `await` results, and to the values
+/// computed before one in the same statement. `#` cannot appear in
 /// an identifier the lexer accepts, so the name never collides with the
 /// program's own.
 pub const HOISTED_AWAIT_PREFIX: &str = "await#";
@@ -156,6 +163,7 @@ fn visit_nested(statement: &mut Stmt, in_async: bool, counter: &mut usize) {
             expr,
             arms,
             default,
+            ..
         } => {
             visit_expr_blocks(expr, in_async, counter);
             for arm in arms {
@@ -201,8 +209,9 @@ fn contains_await(expression: &Expr) -> bool {
     !awaits.is_empty()
 }
 
-/// Takes the first `await` out of `statement` when it may move, leaving the
-/// temporary's name in its place, and returns the declaration to put before.
+/// Takes the first `await` out of `statement`, or the first effect that has to
+/// happen before it, leaving the temporary's name in its place, and returns the
+/// declaration to put before.
 fn hoist_one(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
     // `values[i] = v` and `place.field = v` have no suspending lowering of
     // their own, so every `await` in them moves out, in evaluation order: the
@@ -213,7 +222,7 @@ fn hoist_one(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
         StmtKind::IndexAssign { index, value, .. } => {
             match walk_in_order([index, value], counter) {
                 Walk::Taken(awaited) => Some(awaited),
-                Walk::Clear { .. } | Walk::Stuck => return None,
+                Walk::Clear | Walk::Stuck => return None,
             }
         }
         StmtKind::FieldAssign { object, value, .. } if is_place(object) => {
@@ -237,6 +246,11 @@ fn hoist_one(statement: &mut Stmt, counter: &mut usize) -> Option<Stmt> {
         }
         | StmtKind::Throw(value)
         | StmtKind::Return(Some(value)) => nested(value)?,
+        // A destructuring reads the parts out of the awaited value, which a
+        // binding keeps alive as long as they are.
+        StmtKind::ArrayDestructure { value, .. } | StmtKind::ObjectDestructure { value, .. } => {
+            value
+        }
         // `total += await step()` reads `total` before suspending. The target
         // is a local binding, which nothing can write while the function is
         // suspended, so reading it after the `await` observes the same value,
@@ -313,6 +327,13 @@ fn is_place(expression: &Expr) -> bool {
     match &expression.kind {
         ExprKind::Ident(_) => true,
         ExprKind::FieldAccess { object, .. } => is_place(object),
+        ExprKind::IndexAccess { object, index } => {
+            is_place(object)
+                && matches!(
+                    index.kind,
+                    ExprKind::Ident(_) | ExprKind::IntLit(_) | ExprKind::StrLit(_)
+                )
+        }
         _ => false,
     }
 }
@@ -320,15 +341,20 @@ fn is_place(expression: &Expr) -> bool {
 /// The value itself, unless it is a direct `await`, which the lowering
 /// already suspends on as it is.
 fn nested(value: &mut Expr) -> Option<&mut Expr> {
-    (!matches!(value.kind, ExprKind::Await(_))).then_some(value)
+    if matches!(value.kind, ExprKind::Await(_)) {
+        let ExprKind::Await(dependency) = &mut value.kind else {
+            return None;
+        };
+        return contains_await(dependency).then_some(dependency.as_mut());
+    }
+    Some(value)
 }
 
 enum Walk {
-    /// The first `await` was moved out.
+    /// The first `await`, or an effect before it, was moved out.
     Taken(Expr),
-    /// No `await` here; `pure` says whether evaluating this had no effect an
-    /// `await` after it could observe.
-    Clear { pure: bool },
+    /// No `await` here.
+    Clear,
     /// An `await` exists but cannot move.
     Stuck,
 }
@@ -336,83 +362,169 @@ enum Walk {
 fn take_first_await(expression: &mut Expr, counter: &mut usize) -> Option<Expr> {
     match walk(expression, counter) {
         Walk::Taken(awaited) => Some(awaited),
-        Walk::Clear { .. } | Walk::Stuck => None,
+        Walk::Clear | Walk::Stuck => None,
     }
 }
 
-/// Visits operands in evaluation order. Stops at the first `await`: moves it
-/// when everything before was pure, or reports it stuck.
+/// Visits operands in evaluation order. Stops at the first `await` and moves
+/// it, unless an operand before it has an effect, which then moves first.
 fn walk_in_order<'a>(
     operands: impl IntoIterator<Item = &'a mut Expr>,
     counter: &mut usize,
 ) -> Walk {
-    let mut pure = true;
+    let mut before: Vec<&'a mut Expr> = Vec::new();
     for operand in operands {
-        if !pure && contains_await(operand) {
-            return Walk::Stuck;
+        if contains_await(operand) {
+            let Some(first) = before.into_iter().find(|operand| !is_pure(operand)) else {
+                return walk(operand, counter);
+            };
+            return take_first_effect(first, counter).map_or(Walk::Stuck, Walk::Taken);
         }
-        match walk(operand, counter) {
-            Walk::Clear { pure: operand_pure } => pure &= operand_pure,
-            found => return found,
-        }
+        before.push(operand);
     }
-    Walk::Clear { pure }
+    Walk::Clear
 }
 
-fn effect(inner: Walk) -> Walk {
-    match inner {
-        Walk::Clear { .. } => Walk::Clear { pure: false },
-        found => found,
+/// Whether evaluating `expression` has no effect that an `await` after it
+/// could observe.
+fn is_pure(expression: &Expr) -> bool {
+    match &expression.kind {
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::None
+        | ExprKind::Ident(_)
+        | ExprKind::Borrow { .. }
+        | ExprKind::ArrowFn { .. } => true,
+        ExprKind::FnCall { callee, args, .. } if matches!(callee.as_str(), "Ok" | "Err") => {
+            args.iter().all(is_pure)
+        }
+        ExprKind::NewSet { .. }
+        | ExprKind::NewMap { .. }
+        | ExprKind::TemplateLit(_)
+        | ExprKind::ObjectLit(_)
+        | ExprKind::ObjectUpdate { .. }
+        | ExprKind::ArrayLit(_)
+        | ExprKind::ArrayRepeat { .. }
+        | ExprKind::FieldAccess { .. }
+        | ExprKind::OptionalFieldAccess { .. }
+        | ExprKind::IndexAccess { .. }
+        | ExprKind::BinOp { .. }
+        | ExprKind::ChainedComparison { .. }
+        | ExprKind::Not(_)
+        | ExprKind::Neg(_)
+        | ExprKind::BitNot(_)
+        | ExprKind::Ternary { .. }
+        | ExprKind::Typeof(_)
+        | ExprKind::Spread(_)
+        | ExprKind::TypeAssert { .. }
+        | ExprKind::ConstAssert(_)
+        | ExprKind::Comptime(_)
+        | ExprKind::In { .. }
+        | ExprKind::Is { .. }
+        | ExprKind::Range { .. } => {
+            let mut pure = true;
+            crate::ctfe::visit_expr_children(expression, &mut |child| pure &= is_pure(child));
+            pure
+        }
+        _ => false,
     }
+}
+
+/// Moves the first effect of `expression`, which has no `await`, out of it. The
+/// part that moves is the effect itself and never the literal around it, whose
+/// type comes from where it is written.
+fn take_first_effect(expression: &mut Expr, counter: &mut usize) -> Option<Expr> {
+    let whole = match &mut expression.kind {
+        ExprKind::BinOp {
+            op: BinOp::And | BinOp::Or | BinOp::NullCoalesce,
+            left: condition,
+            ..
+        }
+        | ExprKind::Ternary {
+            cond: condition, ..
+        } => {
+            if !is_pure(condition) {
+                return take_first_effect(condition, counter);
+            }
+            true
+        }
+        ExprKind::FnCall { callee, .. } => !matches!(callee.as_str(), "Ok" | "Err"),
+        ExprKind::MethodCall { .. }
+        | ExprKind::OptionalMethodCall { .. }
+        | ExprKind::CallValue { .. }
+        | ExprKind::Pipeline { .. }
+        | ExprKind::Try(_)
+        | ExprKind::Unwrap(_)
+        | ExprKind::PrefixIncr(_)
+        | ExprKind::PrefixDecr(_)
+        | ExprKind::PostfixIncr(_)
+        | ExprKind::PostfixDecr(_) => true,
+        _ => false,
+    };
+    if whole {
+        return Some(take(expression, counter));
+    }
+    let mut taken = None;
+    crate::ctfe::visit_expr_children_mut(expression, &mut |child| {
+        if taken.is_none() && !is_pure(child) {
+            taken = take_first_effect(child, counter);
+        }
+    });
+    taken
+}
+
+/// Leaves a new temporary's name in the place of `expression`.
+fn take(expression: &mut Expr, counter: &mut usize) -> Expr {
+    let name = format!("{HOISTED_AWAIT_PREFIX}{}", *counter);
+    *counter += 1;
+    let span = expression.span;
+    std::mem::replace(expression, Expr::new(ExprKind::Ident(name), span))
+}
+
+/// The `await` is in a branch that `condition` decides, so it stays, but what
+/// the condition does happens before the suspension and moves ahead of it.
+fn before_a_branch(condition: &mut Expr, counter: &mut usize) -> Walk {
+    if is_pure(condition) {
+        return Walk::Stuck;
+    }
+    take_first_effect(condition, counter).map_or(Walk::Stuck, Walk::Taken)
 }
 
 fn walk(expression: &mut Expr, counter: &mut usize) -> Walk {
     if !contains_await(expression) {
-        return Walk::Clear {
-            pure: matches!(
-                expression.kind,
-                ExprKind::StrLit(_)
-                    | ExprKind::IntLit(_)
-                    | ExprKind::UIntLit(_)
-                    | ExprKind::FloatLit(_)
-                    | ExprKind::DecimalLit(_)
-                    | ExprKind::BoolLit(_)
-                    | ExprKind::Ident(_)
-                    | ExprKind::ArrowFn { .. }
-            ),
-        };
+        return Walk::Clear;
     }
-    let span = expression.span;
     match &mut expression.kind {
-        ExprKind::Await(inner) if !contains_await(inner) => {
-            let name = format!("{HOISTED_AWAIT_PREFIX}{}", *counter);
-            *counter += 1;
-            let awaited = std::mem::replace(expression, Expr::new(ExprKind::Ident(name), span));
-            Walk::Taken(awaited)
-        }
+        ExprKind::Await(inner) if !contains_await(inner) => Walk::Taken(take(expression, counter)),
         ExprKind::Await(inner) => walk(inner, counter),
-        ExprKind::FnCall { args, .. } => effect(walk_in_order(args.iter_mut(), counter)),
-        ExprKind::CallValue { callee, args, .. } => effect(walk_in_order(
+        ExprKind::FnCall { args, .. } => walk_in_order(args.iter_mut(), counter),
+        ExprKind::CallValue { callee, args, .. } => walk_in_order(
             std::iter::once(callee.as_mut()).chain(args.iter_mut()),
             counter,
-        )),
-        ExprKind::MethodCall { object, args, .. } => effect(walk_in_order(
+        ),
+        ExprKind::MethodCall { object, args, .. } => walk_in_order(
             std::iter::once(object.as_mut()).chain(args.iter_mut()),
             counter,
-        )),
+        ),
         ExprKind::BinOp {
             op: BinOp::And | BinOp::Or | BinOp::NullCoalesce,
             left,
             ..
         } => match walk(left, counter) {
-            Walk::Clear { .. } => Walk::Stuck,
+            Walk::Clear => before_a_branch(left, counter),
             found => found,
         },
         ExprKind::BinOp { left, right, .. } => {
             walk_in_order([left.as_mut(), right.as_mut()], counter)
         }
         ExprKind::Ternary { cond, .. } => match walk(cond, counter) {
-            Walk::Clear { .. } => Walk::Stuck,
+            Walk::Clear => before_a_branch(cond, counter),
             found => found,
         },
         ExprKind::Not(inner)
@@ -420,12 +532,17 @@ fn walk(expression: &mut Expr, counter: &mut usize) -> Walk {
         | ExprKind::BitNot(inner)
         | ExprKind::FieldAccess { object: inner, .. }
         | ExprKind::TypeAssert { value: inner, .. }
+        | ExprKind::Spread(inner)
         | ExprKind::Is { expr: inner, .. } => walk(inner, counter),
         ExprKind::IndexAccess { object, index } => {
             walk_in_order([object.as_mut(), index.as_mut()], counter)
         }
-        ExprKind::Try(inner) | ExprKind::Unwrap(inner) => effect(walk(inner, counter)),
+        ExprKind::Try(inner) | ExprKind::Unwrap(inner) => walk(inner, counter),
         ExprKind::ArrayLit(values) => walk_in_order(values.iter_mut(), counter),
+        ExprKind::ObjectUpdate { base, fields } => walk_in_order(
+            std::iter::once(base.as_mut()).chain(fields.iter_mut().map(|(_, value)| value)),
+            counter,
+        ),
         ExprKind::ObjectLit(fields) => {
             walk_in_order(fields.iter_mut().map(|(_, value)| value), counter)
         }

@@ -17,6 +17,22 @@ Arms use `pattern => body` directly. For a single returned expression, use the c
 <!-- @include: ../.fragments/language/pattern-matching/compact-arm-returns.md -->
 :::
 
+## Match as a Value
+
+A `match` can be the initializer of a `const` or a `let`. Arms are then separated by `,`, and `pattern => value` gives the value to the declaration instead of returning it. Parentheses around the subject are optional in this form.
+
+<!-- @include: ../.fragments/language/pattern-matching/match-value.md -->
+
+Every arm gives a value or leaves: an arm written as a block ends with `return`, `throw` or `continue`. Some arm always has to match, so a subject with more values than the arms name needs a last `_`. Without an annotation the first arm that gives a value settles the type, and the others are checked against it.
+
+An arm that does neither is refused, because the declaration would have no value there:
+
+::: danger error
+<!-- @include: ../.fragments/language/pattern-matching/match-value-error.md -->
+:::
+
+`match` gives a value only to a declaration. To use it as an argument or as part of an expression, declare the value first.
+
 ## Match over Unions
 
 <!-- @include: ../.fragments/language/pattern-matching/match-over-unions.md -->
@@ -38,6 +54,8 @@ Array patterns destructure `Array<T>` and `readonly Array<T>` values. `[]` match
 ## Literal Matching
 
 Match directly against constant values like strings, numbers, or booleans.
+
+A literal has to be a value the subject can hold: a floating-point subject is compared with `2.0`, not `2`, and a number that does not fit the type of the subject is refused. Numbers can be negative. When the subject is a union or an optional, the literal matches only the member of its own type, and one literal never counts as covering that whole type.
 
 <!-- @include: ../.fragments/language/pattern-matching/literal-match.md -->
 
@@ -65,11 +83,15 @@ Use `_` to match any value that wasn't matched by previous arms.
 
 Add `if` conditions to arms for more specific matching.
 
+The guard of an arm runs only when the pattern of that arm matches, so it can read the bindings.
+
 <!-- @include: ../.fragments/language/pattern-matching/guard-pattern.md -->
 
 ## Object Destructuring
 
 Destructure objects and match against specific field values.
+
+A pattern names the fields it needs and can leave the others out. An optional field keeps its `T?` type in the binding. A pattern without literals matches every value of an interface, so it can be the last arm. Over a union, the pattern has to describe exactly one member: compare the field that tells the members apart, as in `{ kind: "circle", radius }`.
 
 <!-- @include: ../.fragments/language/pattern-matching/object-destructure.md -->
 

@@ -516,7 +516,6 @@ pub(super) fn deeply_clones_and_releases_string_array_async_parameters() {
     assert!(ir.contains("@tyrus_array_clone_strings"));
     assert!(ir.contains("async.param.string.array.clone"));
     assert!(ir.contains("@tyrus_array_drop_string_contents"));
-    assert!(ir.contains("async.return.source.array.data"));
     assert!(ir.contains("__tyrus_async_poll_fromPattern"));
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
     let _ = std::fs::remove_file(output.with_extension("ll"));

@@ -9,6 +9,5 @@ interface Config {
 }
 
 const base: Config = { host: "localhost", port: 8080 };
-const overrides: Partial<Config> = { port: 3000 };
-const merged_config: Config = { ...base, ...overrides };
+const local: Config = { ...base, port: 3000 };
 ```

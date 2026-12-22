@@ -44,13 +44,13 @@ pub(super) fn cmd_fmt_init(dir: &Path) {
 
 pub(super) fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
     if files.is_empty() {
-        let results = tyrus_fmt::format_project(dir).unwrap_or_else(|e| {
+        let project = tyrus_fmt::format_project(dir).unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         });
 
         let mut changed = false;
-        for (path, formatted) in &results {
+        for (path, formatted) in &project.files {
             let original = std::fs::read_to_string(path).unwrap_or_default();
             if original != *formatted {
                 if check {
@@ -63,7 +63,11 @@ pub(super) fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
             }
         }
 
-        if check && changed {
+        for error in &project.refused {
+            eprintln!("{error}");
+        }
+
+        if (check && changed) || !project.refused.is_empty() {
             process::exit(1);
         }
     } else {
@@ -101,6 +105,38 @@ pub(super) fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
             }
         }
     }
+}
+
+const MAX_FIX_PASSES: usize = 10;
+
+/// Writes the fixes of every report, and says whether a file changed.
+fn write_lint_fixes(reports: &[tyrus_lint::FileReport]) -> bool {
+    let mut changed = false;
+    for report in reports {
+        if report
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.fix.is_none())
+        {
+            continue;
+        }
+        let Ok(source) = fs::read_to_string(&report.path) else {
+            continue;
+        };
+        let (fixed, applied) = tyrus_lint::apply_fixes(&source, &report.diagnostics);
+        if fixed == source {
+            continue;
+        }
+        if let Err(error) = fs::write(&report.path, fixed) {
+            eprintln!("error: could not write `{}`: {error}", report.path);
+            process::exit(1);
+        }
+        for message in applied {
+            println!("  Fixed {message} in {}", report.path);
+        }
+        changed = true;
+    }
+    changed
 }
 
 pub(super) fn cmd_lint(dir: &Path, args: &[String]) {
@@ -197,40 +233,33 @@ pub(super) fn cmd_lint(dir: &Path, args: &[String]) {
         .map(std::string::String::as_str)
         .collect();
 
-    let reports = tyrus_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        process::exit(1);
-    });
-
-    if fix {
-        for report in &reports {
-            for diagnostic in &report.diagnostics {
-                if let Some(lint_fix) = &diagnostic.fix {
-                    let source = std::fs::read_to_string(&report.path).unwrap_or_default();
-                    if lint_fix.range.end <= source.len() {
-                        let mut bytes: Vec<u8> = source.bytes().collect();
-                        bytes.splice(lint_fix.range.clone(), lint_fix.replacement.bytes());
-                        std::fs::write(&report.path, bytes).unwrap_or_else(|e| {
-                            eprintln!("error: could not write `{}`: {e}", report.path);
-                        });
-                        println!("  Fixed {} in {}", lint_fix.message, report.path);
-                    }
-                }
-            }
-        }
-    }
-
-    let final_reports = if fix {
+    let lint = || {
         tyrus_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         })
-    } else {
-        reports
     };
+    let mut final_reports = lint();
+    if fix {
+        // A fix can uncover another one, or wait for one that it overlaps.
+        for _ in 0..MAX_FIX_PASSES {
+            if !write_lint_fixes(&final_reports) {
+                break;
+            }
+            final_reports = lint();
+        }
+    }
 
     let mut has_errors = false;
     let mut warning_count = 0usize;
+
+    for diagnostic in final_reports.iter().flat_map(|report| &report.diagnostics) {
+        match diagnostic.severity {
+            tyrus_lint::Severity::Error => has_errors = true,
+            tyrus_lint::Severity::Warn => warning_count += 1,
+            _ => {}
+        }
+    }
 
     let sources: Vec<(String, String)> = final_reports
         .iter()
@@ -254,11 +283,6 @@ pub(super) fn cmd_lint(dir: &Path, args: &[String]) {
                     tyrus_lint::render_pretty(&report.path, source, diagnostic)
                 );
                 eprintln!();
-                match diagnostic.severity {
-                    tyrus_lint::Severity::Error => has_errors = true,
-                    tyrus_lint::Severity::Warn => warning_count += 1,
-                    _ => {}
-                }
             }
         }
     }
@@ -316,7 +340,12 @@ pub(super) fn cmd_check(dir: &Path) {
         None => None,
     };
 
-    module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+    module_loader::load_program_sandboxed(
+        &entry,
+        env_schema.as_ref(),
+        module_loader::ModuleRestriction::of_project(&config),
+    )
+    .unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });

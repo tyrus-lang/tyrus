@@ -15,6 +15,16 @@ Multiple arguments are space-joined on a single line, with a trailing `\n` alway
 
 <!-- @include: ../.fragments/language/console-print/console-log.md -->
 
+### Composed Values
+
+A `string` inside an array, a tuple or an object is written between quotes, with its own quotes, line breaks and control characters escaped. An optional field without a value is left out, and an enum writes its value. A function, a `Map`, a `Set`, a `Result`, an enum whose variants carry values, and a `T?` have no text form: writing one, directly or inside an object, is `E0277`, and the `help:` names the field that stands in the way.
+
+<!-- @include: ../.fragments/language/console-print/composed-values.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/console-print/without-text.md -->
+:::
+
 ## console.error
 
 `console.error` writes to stderr. It accepts the same argument types as `console.log`, space-joins them the same way, and appends the same trailing `\n`.

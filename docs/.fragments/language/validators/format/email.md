@@ -13,7 +13,7 @@ const invalid: Example = { contactEmail: "not-an-email" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@email()` failed for `contactEmail`: value must be a valid e-mail address
+error[E3165]: `@email()` failed for `contactEmail`: value must be a valid e-mail address
 at /src/main.tyr:6:42
 const invalid: Example = { contactEmail: "not-an-email" };
                                          ^^^^^^^^^^^^^^

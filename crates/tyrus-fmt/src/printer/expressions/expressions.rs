@@ -43,7 +43,7 @@ impl Printer {
                 }
                 self.push(")");
             }
-            ExprKind::TemplateLit(parts) => self.print_template_lit(parts),
+            ExprKind::TemplateLit(parts) => self.print_template_lit(expr, parts),
             ExprKind::IntLit(n) => self.push(&n.to_string()),
             ExprKind::UIntLit(n) => self.push(&n.to_string()),
             ExprKind::FloatLit(n) => {
@@ -77,17 +77,17 @@ impl Printer {
             }
             ExprKind::Ident(name) => self.push(name),
             ExprKind::FieldAccess { object, field } => {
-                self.print_expr(object);
+                self.print_wrapped(object, self.wraps_base(object, Suffix::Access));
                 self.push(".");
                 self.push(field);
             }
             ExprKind::OptionalFieldAccess { object, field } => {
-                self.print_expr(object);
+                self.print_wrapped(object, self.wraps_base(object, Suffix::Access));
                 self.push("?.");
                 self.push(field);
             }
             ExprKind::IndexAccess { object, index } => {
-                self.print_expr(object);
+                self.print_wrapped(object, self.wraps_base(object, Suffix::Index));
                 self.push("[");
                 self.print_expr(index);
                 self.push("]");
@@ -101,50 +101,56 @@ impl Printer {
             ExprKind::Pipeline { left, right } => {
                 self.print_pipeline(left, right);
             }
-            ExprKind::Not(inner) => {
-                if let ExprKind::Is { expr, ty } = inner.kind() {
-                    self.print_expr(expr);
+            ExprKind::Not(inner) => match inner.kind() {
+                ExprKind::Is { expr, ty } => {
+                    self.print_wrapped(expr, self.wraps_membership_subject(expr, false));
                     self.push(" not is ");
                     self.print_type(ty);
-                } else {
-                    self.push("!");
-                    self.print_expr(inner);
                 }
-            }
+                ExprKind::In { key, object } => {
+                    self.print_wrapped(key, self.wraps_membership_subject(key, true));
+                    self.push(" not in ");
+                    self.print_wrapped(object, self.wraps_membership_object(object));
+                }
+                _ => {
+                    self.push("!");
+                    self.print_wrapped(inner, self.wraps_unary_operand(inner));
+                }
+            },
             ExprKind::Neg(inner) => {
                 self.push("-");
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_negated(inner));
             }
             ExprKind::BitNot(inner) => {
                 self.push("~");
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_unary_operand(inner));
             }
             ExprKind::Typeof(inner) => {
                 self.push("typeof ");
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_unary_operand(inner));
             }
             ExprKind::Await(inner) => {
                 self.push("await ");
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_awaited(inner));
             }
             ExprKind::Try(inner) => {
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_propagated(inner));
                 self.push("?");
             }
             ExprKind::PrefixIncr(inner) => {
                 self.push("++");
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_unary_operand(inner));
             }
             ExprKind::PrefixDecr(inner) => {
                 self.push("--");
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_unary_operand(inner));
             }
             ExprKind::PostfixIncr(inner) => {
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_base(inner, Suffix::Step));
                 self.push("++");
             }
             ExprKind::PostfixDecr(inner) => {
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_base(inner, Suffix::Step));
                 self.push("--");
             }
             ExprKind::Ternary {
@@ -158,13 +164,14 @@ impl Printer {
                     + expr_inline_len(then_expr)
                     + 3
                     + expr_inline_len(else_expr);
+                let wrapped = self.wraps_condition(cond);
                 if self.will_exceed_width(inline_size) {
-                    self.print_expr(cond);
+                    self.print_wrapped(cond, wrapped);
                     self.indent += 1;
                     self.print_ternary_chain(then_expr, else_expr);
                     self.indent -= 1;
                 } else {
-                    self.print_expr(cond);
+                    self.print_wrapped(cond, wrapped);
                     self.push(" ? ");
                     self.print_expr(then_expr);
                     self.push(" : ");
@@ -187,7 +194,7 @@ impl Printer {
                 }
             }
             ExprKind::Unwrap(inner) => {
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_base(inner, Suffix::Mark));
                 self.push("!");
             }
             ExprKind::OptionalMethodCall {
@@ -196,7 +203,7 @@ impl Printer {
                 type_args,
                 args,
             } => {
-                self.print_expr(object);
+                self.print_wrapped(object, self.wraps_base(object, Suffix::Access));
                 self.push("?.");
                 self.push(method);
                 if !type_args.is_empty() {
@@ -219,7 +226,7 @@ impl Printer {
                 args,
                 ..
             } => {
-                self.print_expr(object);
+                self.print_wrapped(object, self.wraps_base(object, Suffix::Access));
                 self.push(".");
                 self.push(method);
                 if !type_args.is_empty() {
@@ -257,7 +264,7 @@ impl Printer {
                 self.print_args_or_list(args);
             }
             ExprKind::CallValue { callee, args, .. } => {
-                self.print_expr(callee);
+                self.print_wrapped(callee, self.wraps_callee(callee));
                 self.push("(");
                 self.print_args_or_list(args);
             }
@@ -276,7 +283,7 @@ impl Printer {
                 self.push("(");
                 self.print_params(params);
                 self.push(")");
-                self.print_type_annotation(ret_type);
+                self.print_arrow_result(ret_type);
                 self.print_throws_clause(throws);
                 self.push(" =>");
                 self.open_block();
@@ -302,19 +309,12 @@ impl Printer {
                     self.push(&source);
                     return;
                 }
-                let needs_parens = expr_precedence(value).is_some();
-                if needs_parens {
-                    self.push("(");
-                }
-                self.print_expr(value);
-                if needs_parens {
-                    self.push(")");
-                }
+                self.print_wrapped(value, self.wraps_base(value, Suffix::Assertion));
                 self.push(" as ");
                 self.print_type(ty);
             }
             ExprKind::ConstAssert(inner) => {
-                self.print_expr(inner);
+                self.print_wrapped(inner, self.wraps_base(inner, Suffix::Assertion));
                 self.push(" as const");
             }
             ExprKind::Comptime(inner) => {
@@ -323,12 +323,12 @@ impl Printer {
                 self.push(")");
             }
             ExprKind::In { key, object } => {
-                self.print_expr(key);
+                self.print_wrapped(key, self.wraps_membership_subject(key, true));
                 self.push(" in ");
-                self.print_expr(object);
+                self.print_wrapped(object, self.wraps_membership_object(object));
             }
             ExprKind::Is { expr, ty } => {
-                self.print_expr(expr);
+                self.print_wrapped(expr, self.wraps_membership_subject(expr, false));
                 self.push(" is ");
                 self.print_type(ty);
             }
@@ -337,9 +337,9 @@ impl Printer {
                 end,
                 inclusive,
             } => {
-                self.print_expr(start);
+                self.print_wrapped(start, self.wraps_range_start(start));
                 self.push(if *inclusive { "..=" } else { ".." });
-                self.print_expr(end);
+                self.print_wrapped(end, self.wraps_range_end(end));
             }
             ExprKind::If {
                 cond,
@@ -424,49 +424,7 @@ impl Printer {
         }
         self.push(">");
         let multiline = multiline_attributes || jsx_element_is_multiline(elem);
-        if multiline {
-            self.indent += 1;
-            for child in &elem.children {
-                match child {
-                    JsxChild::Element(e) => {
-                        self.newline();
-                        self.print_jsx_element(e);
-                    }
-                    JsxChild::Fragment(f) => {
-                        self.newline();
-                        self.print_jsx_fragment(f);
-                    }
-                    JsxChild::Expr(e) => {
-                        self.newline();
-                        self.push("{");
-                        self.print_expr(e);
-                        self.push("}");
-                    }
-                    JsxChild::Text(t) => {
-                        let trimmed = t.trim();
-                        if !trimmed.is_empty() {
-                            self.newline();
-                            self.push(trimmed);
-                        }
-                    }
-                }
-            }
-            self.indent -= 1;
-            self.newline();
-        } else {
-            for child in &elem.children {
-                match child {
-                    JsxChild::Element(e) => self.print_jsx_element(e),
-                    JsxChild::Fragment(f) => self.print_jsx_fragment(f),
-                    JsxChild::Expr(e) => {
-                        self.push("{");
-                        self.print_expr(e);
-                        self.push("}");
-                    }
-                    JsxChild::Text(t) => self.push(t),
-                }
-            }
-        }
+        self.print_jsx_children(&elem.children, multiline);
         self.push("</");
         self.push(&elem.tag);
         self.push(">");
@@ -476,9 +434,8 @@ impl Printer {
         self.push(&attr.name);
         match &attr.value {
             Some(JsxAttributeValue::Str(value)) => {
-                self.push("=\"");
-                self.push(value);
-                self.push("\"");
+                self.push("=");
+                self.push(&encode_jsx_attribute(value));
             }
             Some(JsxAttributeValue::Expr(expr)) => {
                 self.push("={");
@@ -489,52 +446,47 @@ impl Printer {
         }
     }
 
+    /// A line break between a text and what is next to it reads back as a space,
+    /// so a text only gets one where it was already written with a space. One
+    /// that is only a space has to stay on the line, where a break would end it.
+    fn print_jsx_children(&mut self, children: &[JsxChild], multiline: bool) {
+        let starts_tight = |child: &JsxChild| matches!(child, JsxChild::Text(text) if !text.starts_with(' ') || text == " ");
+        let ends_tight = |child: &JsxChild| matches!(child, JsxChild::Text(text) if !text.ends_with(' ') || text == " ");
+        if multiline {
+            self.indent += 1;
+        }
+        let mut previous_is_tight = false;
+        for child in children {
+            if multiline && !previous_is_tight && !starts_tight(child) {
+                self.newline();
+            }
+            previous_is_tight = ends_tight(child);
+            match child {
+                JsxChild::Element(element) => self.print_jsx_element(element),
+                JsxChild::Fragment(fragment) => self.print_jsx_fragment(fragment),
+                JsxChild::Expr(expr) => {
+                    self.push("{");
+                    self.print_expr(expr);
+                    self.push("}");
+                }
+                JsxChild::Text(text) if multiline && text != " " => {
+                    self.push(&encode_jsx_text(text.trim_matches(' ')));
+                }
+                JsxChild::Text(text) => self.push(&encode_jsx_text(text)),
+            }
+        }
+        if multiline {
+            self.indent -= 1;
+            if !previous_is_tight {
+                self.newline();
+            }
+        }
+    }
+
     pub(super) fn print_jsx_fragment(&mut self, frag: &JsxFragment) {
         self.push("<>");
         let multiline = jsx_fragment_is_multiline(frag);
-        if multiline {
-            self.indent += 1;
-            for child in &frag.children {
-                match child {
-                    JsxChild::Element(e) => {
-                        self.newline();
-                        self.print_jsx_element(e);
-                    }
-                    JsxChild::Fragment(f) => {
-                        self.newline();
-                        self.print_jsx_fragment(f);
-                    }
-                    JsxChild::Expr(e) => {
-                        self.newline();
-                        self.push("{");
-                        self.print_expr(e);
-                        self.push("}");
-                    }
-                    JsxChild::Text(t) => {
-                        let trimmed = t.trim();
-                        if !trimmed.is_empty() {
-                            self.newline();
-                            self.push(trimmed);
-                        }
-                    }
-                }
-            }
-            self.indent -= 1;
-            self.newline();
-        } else {
-            for child in &frag.children {
-                match child {
-                    JsxChild::Element(e) => self.print_jsx_element(e),
-                    JsxChild::Fragment(f) => self.print_jsx_fragment(f),
-                    JsxChild::Expr(e) => {
-                        self.push("{");
-                        self.print_expr(e);
-                        self.push("}");
-                    }
-                    JsxChild::Text(t) => self.push(t),
-                }
-            }
-        }
+        self.print_jsx_children(&frag.children, multiline);
         self.push("</>");
     }
 
@@ -557,11 +509,19 @@ impl Printer {
         true
     }
 
-    pub(super) fn print_template_lit(&mut self, parts: &[TemplatePart]) {
+    pub(super) fn print_template_lit(&mut self, expr: &Expr, parts: &[TemplatePart]) {
+        let written = self.written_template_texts(expr, parts);
         self.push("`");
+        let mut text_index = 0;
         for part in parts {
             match part {
-                TemplatePart::Text(t) => self.push(t),
+                TemplatePart::Text(text) => {
+                    match written.get(text_index) {
+                        Some(written) => self.push(written),
+                        None => self.push(&encode_template_text(text)),
+                    }
+                    text_index += 1;
+                }
                 TemplatePart::Expr(e, spec) => {
                     self.push("${");
                     self.print_expr(e);
@@ -574,6 +534,30 @@ impl Printer {
             }
         }
         self.push("`");
+    }
+
+    /// The text pieces of a template literal as they were written, escapes
+    /// included. A template inside an interpolation has no source range of its
+    /// own, so its texts are encoded again instead.
+    fn written_template_texts(&self, expr: &Expr, parts: &[TemplatePart]) -> Vec<String> {
+        let Some(content) = self
+            .source
+            .get(expr.span.start..expr.span.end)
+            .and_then(|source| source.strip_prefix('`'))
+            .and_then(|source| source.strip_suffix('`'))
+        else {
+            return Vec::new();
+        };
+        match split_template_literal(content) {
+            Ok(pieces) if pieces.len() == parts.len() => pieces
+                .into_iter()
+                .filter_map(|piece| match piece {
+                    TemplatePiece::Text(text) => Some(text.to_string()),
+                    TemplatePiece::Interpolation(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     pub(super) fn print_expr_list(&mut self, args: &[Expr]) {

@@ -1,0 +1,39 @@
+interface E {
+    message: string;
+}
+
+async function f(n: i32): Promise<i32> throws E {
+    if (n === 2) {
+        const e: E = { message: `thrown ${n}` };
+        throw e;
+    }
+
+    return n;
+}
+
+async function main(): Promise<void> {
+    let i: i32 = 0;
+
+    while (i < 4) {
+        i++;
+        let v: i32 = 0;
+
+        try {
+            v = await f(i);
+        } catch (e: E) {
+            print(e.message);
+
+            if (i > 1) {
+                continue;
+            }
+        }
+
+        if (v === 3) {
+            break;
+        }
+
+        print(v);
+    }
+
+    print("end");
+}

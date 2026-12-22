@@ -1,0 +1,7 @@
+function f(x: char): string {
+    match (x) {
+        'a' => { return "a"; }
+        _ => { return "b"; }
+    }
+}
+function main(): void { print(f('a'), f('b')); }

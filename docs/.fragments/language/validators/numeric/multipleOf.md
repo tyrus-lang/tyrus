@@ -13,7 +13,7 @@ const invalid: Example = { quantity: 7 }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@multipleOf(5)` failed for `quantity`: value must be a multiple of 5
+error[E3165]: `@multipleOf(5)` failed for `quantity`: value must be a multiple of 5
 at /src/main.tyr:6:38
 const invalid: Example = { quantity: 7 };
                                      ^

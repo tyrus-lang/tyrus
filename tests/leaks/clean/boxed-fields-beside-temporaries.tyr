@@ -1,0 +1,12 @@
+// An optional field boxes its value whatever else the statement is holding.
+interface Item { count?: i32; text?: string; name: string; }
+function read(item: Item): string { return item.name; }
+function main(): void {
+    print(read({ count: 3, name: "a" }), read({ count: 2, text: "b".repeat(20), name: "c".repeat(20) }));
+    const joined = read({ count: 1, name: "d".repeat(20) }) + read({ text: "e", name: "f" }).toUpperCase();
+    let size: i32? = joined.repeat(2).length as i32;
+    size = joined.repeat(3).length as i32;
+    const first: Item = { count: 1, name: "g" };
+    const second: Item = { ...first, count: joined.repeat(2).length as i32 };
+    print(joined, size ?? 0, second);
+}

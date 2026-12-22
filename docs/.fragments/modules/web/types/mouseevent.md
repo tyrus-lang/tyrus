@@ -1,7 +1,13 @@
-```tyr
-import { MouseEvent } from "tyrus:web";
+```tyrus
+import { MouseEvent, signal } from "tyrus:web";
 
-export const handleClick = (event: MouseEvent): void => {
-    print(event.clientX);
+export const Column = () => {
+    let [inside, setInside] = signal<boolean>(false);
+    const leave = (event: MouseEvent): void => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+            setInside(false);
+        }
+    };
+    return (<section onMouseEnter={() => setInside(true)} onMouseLeave={leave}>{inside ? "inside" : "outside"}</section>);
 };
 ```

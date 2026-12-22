@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use tyrus_core::ast::*;
 use tyrus_core::lexer::{Token, lex_spanned};
+use tyrus_core::parser::{TemplatePiece, split_template_literal};
 use tyrus_core::span::Span;
 
 use crate::config::{Config, PipelineChainLayout};
@@ -19,8 +20,14 @@ pub struct Printer {
 
 #[path = "expressions/expressions.rs"]
 mod expressions;
+#[path = "operands/operands.rs"]
+mod operands;
 #[path = "statements/statements.rs"]
 mod statements;
+#[path = "types/types.rs"]
+mod types;
+
+use operands::Suffix;
 
 impl Printer {
     pub fn new(config: Config, source: &str) -> Self {
@@ -157,6 +164,9 @@ impl Printer {
         }
         let mut prev_block = false;
         for item in &program.items {
+            if matches!(item, Item::Stmt(stmt) if surrounds_a_match(stmt)) {
+                continue;
+            }
             if !first {
                 self.newline();
             }
@@ -172,7 +182,12 @@ impl Printer {
                 | Item::TypeAlias { name, .. }
                 | Item::EnumDecl { name, .. }
                 | Item::Stmt(Stmt {
-                    kind: StmtKind::VarDecl { name, .. },
+                    kind:
+                        StmtKind::VarDecl { name, .. }
+                        | StmtKind::Match {
+                            result: Some(MatchResult { name, .. }),
+                            ..
+                        },
                     ..
                 }) => Some(name),
                 _ => None,
@@ -215,7 +230,7 @@ impl Printer {
         let named = import
             .specifiers
             .iter()
-            .filter(|spec| spec.kind == ImportKind::Named)
+            .filter(|spec| matches!(spec.kind, ImportKind::Named | ImportKind::Type))
             .collect::<Vec<_>>();
 
         if default_local.is_some() || namespace_local.is_some() {
@@ -258,13 +273,7 @@ impl Printer {
             self.indent += 1;
             for spec in &import.specifiers {
                 self.newline();
-                if spec.imported == spec.local {
-                    self.push(&spec.imported);
-                } else {
-                    self.push(&spec.imported);
-                    self.push(" as ");
-                    self.push(&spec.local);
-                }
+                self.push_import_specifier(spec);
                 self.push(",");
             }
             self.indent -= 1;
@@ -280,13 +289,7 @@ impl Printer {
                     self.push(", ");
                 }
                 first = false;
-                if spec.imported == spec.local {
-                    self.push(&spec.imported);
-                } else {
-                    self.push(&spec.imported);
-                    self.push(" as ");
-                    self.push(&spec.local);
-                }
+                self.push_import_specifier(spec);
             }
             self.push(" } from \"");
             self.push(&import.source);
@@ -295,6 +298,9 @@ impl Printer {
     }
 
     fn push_import_specifier(&mut self, spec: &ImportSpecifier) {
+        if spec.kind == ImportKind::Type {
+            self.push("type ");
+        }
         if spec.imported == spec.local {
             self.push(&spec.imported);
         } else {
@@ -411,11 +417,13 @@ impl Printer {
             .specifiers
             .iter()
             .map(|s| {
-                if s.imported == s.local {
-                    s.imported.len()
+                let keyword = if s.kind == ImportKind::Type { 5 } else { 0 };
+                let alias = if s.imported == s.local {
+                    0
                 } else {
-                    s.imported.len() + 4 + s.local.len()
-                }
+                    4 + s.local.len()
+                };
+                keyword + s.imported.len() + alias
             })
             .sum();
         let commas = 2 * import.specifiers.len().saturating_sub(1);
@@ -423,6 +431,16 @@ impl Printer {
     }
 
     fn print_item(&mut self, item: &Item, exported: bool, protect: bool, default_export: bool) {
+        if let Item::InterfaceDecl {
+            db_model: Some(model),
+            ..
+        } = item
+        {
+            for decorator in &model.decorators {
+                self.print_decorator(decorator);
+                self.newline();
+            }
+        }
         if exported {
             self.push("export ");
         }
@@ -438,6 +456,7 @@ impl Printer {
                 type_params,
                 extends,
                 fields,
+                db_model,
                 from_type_alias,
                 ..
             } => {
@@ -457,6 +476,9 @@ impl Printer {
                         }
                     }
                     self.push(";");
+                } else if let Some(model) = db_model {
+                    let fields = fields_as_written(fields, model);
+                    self.print_interface(name, type_params, extends, &fields);
                 } else {
                     self.print_interface(name, type_params, extends, fields);
                 }
@@ -567,7 +589,7 @@ impl Printer {
                     self.push("(");
                     self.print_params(params);
                     self.push(")");
-                    self.print_type_annotation(ret_type);
+                    self.print_arrow_result(ret_type);
                     self.print_throws_clause(throws);
                     self.push(" =>");
                     self.open_block();
@@ -718,315 +740,6 @@ impl Printer {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn print_type(&mut self, ty: &Type) {
-        match ty {
-            Type::Infer => {}
-            Type::I8 => self.push("i8"),
-            Type::I16 => self.push("i16"),
-            Type::I32 => self.push("i32"),
-            Type::I64 => self.push("i64"),
-            Type::I128 => self.push("i128"),
-            Type::Isize => self.push("isize"),
-            Type::U8 => self.push("u8"),
-            Type::U16 => self.push("u16"),
-            Type::U32 => self.push("u32"),
-            Type::U64 => self.push("u64"),
-            Type::U128 => self.push("u128"),
-            Type::Usize => self.push("usize"),
-            Type::F32 => self.push("f32"),
-            Type::F64 => self.push("f64"),
-            Type::F128 => self.push("f128"),
-            Type::Decimal => self.push("decimal"),
-            Type::Bool => self.push("boolean"),
-            Type::Char => self.push("char"),
-            Type::Regex => self.push("Regex"),
-            Type::Str => self.push("string"),
-            Type::Void => self.push("void"),
-            Type::Named(name) | Type::Generic(name) => self.push(name),
-            Type::Array(element) => {
-                self.print_type(element);
-                self.push("[]");
-            }
-            Type::Tuple(elements) => {
-                self.push("[");
-                for (index, element) in elements.iter().enumerate() {
-                    if index > 0 {
-                        self.push(", ");
-                    }
-                    self.print_type(element);
-                }
-                self.push("]");
-            }
-            Type::Readonly(inner) => {
-                self.push("readonly ");
-                self.print_type(inner);
-            }
-            Type::Ref(t) => {
-                self.push("&");
-                self.print_type(t);
-            }
-            Type::MutRef(t) => {
-                self.push("&mut ");
-                self.print_type(t);
-            }
-            Type::Optional(t) => {
-                self.print_type(t);
-                self.push("?");
-            }
-            Type::Result { success, error } => {
-                self.push("Result<");
-                self.print_type(success);
-                self.push(", ");
-                self.print_type(error);
-                self.push(">");
-            }
-            Type::Throws { function, effects } => {
-                self.print_type(function);
-                self.push(" throws ");
-                for (index, effect) in effects.iter().enumerate() {
-                    if index > 0 {
-                        self.push(" | ");
-                    }
-                    self.print_type(effect);
-                }
-            }
-            Type::Function { params, ret } => {
-                self.push("(");
-                let mut first = true;
-                for param in params {
-                    if !first {
-                        self.push(", ");
-                    }
-                    first = false;
-                    self.print_type(param);
-                }
-                self.push(") => ");
-                self.print_type(ret);
-            }
-            Type::Object(fields) => {
-                self.push("{ ");
-                let mut first = true;
-                for field in fields {
-                    if !first {
-                        self.push("; ");
-                    }
-                    first = false;
-                    for decorator in &field.decorators {
-                        self.print_decorator(decorator);
-                        self.push(" ");
-                    }
-                    self.push(&field.name);
-                    if field.optional {
-                        self.push("?");
-                    }
-                    self.push(": ");
-                    self.print_type(&field.ty);
-                }
-                self.push(" }");
-            }
-            Type::Union(variants) => {
-                let mut first = true;
-                for variant in variants {
-                    if !first {
-                        self.push(" | ");
-                    }
-                    first = false;
-                    self.print_type(variant);
-                }
-            }
-            Type::GenericFunction {
-                type_params,
-                params,
-                ret,
-            } => {
-                self.print_type_params_list(type_params);
-                self.push("(");
-                let mut first = true;
-                for param in params {
-                    if !first {
-                        self.push(", ");
-                    }
-                    first = false;
-                    self.print_type(param);
-                }
-                self.push(") => ");
-                self.print_type(ret);
-            }
-            Type::Unknown => self.push("unknown"),
-            Type::Never => self.push("never"),
-            Type::Lit(expr) => self.push(&lit_display(expr)),
-            Type::TypeQuery(expr) => {
-                self.push("typeof ");
-                self.print_expr(expr);
-            }
-            Type::Apply { name, args } => {
-                self.push(name);
-                self.push("<");
-                for (index, arg) in args.iter().enumerate() {
-                    if index > 0 {
-                        self.push(", ");
-                    }
-                    self.print_type(arg);
-                }
-                self.push(">");
-            }
-            Type::KeyOf(inner) => {
-                self.push("keyof ");
-                self.print_type(inner);
-            }
-            Type::Conditional {
-                check,
-                bound,
-                then,
-                otherwise,
-            } => {
-                self.print_type(check);
-                self.push(" extends ");
-                self.print_type(bound);
-                self.push(" ? ");
-                self.print_type(then);
-                self.push(" : ");
-                self.print_type(otherwise);
-            }
-            Type::InferVar(name) => {
-                self.push("infer ");
-                self.push(name);
-            }
-            Type::Map(key, value) => {
-                self.push("Record<");
-                self.print_type(key);
-                self.push(", ");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::Set(value) => {
-                self.push("Set<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::BinaryHeap(value) => {
-                self.push("BinaryHeap<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::BinomialHeap(value) => {
-                self.push("BinomialHeap<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::UnionFind(value) => {
-                self.push("UnionFind<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::Counter(value) => {
-                self.push("Counter<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::Deque(value) => {
-                self.push("Deque<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::FenwickTree => {
-                self.push("FenwickTree");
-            }
-            Type::BubbleSort => {
-                self.push("BubbleSort");
-            }
-            Type::SegmentTree => {
-                self.push("SegmentTree");
-            }
-            Type::SparseTable => {
-                self.push("SparseTable");
-            }
-            Type::SegmentTreeLazy => {
-                self.push("SegmentTreeLazy");
-            }
-            Type::BitSet => {
-                self.push("BitSet");
-            }
-            Type::Trie => {
-                self.push("Trie");
-            }
-            Type::SuffixTree => {
-                self.push("SuffixTree");
-            }
-            Type::Lca => {
-                self.push("Lca");
-            }
-            Type::Hld => {
-                self.push("Hld");
-            }
-            Type::Centroid => {
-                self.push("Centroid");
-            }
-            Type::BloomFilter => {
-                self.push("BloomFilter");
-            }
-            Type::LinkedList(value) => {
-                self.push("LinkedList<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::DoubleLinkedList(value) => {
-                self.push("DoubleLinkedList<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::AvlTree(value) => {
-                self.push("AvlTree<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::RedBlackTree(value) => {
-                self.push("RedBlackTree<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::SplayTree(value) => {
-                self.push("SplayTree<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::Treap(value) => {
-                self.push("Treap<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::SortedSet(value) => {
-                self.push("SortedSet<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::SkipList(value) => {
-                self.push("SkipList<");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::SortedMap(key, value) => {
-                self.push("SortedMap<");
-                self.print_type(key);
-                self.push(", ");
-                self.print_type(value);
-                self.push(">");
-            }
-            Type::Graph(node, weight) => {
-                self.push("Graph<");
-                self.print_type(node);
-                self.push(", ");
-                self.print_type(weight);
-                self.push(">");
-            }
-            Type::Range(element) => {
-                self.push("Range<");
-                self.print_type(element);
-                self.push(">");
-            }
-        }
-    }
-
     fn print_type_params(&mut self, type_params: &[TypeParam]) {
         if type_params.is_empty() {
             return;
@@ -1143,6 +856,13 @@ impl Printer {
     fn print_decorator(&mut self, decorator: &ValidatorDecorator) {
         self.push("@");
         self.push(&decorator.name);
+        let written_bare = self
+            .source
+            .get(decorator.span.start..decorator.span.end)
+            .is_some_and(|source| !source.trim_end().ends_with(')'));
+        if decorator.args.is_empty() && written_bare {
+            return;
+        }
         self.push("(");
         for (index, arg) in decorator.args.iter().enumerate() {
             if index > 0 {
@@ -1169,12 +889,18 @@ impl Printer {
         if stmts.is_empty() {
             return;
         }
+        // A declaration initialized by a `match` is three statements in the
+        // tree, and the one in the middle has everything the source wrote.
+        let stmts = stmts
+            .iter()
+            .filter(|stmt| !surrounds_a_match(stmt))
+            .collect::<Vec<_>>();
         self.indent += 1;
         for (i, stmt) in stmts.iter().enumerate() {
             self.newline();
 
             if self.config.blank_lines_around_blocks && i > 0 {
-                let prev_is_block = self.is_block_stmt(&stmts[i - 1]);
+                let prev_is_block = self.is_block_stmt(stmts[i - 1]);
                 let curr_is_block = self.is_block_stmt(stmt);
                 if prev_is_block || curr_is_block {
                     self.newline();
@@ -1219,7 +945,7 @@ impl Printer {
             } => {
                 self.newline();
                 self.push(": ");
-                self.print_expr(cond);
+                self.print_wrapped(cond, self.wraps_condition(cond));
                 self.print_ternary_chain(t, e);
             }
             _ => {
@@ -1243,18 +969,18 @@ impl Printer {
             )
             || preserve_inline
         {
-            self.print_expr(left);
+            self.print_wrapped(left, self.wraps_pipeline_source(left));
             self.push(" |> ");
-            self.print_expr(right);
+            self.print_wrapped(right, self.wraps_pipeline_stage(right));
             return;
         }
 
-        self.print_expr(parts[0]);
+        self.print_wrapped(parts[0], self.wraps_pipeline_source(parts[0]));
         self.indent += 1;
         for part in parts.iter().skip(1) {
             self.newline();
             self.push("|> ");
-            self.print_expr(part);
+            self.print_wrapped(part, self.wraps_pipeline_stage(part));
         }
         self.indent -= 1;
     }
@@ -1312,9 +1038,8 @@ impl Printer {
     }
 
     fn print_binop(&mut self, op: &BinOp, left: &Expr, right: &Expr) {
-        let prec = binop_precedence(op);
-        let left_paren = needs_parens_left(left, prec);
-        let right_paren = needs_parens_right(right, prec, is_right_assoc(op));
+        let left_paren = self.wraps_left(op, left);
+        let right_paren = self.wraps_right(op, right);
 
         let op_str = binop_str(op);
         let right_extra = if right_paren {
@@ -1330,70 +1055,31 @@ impl Printer {
         let total_extra = left_extra + 1 + op_str.len() + 1 + right_extra;
 
         if total_extra > 30 && self.will_exceed_width(total_extra) {
-            if left_paren {
-                self.push("(");
-            }
-            self.print_expr(left);
-            if left_paren {
-                self.push(")");
-            }
+            self.print_wrapped(left, left_paren);
             self.push(" ");
             self.push(op_str);
             self.indent += 1;
             self.newline();
-            if right_paren {
-                self.push("(");
-            }
-            self.print_expr(right);
-            if right_paren {
-                self.push(")");
-            }
+            self.print_wrapped(right, right_paren);
             self.indent -= 1;
         } else {
-            if left_paren {
-                self.push("(");
-            }
-            self.print_expr(left);
-            if left_paren {
-                self.push(")");
-            }
-
+            self.print_wrapped(left, left_paren);
             self.push(" ");
             self.push(op_str);
             self.push(" ");
-
-            if right_paren {
-                self.push("(");
-            }
-            self.print_expr(right);
-            if right_paren {
-                self.push(")");
-            }
+            self.print_wrapped(right, right_paren);
         }
     }
 
     fn print_chained_comparison(&mut self, terms: &[Expr], ops: &[BinOp]) {
-        const CHAIN_PREC: u8 = 7;
-        let first_paren = needs_parens_left(&terms[0], CHAIN_PREC);
-        if first_paren {
-            self.push("(");
-        }
-        self.print_expr(&terms[0]);
-        if first_paren {
-            self.push(")");
-        }
-        for (op, term) in ops.iter().zip(&terms[1..]) {
-            self.push(" ");
-            self.push(binop_str(op));
-            self.push(" ");
-            let paren = needs_parens_left(term, CHAIN_PREC);
-            if paren {
-                self.push("(");
+        for (index, term) in terms.iter().enumerate() {
+            if index > 0 {
+                self.push(" ");
+                self.push(binop_str(&ops[index - 1]));
+                self.push(" ");
             }
-            self.print_expr(term);
-            if paren {
-                self.push(")");
-            }
+            let wrapped = self.wraps_comparison_term(term, ops.get(index));
+            self.print_wrapped(term, wrapped);
         }
     }
 
@@ -1406,11 +1092,7 @@ impl Printer {
     }
 
     fn should_expand_args(&self, args: &[Expr]) -> bool {
-        let args_len = inline_expr_list_len(args);
-        if args.len() <= 1 {
-            return self.will_exceed_width(1 + args_len + 1);
-        }
-        self.will_exceed_width(1 + args_len + 1)
+        !args.is_empty() && self.will_exceed_width(1 + inline_expr_list_len(args) + 1)
     }
 }
 
@@ -1440,53 +1122,72 @@ fn binop_str(op: &BinOp) -> &str {
     }
 }
 
-fn binop_precedence(op: &BinOp) -> u8 {
-    match op {
-        BinOp::NullCoalesce => 1,
-        BinOp::Or => 2,
-        BinOp::And => 3,
-        BinOp::BitOr => 4,
-        BinOp::BitXor => 5,
-        BinOp::BitAnd => 6,
-        BinOp::Eq | BinOp::Neq => 7,
-        BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => 8,
-        BinOp::Shl | BinOp::Shr | BinOp::UShr => 9,
-        BinOp::Add | BinOp::Sub => 10,
-        BinOp::Mul | BinOp::Div | BinOp::Mod => 11,
-        BinOp::Pow => 12,
-    }
-}
-
-fn is_right_assoc(op: &BinOp) -> bool {
-    matches!(op, BinOp::Pow)
-}
-
-fn expr_precedence(expr: &Expr) -> Option<u8> {
-    match expr.kind() {
-        ExprKind::BinOp { op, .. } => Some(binop_precedence(op)),
-        ExprKind::ChainedComparison { .. } => Some(7),
-        _ => None,
-    }
-}
-
-fn needs_parens_left(expr: &Expr, parent_prec: u8) -> bool {
-    match expr_precedence(expr) {
-        Some(prec) => parent_prec >= prec,
-        None => false,
-    }
-}
-
-fn needs_parens_right(expr: &Expr, parent_prec: u8, right_assoc: bool) -> bool {
-    match expr_precedence(expr) {
-        Some(prec) => {
-            if right_assoc {
-                parent_prec > prec
-            } else {
-                parent_prec >= prec
+/// The fields of a model without what the parser derives from its decorators:
+/// each field gets back every decorator it was written with, and the automatic
+/// timestamps, which have no source of their own, are left out.
+fn fields_as_written(fields: &[Field], model: &DbModelMetadata) -> Vec<Field> {
+    fields
+        .iter()
+        .filter(|field| field.span != model.span)
+        .map(|field| {
+            let written = model
+                .fields
+                .iter()
+                .find(|metadata| metadata.field == field.name)
+                .map(|metadata| &metadata.decorators)
+                .or_else(|| {
+                    model
+                        .relations
+                        .iter()
+                        .find(|relation| relation.field == field.name)
+                        .map(|relation| &relation.decorators)
+                });
+            let mut field = field.clone();
+            if let Some(written) = written {
+                field.decorators.clone_from(written);
             }
+            field
+        })
+        .collect()
+}
+
+fn encode_jsx_text(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '&' if characters
+                .peek()
+                .is_some_and(|next| *next == '#' || next.is_ascii_alphanumeric()) =>
+            {
+                encoded.push_str("&amp;");
+            }
+            '<' => encoded.push_str("&lt;"),
+            '{' => encoded.push_str("&#123;"),
+            '}' => encoded.push_str("&#125;"),
+            '\u{a0}' => encoded.push_str("&nbsp;"),
+            other => encoded.push(other),
         }
-        None => false,
     }
+    encoded
+}
+
+fn encode_jsx_attribute(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    let mut characters = value.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '&' if characters
+                .peek()
+                .is_some_and(|next| *next == '#' || next.is_ascii_alphanumeric()) =>
+            {
+                encoded.push_str("&amp;");
+            }
+            '\u{a0}' => encoded.push_str("&nbsp;"),
+            other => encoded.push(other),
+        }
+    }
+    encode_string(&encoded, '"')
 }
 
 fn collect_pipeline_parts<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
@@ -1989,6 +1690,26 @@ fn format(n: &tyrus_core::ast::FloatLiteral) -> String {
     tyrus_core::ast::float_literal_source(n)
 }
 
+/// The text of a template literal between its backticks. A `$` is escaped only
+/// where it would open an interpolation.
+fn encode_template_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0' => out.push_str("\\0"),
+            '\\' => out.push_str("\\\\"),
+            '`' => out.push_str("\\`"),
+            '$' if characters.peek() == Some(&'{') => out.push_str("\\$"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn encode_string(s: &str, quote: char) -> String {
     let mut out = String::new();
     out.push(quote);
@@ -2006,6 +1727,11 @@ fn encode_string(s: &str, quote: char) -> String {
     }
     out.push(quote);
     out
+}
+
+fn surrounds_a_match(stmt: &Stmt) -> bool {
+    tyrus_core::match_results::is_temporary_declaration(stmt)
+        || tyrus_core::match_results::is_final_declaration(stmt)
 }
 
 #[cfg(test)]
@@ -2652,6 +2378,7 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
         config.remove_unused_imports = true;
         let result = crate::format_source(
             r#"import { used, unused, Renamed as Local } from "mod";
+import { alsoUnused } from "another";
 import { OnlyUnused } from "other";
 
 const value: used = Local();
@@ -2660,7 +2387,7 @@ const value: used = Local();
         );
         assert_eq!(
             result,
-            "import { Renamed as Local, used } from \"mod\";\n\nconst value: used = Local();\n"
+            "import { Renamed as Local, used } from \"mod\";\nimport { OnlyUnused } from \"other\";\n\nconst value: used = Local();\n"
         );
     }
 

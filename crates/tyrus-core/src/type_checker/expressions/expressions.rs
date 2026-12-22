@@ -178,12 +178,14 @@ impl TypeChecker {
             }
             return ValueType::Known(resolved.clone());
         }
-        if matches!(transparent_type(&resolved), Type::Union(_))
-            && let ExprKind::Ternary {
-                cond,
-                then_expr,
-                else_expr,
-            } = expr.kind()
+        if matches!(
+            transparent_type(&resolved),
+            Type::Union(_) | Type::Optional(_) | Type::Result { .. }
+        ) && let ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } = expr.kind()
         {
             let condition = self.check_expr(cond);
             if !is_optional_value(&condition) {
@@ -261,9 +263,8 @@ impl TypeChecker {
                 })
                 .collect();
             let ty = ValueType::Known(Type::Tuple(element_types));
-            let ordinal = self.expressions.len() as u32;
             self.expressions.push(InferredExpression {
-                ordinal,
+                span: expr.span,
                 ty: ty.display(),
             });
             return ty;
@@ -290,7 +291,7 @@ impl TypeChecker {
             let ty = ValueType::Object(fields);
             self.validate_object_literal_decorators(expected_ty, values);
             self.expressions.push(InferredExpression {
-                ordinal: self.expressions.len() as u32,
+                span: expr.span,
                 ty: ty.display(),
             });
             return ty;
@@ -327,7 +328,6 @@ impl TypeChecker {
         {
             self.validate_object_literal_decorators(expected_ty, fields);
         }
-        let ordinal = self.expressions.len() as u32;
         let recorded = match (&ty, expected) {
             (ValueType::IntegerLiteral, Some(expected_ty))
                 if is_integer_type(transparent_type(expected_ty)) =>
@@ -337,7 +337,7 @@ impl TypeChecker {
             _ => ty.display(),
         };
         self.expressions.push(InferredExpression {
-            ordinal,
+            span: expr.span,
             ty: recorded,
         });
         if let Some(inferred) = value_type_to_type(&ty) {
@@ -454,7 +454,13 @@ impl TypeChecker {
             | ExprKind::ObjectUpdate { .. }
             | ExprKind::ArrayLit { .. }
             | ExprKind::ArrayRepeat { .. } => self.check_literal_expr(expr, expected),
-            ExprKind::Ident(name) => self.read_symbol(name),
+            ExprKind::Ident(name) => {
+                let ty = self.read_symbol(name);
+                if self.reads_settled_result(name) {
+                    self.settled_results.insert(expr.span);
+                }
+                ty
+            }
             ExprKind::FieldAccess { .. }
             | ExprKind::OptionalFieldAccess { .. }
             | ExprKind::IndexAccess { .. } => self.check_access_expr(expr),
@@ -535,6 +541,7 @@ impl TypeChecker {
                     }
                     return ValueType::Known(expected.clone());
                 }
+                let before = self.diagnostics.len();
                 let result = self.check_method_call(
                     object,
                     method,
@@ -543,6 +550,7 @@ impl TypeChecker {
                     args,
                     false,
                 );
+                self.settle_unknown_method(before, method, *method_span, args);
                 self.update_len_after_method(object, method, args);
                 result
             }
@@ -684,6 +692,7 @@ impl TypeChecker {
             }
             ExprKind::JsxElement(element) => {
                 self.check_jsx_accessibility(element);
+                self.check_jsx_branches(element);
                 if element.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
                     self.mark_used(&element.tag);
                 }
@@ -722,6 +731,7 @@ impl TypeChecker {
             }
             ExprKind::JsxFragment(fragment) => {
                 self.check_jsx_fragment_accessibility(fragment);
+                self.check_jsx_fragment_branches(fragment);
                 for child in &fragment.children {
                     match child {
                         JsxChild::Element(child_elem) => {
@@ -782,11 +792,13 @@ impl TypeChecker {
             if !is_optional_value(&left_ty) {
                 self.require_bool(&left_ty, "left logical operand");
             }
-            let narrow = null_narrowing(left);
-            let right_ty =
-                self.check_expr_narrowed(right, narrow.as_ref(), matches!(op, BinOp::And));
+            let right_ty = self.check_expr_narrowed(right, left, matches!(op, BinOp::And));
             if !is_optional_value(&right_ty) {
+                let before = self.diagnostics.len();
                 self.require_bool(&right_ty, "right logical operand");
+                if matches!(op, BinOp::And) && self.diagnostics.len() > before {
+                    self.explain_conditional_markup(right);
+                }
             }
             self.warn_validator_fact_condition(op, left, right);
             return ValueType::Known(Type::Bool);
@@ -814,7 +826,8 @@ impl TypeChecker {
             BinOp::Mod => self.numeric_result("%", &left_ty, &right_ty, left, right),
             BinOp::Pow => self.numeric_result("**", &left_ty, &right_ty, left, right),
             BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => {
-                self.numeric_result("comparison", &left_ty, &right_ty, left, right);
+                let operator = binop_display_name(op);
+                self.numeric_result(operator, &left_ty, &right_ty, left, right);
                 self.warn_validator_fact_condition(op, left, right);
                 ValueType::Known(Type::Bool)
             }
@@ -867,7 +880,14 @@ impl TypeChecker {
                         ),
                         expression_subject(right),
                     );
-                } else if let Some((kind, has_equals)) = self.compared_by_contents(&left_ty) {
+                } else if let Some((kind, has_equals)) =
+                    self.compared_by_contents(&left_ty).filter(|_| {
+                        transparent_value_type(&left_ty).is_none_or(|ty| {
+                            union_variants_of(ty).is_none()
+                                || self.compared_by_contents(&right_ty).is_some()
+                        })
+                    })
+                {
                     let operator = if matches!(op, BinOp::Eq) {
                         "==="
                     } else {
@@ -877,6 +897,9 @@ impl TypeChecker {
                         format!(
                             "compare them with `left.equals(right)`, which compares {kind} by their contents"
                         )
+                    } else if kind == super::ENUMS_WITH_VALUES {
+                        "use `match` to tell the variants apart and read what each one holds"
+                            .to_string()
                     } else {
                         "compare the fields that matter, one by one".to_string()
                     };
@@ -917,8 +940,18 @@ impl TypeChecker {
                     };
                     let inner = inner.as_ref().clone();
                     let right_ty = self.check_expr_as(right, &inner);
-                    self.require_assignable(&inner, &right_ty, "right operand of `??`", "E0308");
-                    ValueType::Known(inner)
+                    // An alternative that may be absent too leaves the whole
+                    // expression optional: `a ?? b ?? "none"`.
+                    let result = match &right_ty {
+                        ValueType::Known(right)
+                            if matches!(transparent_type(right), Type::Optional(_)) =>
+                        {
+                            Type::Optional(Box::new(inner))
+                        }
+                        _ => inner,
+                    };
+                    self.require_assignable(&result, &right_ty, "right operand of ??", "E0308");
+                    ValueType::Known(result)
                 }
                 ValueType::Unknown | ValueType::Error => left_ty,
                 _ => {
@@ -945,7 +978,7 @@ impl TypeChecker {
             | ExprKind::Null => {
                 let ty = ValueType::Known(Type::Lit(Box::new(expr.clone())));
                 self.expressions.push(InferredExpression {
-                    ordinal: self.expressions.len() as u32,
+                    span: expr.span,
                     ty: ty.display(),
                 });
                 ty
@@ -970,7 +1003,7 @@ impl TypeChecker {
                     )
                 });
                 if names_a_function && !self.async_fns.contains(name) {
-                    self.fn_throws.get(name).cloned().unwrap_or_default()
+                    self.callee_effects(name).to_vec()
                 } else {
                     Vec::new()
                 }
@@ -1026,26 +1059,23 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn reads_settled_result(&self, name: &str) -> bool {
+        self.lookup(name)
+            .and_then(|symbol| symbol.narrowed.as_ref())
+            .is_some_and(|narrowed| {
+                matches!(transparent_type(&narrowed.declared), Type::Result { .. })
+            })
+    }
+
+    /// Checks `expr` where `condition` is known to hold, or not to.
     pub(super) fn check_expr_narrowed(
         &mut self,
         expr: &Expr,
-        null_narrowing: Option<&(String, bool)>,
-        positive_branch: bool,
+        condition: &Expr,
+        holds: bool,
     ) -> ValueType {
         self.push_scope();
-        if let Some((name, non_null_in_then)) = null_narrowing
-            && *non_null_in_then == positive_branch
-            && let Some(symbol) = self.lookup(name).cloned()
-            && let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone()
-        {
-            self.declare(
-                name,
-                Symbol {
-                    ty: ValueType::Known(*inner),
-                    ..symbol
-                },
-            );
-        }
+        self.narrow_by_condition(condition, holds, Self::narrow_in_scope);
         let ty = self.check_expr(expr);
         self.pop_scope();
         ty
@@ -1056,10 +1086,11 @@ impl TypeChecker {
         operator: &str,
         left: &ValueType,
         right: &ValueType,
-        _left_expr: &Expr,
+        left_expr: &Expr,
         right_expr: &Expr,
     ) -> ValueType {
-        self.error(
+        let help = operand_mismatch_help(operator, left, right, left_expr, right_expr);
+        self.error_with_help(
             "E0369",
             format!(
                 "operator `{operator}` cannot be applied to `{}` and `{}`",
@@ -1067,6 +1098,7 @@ impl TypeChecker {
                 right.display()
             ),
             expression_subject(right_expr),
+            help.into_iter().collect(),
         );
         ValueType::Error
     }

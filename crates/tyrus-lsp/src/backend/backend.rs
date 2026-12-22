@@ -2778,8 +2778,7 @@ impl Backend {
                 detail: symbol
                     .import_source
                     .as_deref()
-                    .and_then(|module| native_import_detail(module, imported))
-                    .map(str::to_string),
+                    .and_then(|module| native_import_detail(module, imported)),
             });
         }
         let location = self.imported_definition(document_uri, symbol).await?;

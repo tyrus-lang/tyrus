@@ -95,7 +95,7 @@ Crea promises resueltos o rechazados directamente.
 
 ## Promise.all
 
-Espera a que todos los promises se resuelvan. Rechaza inmediatamente si algún promise se rechaza.
+Espera a que todos los promises se resuelvan. Rechaza inmediatamente si algún promise se rechaza. Los promises de `void` no dan un valor que guardar, así que su `await Promise.all(...)` se escribe como una instrucción.
 
 <SignatureBlock label="Firma">Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
 
@@ -103,7 +103,7 @@ Espera a que todos los promises se resuelvan. Rechaza inmediatamente si algún p
 
 ## Promise.allSettled
 
-Espera a que todos los promises se resuelvan o rechacen. Nunca rechaza.
+Espera a que todos los promises se resuelvan o rechacen. Nunca rechaza. Una llamada dentro de la lista no necesita `catch`, porque su fallo se convierte en uno de los resultados. El resultado de un promise de `void` no tiene el campo `value`.
 
 <SignatureBlock label="Firma">Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
 
@@ -163,6 +163,14 @@ Una `Promise<T>` es consumida por el `await`. El runtime mantiene una única ref
 
 Guarda el valor esperado en un binding y lee el binding. La misma regla aplica a `JoinHandle<T>` y `.join()`.
 
+Una `Promise<T>` guardada en un campo, un array o un segundo binding puede alcanzarse por más de un nombre, y el compilador solo sigue los bindings. Esperarla de nuevo por otro nombre detiene el programa con un mensaje que dice que la `Promise` ya fue esperada.
+
+## Orden de Evaluación
+
+Una instrucción con `await` evalúa sus partes en el orden en que están escritas. Lo que va antes del `await` se ejecuta antes de que la función se suspenda, y lo que va después se ejecuta cuando la función se reanuda.
+
+<!-- @include: ../../.fragments/language/async-await/await-order.md -->
+
 ## Ejemplos de Error
 
 ::: danger La función async debe retornar Promise
@@ -174,8 +182,8 @@ Una función async que retorna un tipo que no es Promise es un error de compilac
 
 :::
 
-::: warning Promise descartado
-Un Promise que no se espera, retorna ni almacena produce una advertencia:
+::: danger Promise descartado
+Un Promise que no se espera, retorna ni almacena se rechaza:
 
 <!-- @include: ../../.fragments/language/async-await/err-discarded-promise.md -->
 

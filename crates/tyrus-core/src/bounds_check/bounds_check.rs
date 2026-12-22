@@ -168,7 +168,7 @@ fn analyze_nested_bodies(
         analyze_body(nested, locals, lengths, checked);
     }
     for (nested, _) in expression_bodies(stmt) {
-        analyze_body(&nested, locals, lengths, checked);
+        analyze_body(nested, locals, lengths, checked);
     }
 }
 
@@ -389,7 +389,7 @@ fn statement_binds_name(stmt: &Stmt, name: &str) -> bool {
             .any(|nested| binds_name(nested, name))
         || expression_bodies(stmt)
             .into_iter()
-            .any(|(nested, _)| binds_name(&nested, name))
+            .any(|(nested, _)| binds_name(nested, name))
 }
 
 fn names_bound_within(stmt: &Stmt) -> HashSet<String> {
@@ -401,7 +401,7 @@ fn names_bound_within(stmt: &Stmt) -> HashSet<String> {
         }
     }
     for (nested, _) in expression_bodies(stmt) {
-        for inner in &nested {
+        for inner in nested {
             bound.extend(names_bound_within(inner));
         }
     }
@@ -502,7 +502,7 @@ fn collect_indexes(body: &[Stmt], array: &str, counter: &str, checked: &mut Chec
             collect_indexes(nested, array, counter, checked);
         }
         for (nested, _) in expression_bodies(stmt) {
-            collect_indexes(&nested, array, counter, checked);
+            collect_indexes(nested, array, counter, checked);
         }
     }
 }
@@ -524,7 +524,7 @@ fn record(index: &Expr, counter: &str, checked: &mut CheckedIndexes) {
     }
 }
 
-fn statement_expressions(stmt: &Stmt) -> Vec<&Expr> {
+pub(crate) fn statement_expressions(stmt: &Stmt) -> Vec<&Expr> {
     match stmt.kind() {
         StmtKind::VarDecl { value, .. } | StmtKind::Return(value) | StmtKind::Break(value) => {
             value.iter().collect()

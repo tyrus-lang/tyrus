@@ -1,0 +1,81 @@
+// An `HttpServer` returned by a function and kept across an `await` is stored in
+// the frame with a reference of its own; the one the call returned is given back.
+
+import { HttpError, HttpRouter, HttpServer, createRouter } from "tyrus:http";
+
+function unwrapHttp<T>(result: Result<T, HttpError>): T throws HttpError {
+    match (result) {
+        Ok(value) => {
+            return value;
+        }
+        Err(error) => {
+            throw error;
+        }
+    }
+}
+
+async function other(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    const server = app.listen(0) onfail  {
+        print(server.code);
+        return;
+    };
+    await server.close();
+}
+
+interface Box {
+    server: HttpServer;
+    name: string;
+}
+
+function open(): HttpServer throws HttpError {
+    const app: HttpRouter = createRouter();
+    return unwrapHttp(app.listen(0));
+}
+
+async function stop(server: HttpServer): Promise<void> {
+    await server.close();
+    print("closed one");
+}
+
+async function make(): Promise<Result<HttpServer, HttpError>> {
+    const app: HttpRouter = createRouter();
+    return app.listen(0);
+}
+
+const run = async (): Promise<void> => {
+    try {
+        const a = open();
+        await stop(a);
+
+        const b: Box = {
+            server: open(),
+            name: "b".toUpperCase(),
+        };
+
+        await b.server.close();
+        const made = unwrapHttp(await make());
+        await made.close();
+        print("closed two");
+
+        let maybe: HttpServer? = open();
+        await Promise.resolve(1);
+
+        if (maybe) {
+            await maybe.close();
+        }
+
+        await stop(open());
+        const stopper = async (): Promise<void> => {
+            await a.close();
+        };
+        await stopper();
+    } catch (error: HttpError) {
+        print(error.code);
+    }
+};
+
+async function main(): Promise<void> {
+    await run();
+    await other();
+}

@@ -12,53 +12,29 @@ impl TypeChecker {
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "ternary condition");
                 }
-                let narrow = null_narrowing(cond);
-                let then_ty = self.check_expr_narrowed(then_expr, narrow.as_ref(), true);
-                let else_ty = self.check_expr_narrowed(else_expr, narrow.as_ref(), false);
+                let then_ty = self.check_expr_narrowed(then_expr, cond, true);
+                let else_ty = self.check_expr_narrowed(else_expr, cond, false);
                 if is_same_value_type(&then_ty, &else_ty) {
-                    then_ty
-                } else if let Some(else_concrete) = concrete_value_type(&else_ty) {
-                    if self.is_assignable(&else_concrete, &then_ty) {
-                        ValueType::Known(else_concrete)
-                    } else {
-                        self.error(
-                            "E0308",
-                            format!(
-                                "ternary types do not match: `{}` and `{}`",
-                                then_ty.display(),
-                                else_ty.display()
-                            ),
-                            expression_subject(cond),
-                        );
-                        ValueType::Error
-                    }
-                } else if let Some(then_concrete) = concrete_value_type(&then_ty) {
-                    if self.is_assignable(&then_concrete, &else_ty) {
-                        ValueType::Known(then_concrete)
-                    } else {
-                        self.error(
-                            "E0308",
-                            format!(
-                                "ternary types do not match: `{}` and `{}`",
-                                then_ty.display(),
-                                else_ty.display()
-                            ),
-                            expression_subject(cond),
-                        );
-                        ValueType::Error
-                    }
-                } else {
-                    self.error(
-                        "E0308",
-                        format!(
-                            "ternary types do not match: `{}` and `{}`",
-                            then_ty.display(),
-                            else_ty.display()
-                        ),
-                        expression_subject(cond),
-                    );
-                    ValueType::Error
+                    return then_ty;
                 }
+                // The arms share the type of whichever can hold the other.
+                for (wide, narrow) in [(&else_ty, &then_ty), (&then_ty, &else_ty)] {
+                    if let Some(concrete) = concrete_value_type(wide)
+                        && self.is_assignable(&concrete, narrow)
+                    {
+                        return ValueType::Known(concrete);
+                    }
+                }
+                self.error(
+                    "E0308",
+                    format!(
+                        "ternary types do not match: `{}` and `{}`",
+                        then_ty.display(),
+                        else_ty.display()
+                    ),
+                    expression_subject(cond),
+                );
+                ValueType::Error
             }
             ExprKind::If {
                 cond,
@@ -69,38 +45,16 @@ impl TypeChecker {
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "if condition");
                 }
-                let null_narrow = null_narrowing(cond);
-                let result_narrow = result_narrowing(cond);
-                let typeof_narrow = typeof_narrowing(cond);
-                let discriminant_narrow = discriminant_narrowing(cond);
-                let is_narrow = is_narrowing(cond);
+                let known_after = self.exit_narrowing.after(expr.span);
                 let known_condition = self.known_integer_condition(cond);
                 let initial_lengths = self.array_length_snapshot();
-                self.check_narrowed_block(
-                    then_block,
-                    null_narrow.as_ref(),
-                    result_narrow.as_ref(),
-                    typeof_narrow.as_ref(),
-                    discriminant_narrow.as_ref(),
-                    is_narrow.as_ref(),
-                    true,
-                    known_condition == Some(true),
-                );
+                self.check_narrowed_block(then_block, cond, true, known_condition == Some(true));
                 let then_lengths = self.array_length_snapshot();
                 if known_condition == Some(false) {
                     self.restore_array_lengths(&initial_lengths);
                 }
                 if let Some(block) = else_block {
-                    self.check_narrowed_block(
-                        block,
-                        null_narrow.as_ref(),
-                        result_narrow.as_ref(),
-                        typeof_narrow.as_ref(),
-                        discriminant_narrow.as_ref(),
-                        is_narrow.as_ref(),
-                        false,
-                        known_condition == Some(false),
-                    );
+                    self.check_narrowed_block(block, cond, false, known_condition == Some(false));
                 }
                 match known_condition {
                     Some(true) => self.restore_array_lengths(&then_lengths),
@@ -108,6 +62,9 @@ impl TypeChecker {
                         self.restore_array_lengths(&initial_lengths);
                     }
                     _ => {}
+                }
+                if let Some(holds) = known_after {
+                    self.narrow_by_condition(cond, holds, Self::narrow_for_the_rest);
                 }
                 ValueType::Known(Type::Void)
             }

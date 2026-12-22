@@ -1,0 +1,55 @@
+const sleep = async (ms: i32): Promise<string> => {
+    return `${ms}` + "s";
+};
+
+interface N {
+    n: i32;
+    s: string;
+}
+
+const step = (n: N): N? => {
+    if (n.n > 3) {
+        return;
+    }
+
+    return {
+        n: n.n + 1,
+        s: n.s + "!",
+    };
+};
+
+async function main(): Promise<void> {
+    let p: N? = {
+        n: 1,
+        s: "a" + "b",
+    };
+
+    while (p) {
+        await sleep(1);
+        print(p.n, p.s);
+        p = step(p);
+    }
+
+    print(p?.n ?? 0);
+
+    let q: N? = {
+        n: 2,
+        s: "q" + "b",
+    };
+
+    while (q && q.n < 5) {
+        print(q.s);
+        await sleep(1);
+        print(q.n);
+        q = step(q);
+        await sleep(1);
+        print(q?.s ?? "none");
+    }
+
+    let k: i32? = 4;
+
+    for (let i = 0; k && i < 3; i++) {
+        await sleep(1);
+        print(k + i);
+    }
+}

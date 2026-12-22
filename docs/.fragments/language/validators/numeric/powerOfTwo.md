@@ -13,7 +13,7 @@ const invalid: Example = { bufferSize: 3 }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@powerOfTwo()` failed for `bufferSize`: value must be a power of two
+error[E3165]: `@powerOfTwo()` failed for `bufferSize`: value must be a power of two
 at /src/main.tyr:6:40
 const invalid: Example = { bufferSize: 3 };
                                        ^

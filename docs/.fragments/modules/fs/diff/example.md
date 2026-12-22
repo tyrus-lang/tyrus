@@ -1,5 +1,5 @@
 ```tyrus
-import { diff, FsError } from "tyrus:fs";
+import { DiffResult, FsError, diff } from "tyrus:fs";
 
 match (diff("./dir1", "./dir2")) {
     Ok(result) => { print(result.added.length); } // 1

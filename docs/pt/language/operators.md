@@ -34,6 +34,14 @@ Três ou mais de `<`, `<=`, `>`, `>=`, `===` encadeados diretamente (`a < b < c`
 
 Cada termo na cadeia é avaliado exatamente uma vez, mesmo quando participa de duas comparações, um termo com efeito colateral (uma chamada de função) nunca roda duas vezes. A cadeia também faz curto-circuito como o `&&`: assim que uma comparação falha, os termos seguintes nunca são avaliados. Dois termos (`a < b`) não são afetados por esse açúcar e continuam sendo uma comparação simples; a cadeia só entra a partir de três termos. `!==` nunca encadeia, não existe leitura algébrica para `a != b != c`, então sempre permanece uma comparação simples de dois termos.
 
+## Igualdade
+
+`===` e `!==` comparam valores, e os dois lados precisam ter um tipo em comum. Um opcional é igual a um valor simples quando contém esse valor, e uma união é igual a um valor quando contém no momento aquela variante com aquele valor.
+
+<!-- @include: ../../.fragments/language/operators/equality.md -->
+
+Um enum cujas variantes carregam valores não tem `===`: use `match` para olhar dentro dele.
+
 ## Pipeline
 
 Consulte o [guia do operador pipe](./pipe-operator.md) para conhecer o operador `|>`, o token de topic `%` e a composição de pipelines.
@@ -42,7 +50,7 @@ Consulte o [guia do operador pipe](./pipe-operator.md) para conhecer o operador 
 
 <!-- @include: ../../.fragments/language/operators/ternary.md -->
 
-A condição ternária deve ser `boolean` e os dois branches devem ter o mesmo tipo.
+A condição do ternário é um `boolean` ou um `T?` testado por presença. Os dois branches têm o mesmo tipo, ou um deles tem um tipo que comporta o outro: `found ? name : lookup()` é um `string?` quando `lookup` retorna um. Onde há um tipo esperado, como em uma variável anotada, um argumento ou um `return`, basta que cada branch caiba nele, então `const value: string | i32 = ready ? "yes" : 0;` é válido.
 
 ## typeof
 

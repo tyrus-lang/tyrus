@@ -23,7 +23,7 @@ impl<'ctx> Codegen<'ctx> {
             format!("error: `swap` requires a local binding, found `{right_name}`")
         })?;
         let supported =
-            left_ty.is_copy() || matches!(transparent_codegen_type(&left_ty), Type::Str);
+            left_ty.is_plain_data() || matches!(transparent_codegen_type(&left_ty), Type::Str);
         if left_ty != right_ty || !supported {
             return Err(format!(
                 "error: `swap` requires mutable bindings of the same `Copy` type or `string`, found `{left_ty}` and `{right_ty}`"
@@ -154,7 +154,7 @@ impl<'ctx> Codegen<'ctx> {
             self.record_conditionally_owned_result(old, Type::Str, old_owned);
             return Ok(old);
         }
-        if !ty.is_copy() {
+        if !ty.is_plain_data() {
             return Err(format!(
                 "error: `replace` requires a mutable binding of a `Copy` type, found `{ty}`"
             ));

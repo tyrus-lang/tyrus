@@ -97,6 +97,10 @@ Una importación por namespace vincula todas las exportaciones a la vez. Los nom
 
 Buscar `token.sign` desde `src/main.tyr` falla igual que falla cualquier nombre que el módulo no exporta.
 
+El namespace también da nombre a los tipos exportados y a las variantes de los enums exportados:
+
+<!-- @include: ../../.fragments/language/visibility/namespace-types.md -->
+
 ## Los tipos conservan su identidad
 
 Un tipo es la declaración que lo creó, no el nombre que escribe un archivo. Dos archivos pueden exportar un `Point` cada uno, y siguen siendo dos tipos diferentes dondequiera que vayan sus valores. Una importación puede renombrar cualquiera de ellos con `as`, y el nuevo nombre sigue significando el mismo tipo.

@@ -166,6 +166,8 @@ pub struct ValidatorDecorator {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DbModelMetadata {
     pub table: String,
+    /// The decorators as they were written, which is what the formatter prints.
+    pub decorators: Vec<ValidatorDecorator>,
     pub span: Span,
     pub timestamps: bool,
     pub snake_case: bool,
@@ -190,6 +192,8 @@ pub struct DbModelRelationMetadata {
     pub pivot_source_column: Option<String>,
     pub pivot_target_column: Option<String>,
     pub kind: DbModelRelationKind,
+    /// The decorators as they were written, which is what the formatter prints.
+    pub decorators: Vec<ValidatorDecorator>,
     pub span: Span,
 }
 
@@ -203,16 +207,25 @@ pub struct DbModelFieldMetadata {
     pub unique: bool,
     pub default_value: Option<Expr>,
     pub foreign_key: Option<(String, String)>,
+    /// The decorators as they were written, which is what the formatter prints.
+    pub decorators: Vec<ValidatorDecorator>,
     pub span: Span,
 }
 
 impl Type {
-    /// A function type, whose `=>` would otherwise swallow a `?` or `[]`
-    /// written after it when the type is displayed.
-    fn is_function_like(&self) -> bool {
+    /// Whether a `[]` or `?` written after the type would apply to a part of it.
+    fn needs_group(&self) -> bool {
         matches!(
             self,
-            Type::Function { .. } | Type::GenericFunction { .. } | Type::Throws { .. }
+            Type::Function { .. }
+                | Type::GenericFunction { .. }
+                | Type::Throws { .. }
+                | Type::Union(_)
+                | Type::Ref(_)
+                | Type::MutRef(_)
+                | Type::Readonly(_)
+                | Type::KeyOf(_)
+                | Type::Conditional { .. }
         )
     }
 }
@@ -244,7 +257,7 @@ impl std::fmt::Display for Type {
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
             Type::Generic(name) => write!(f, "{name}"),
-            Type::Array(element) if element.is_function_like() => write!(f, "({element})[]"),
+            Type::Array(element) if element.needs_group() => write!(f, "({element})[]"),
             Type::Array(element) => write!(f, "{element}[]"),
             Type::Tuple(elements) => {
                 let elements = elements
@@ -254,13 +267,10 @@ impl std::fmt::Display for Type {
                     .join(", ");
                 write!(f, "[{elements}]")
             }
-            Type::Readonly(inner) => match inner.as_ref() {
-                Type::Array(element) => write!(f, "readonly {element}[]"),
-                other => write!(f, "readonly {other}"),
-            },
+            Type::Readonly(inner) => write!(f, "readonly {inner}"),
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
-            Type::Optional(t) if t.is_function_like() => write!(f, "({t})?"),
+            Type::Optional(t) if t.needs_group() => write!(f, "({t})?"),
             Type::Optional(t) => write!(f, "{t}?"),
             Type::Result { success, error } => write!(f, "Result<{success}, {error}>"),
             Type::Function { params, ret } => {
@@ -517,6 +527,20 @@ pub fn is_borrowed_place(expr: &Expr) -> bool {
     }
 }
 
+/// The field a place reads from the binding it starts at: `value` in
+/// `guard.value.name` and in `guard.value`.
+pub fn place_first_field<'a>(object: &'a Expr, field: Option<&'a str>) -> Option<&'a str> {
+    match object.kind() {
+        ExprKind::Ident(_) => field,
+        ExprKind::FieldAccess { object, field } => place_first_field(object, Some(field)),
+        ExprKind::IndexAccess { object, .. } => match object.kind() {
+            ExprKind::FieldAccess { object, field } => place_first_field(object, Some(field)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn place_root_ident(expr: &Expr) -> Option<&str> {
     match expr.kind() {
         ExprKind::Ident(name) => Some(name),
@@ -719,11 +743,36 @@ impl Type {
             _ => false,
         }
     }
+
+    /// Whether a value of this type is nothing but its own bytes, so that code
+    /// generation has nothing to count or release. A function is freely copied
+    /// by the program (`is_copy`), yet each copy shares what it captured.
+    pub fn is_plain_data(&self) -> bool {
+        match self {
+            Type::Function { .. } => false,
+            Type::Tuple(elements) => elements.iter().all(Type::is_plain_data),
+            Type::Union(variants) => self.is_copy() && !variants.iter().any(Type::holds_function),
+            Type::Result { success, error } => success.is_plain_data() && error.is_plain_data(),
+            Type::Apply { args, .. } => self.is_copy() && !args.iter().any(Type::holds_function),
+            _ => self.is_copy(),
+        }
+    }
+
+    fn holds_function(&self) -> bool {
+        match self {
+            Type::Function { .. } => true,
+            Type::Tuple(inner) | Type::Union(inner) => inner.iter().any(Type::holds_function),
+            Type::Result { success, error } => success.holds_function() || error.holds_function(),
+            Type::Apply { args, .. } => args.iter().any(Type::holds_function),
+            _ => false,
+        }
+    }
 }
 
 pub fn float_literal_source(literal: &FloatLiteral) -> String {
     let text = literal.text();
-    if text.contains(['.', 'e', 'E']) {
+    let is_a_name = matches!(text, "Infinity" | "NaN");
+    if is_a_name || text.contains(['.', 'e', 'E']) {
         text.to_string()
     } else {
         format!("{text}.0")
@@ -760,6 +809,23 @@ pub struct Param {
     pub default_value: Option<Box<Expr>>,
     pub rest: bool,
     pub span: Span,
+}
+
+impl Param {
+    /// The type of the value this parameter receives. A `x?: T` left out by the
+    /// caller arrives as an empty `T?`; one with a default value is filled in
+    /// by the call, and arrives as a plain `T`.
+    pub fn received_type(&self) -> Type {
+        if self.optional
+            && self.default_value.is_none()
+            && !self.rest
+            && !matches!(self.ty, Type::Optional(_))
+        {
+            Type::Optional(Box::new(self.ty.clone()))
+        } else {
+            self.ty.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1143,9 +1209,11 @@ pub enum StmtKind {
         value: Expr,
     },
 
+    /// `object.field = value`, or `object = value` when `field` is `None`: then
+    /// `object` is the place itself, an element such as `a.b[i]`.
     FieldAssign {
         object: Expr,
-        field: String,
+        field: Option<String>,
         op: AssignOp,
         value: Expr,
     },
@@ -1214,9 +1282,23 @@ pub enum StmtKind {
         expr: Expr,
         arms: Vec<MatchArm>,
         default: Option<Vec<Stmt>>,
+        /// Set when the `match` is the initializer of a declaration.
+        result: Option<MatchResult>,
     },
 
     Expr(Expr),
+}
+
+/// The declaration that takes its value from a `match`, as it was written. See
+/// `match_results`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchResult {
+    pub name: String,
+    pub mutable: bool,
+    pub ty: Type,
+    /// The binding without a value that the arms assign.
+    pub temporary: Span,
+    pub parenthesized_subject: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1271,6 +1353,11 @@ pub struct MatchArm {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectMatchField {
     pub key: String,
+    /// Where the pattern names the field.
+    pub span: Span,
+    /// Set when compiling for the browser, where an absent field is not in the
+    /// object at all.
+    pub may_be_absent: bool,
     pub binding: Option<String>,
     pub literal: Option<Expr>,
 }
@@ -1301,6 +1388,39 @@ pub enum MatchPattern {
         variant: String,
         binding: Option<Box<MatchPattern>>,
     },
+}
+
+impl MatchPattern {
+    /// Every name the pattern gives a value to.
+    pub fn binding_names(&self) -> Vec<&str> {
+        match self {
+            Self::Binding(name)
+            | Self::ResultVariant {
+                binding: Some(name),
+                ..
+            } => vec![name],
+            Self::Object(fields) => fields
+                .iter()
+                .filter_map(|field| field.binding.as_deref())
+                .collect(),
+            Self::Array { elements, .. } => elements
+                .iter()
+                .flat_map(|element| element.pattern.binding_names())
+                .collect(),
+            Self::Tuple(patterns) | Self::Or(patterns) => {
+                patterns.iter().flat_map(Self::binding_names).collect()
+            }
+            Self::EnumVariant {
+                binding: Some(binding),
+                ..
+            } => binding.binding_names(),
+            Self::Lit(_)
+            | Self::Wildcard
+            | Self::Range { .. }
+            | Self::ResultVariant { binding: None, .. }
+            | Self::EnumVariant { binding: None, .. } => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1536,6 +1656,36 @@ pub struct ResolvedEnum {
     pub members: Vec<(String, Expr)>,
     pub member_kinds: Vec<EnumPayload>,
     pub is_algebraic: bool,
+}
+
+impl ResolvedEnum {
+    /// The types its variants carry, in order.
+    pub fn payload_types(&self) -> Vec<Type> {
+        self.member_kinds
+            .iter()
+            .flat_map(EnumPayload::types)
+            .collect()
+    }
+}
+
+impl EnumPayload {
+    /// The types of its fields, as they are stored.
+    pub fn types(&self) -> Vec<Type> {
+        match self {
+            EnumPayload::Unit => Vec::new(),
+            EnumPayload::Tuple(types) => types.clone(),
+            EnumPayload::Struct(fields) => fields
+                .iter()
+                .map(|field| {
+                    if field.optional && !matches!(field.ty, Type::Optional(_)) {
+                        Type::Optional(Box::new(field.ty.clone()))
+                    } else {
+                        field.ty.clone()
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2068,6 +2218,7 @@ fn collect_block_identifiers(body: &[Stmt], names: &mut crate::collections::Hash
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 collect_expr_identifiers(expr, names);
                 for arm in arms {

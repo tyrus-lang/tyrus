@@ -35,11 +35,11 @@ Associar um campo non-Copy a um binding, como em `const path = current.pathname;
 
 ### Closures possuem o que capturam
 
-Um closure que pode sobreviver à instrução que o cria toma posse de todo binding non-Copy que menciona, então o binding é movido quando o closure é criado. Usá-lo depois é `E0382`, com a menção dentro do closure marcada como a captura. Use o binding antes de criar o closure, ou dê ao closure a sua própria cópia:
+Um closure que pode sobreviver à função que o cria toma posse de todo binding non-Copy que menciona, então o binding é movido quando o closure é criado. Usá-lo depois é `E0382`, com a menção dentro do closure marcada como a captura. Use o binding antes de criar o closure, ou dê ao closure a sua própria cópia:
 
 <!-- @include: ../../.fragments/language/ownership/closure-captures.md -->
 
-Um closure só captura da função imediatamente ao seu redor. Um binding duas funções acima, como um valor de um componente lido dentro de um callback aninhado em outro callback, é `E0435`; leia-o para um binding da função intermediária, com `.copy()` para um valor que não é Copy, e capture esse binding, ou passe o valor adiante como parâmetro.
+Um closure que toda menção apenas chama permanece dentro da sua função e, por isso, pega emprestado: ele lê e escreve os próprios bindings, que continuam utilizáveis depois que ele é criado. O mesmo vale para o callback de um método de array, como `forEach`. Um closure captura de toda função ao seu redor, em qualquer profundidade.
 
 ## Borrowing
 
@@ -97,9 +97,9 @@ Assim que uma referência emprestada não for mais acessada, o valor original po
 
 <!-- @include: ../../.fragments/language/ownership/nll-move-after-borrow.md -->
 
-### Reatribuição de Referências
+### Atribuição Através de uma Referência
 
-Reatribuir uma referência mutável a um novo alvo libera imediatamente o empréstimo sobre o alvo anterior:
+Uma referência mutável continua apontando para o valor do qual foi criada. Atribuir a ela escreve nesse valor, então um binding para outro alvo é uma nova referência:
 
 <!-- @include: ../../.fragments/language/ownership/nll-reassignment.md -->
 
@@ -114,6 +114,26 @@ O NLL encurta tempos de vida onde é seguro; ele nunca estende o tempo de vida a
 ::: danger error
 <!-- @include: ../../.fragments/language/ownership/nll-escape-prevention-diagnostic.md -->
 :::
+
+### Alterando uma coleção emprestada
+
+Uma referência a um elemento e um callback que visita os elementos precisam que a coleção continue como está. Alterá-la enquanto um deles está em uso é recusado com `E0506`:
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/borrowed-collection.md -->
+:::
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/visited-collection.md -->
+:::
+
+Um laço `for...of` pode alterar o próprio array: ele visita os elementos que o array tinha quando o laço começou.
+
+<!-- @include: ../../.fragments/language/ownership/visited-collection-fixed.md -->
+
+Uma referência passada a uma função fica emprestada só até a chamada retornar, a menos que a função retorne uma referência a ela:
+
+<!-- @include: ../../.fragments/language/ownership/loan-ends-with-call.md -->
 
 ## Valores Nullable
 

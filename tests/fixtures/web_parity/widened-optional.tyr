@@ -1,0 +1,32 @@
+const o = (n: i32): i32? => {
+    if (n > 0) {
+        return n;
+    }
+
+    return;
+};
+
+function main(): void {
+    let v: i32? = 1;
+
+    if (v) {
+        v = v + 1;
+        print(v + 1);
+        v = o(0);
+        print(v ?? 9);
+    }
+
+    print(v ?? 9);
+
+    if (!v) {
+        v = o(2);
+    }
+
+    print(v ?? 8);
+
+    if (v && v > 0) {
+        v = o(7);
+    }
+
+    print(v ?? 8);
+}

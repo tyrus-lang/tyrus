@@ -1,0 +1,25 @@
+const add = (s: &mut string[]): void => {
+    s.push("z");
+    const q = &s;
+    print(q.length);
+    s.push("y");
+};
+
+function main(): void {
+    let s: string[] = ["a"];
+    add(&mut s);
+    s.sort();
+    const m = &mut s;
+    m.push("k");
+    print(m.length);
+    s.push("w");
+    print(s);
+    let i = 0;
+
+    while (i < 2) {
+        const r = &s;
+        print(r.length);
+        s.push("n");
+        i += 1;
+    }
+}

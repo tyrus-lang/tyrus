@@ -93,13 +93,38 @@ fn awaits_inside_loop_bodies_move_within_the_loop() {
 }
 
 #[test]
-fn nothing_moves_past_an_effect_or_out_of_a_conditional_branch() {
+fn an_effect_before_an_await_moves_first() {
+    for (source, moved) in [
+        ("show(tick(), await load());", 2),
+        ("show(parse(x)?, await load());", 2),
+        ("show(a, `${tick()}-${tock()}`, await load());", 3),
+        ("const v = { a: tick(), b: [tock(), await load()] };", 3),
+        ("const v = await load(await first(), await second());", 2),
+        ("const v = tick() ?? await load();", 1),
+        ("const v = tick() > 0 ? await load() : 0;", 1),
+        ("const [a, b] = await load();", 1),
+        ("const { a } = await load();", 1),
+    ] {
+        let body = hoisted(&format!(
+            "async function run(): Promise<void> {{ {source} }}"
+        ));
+        assert_eq!(body.len(), moved + 1, "{source}");
+        assert!(
+            body[..moved].iter().all(|statement| matches!(
+                &statement.kind,
+                StmtKind::VarDecl { name, .. } if is_hoisted_await_name(name)
+            )),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn nothing_moves_out_of_a_conditional_branch() {
     for source in [
-        "async function run(): Promise<void> { show(tick(), await load()); }",
         "async function run(): Promise<void> { const ok = ready && await load(); }",
         "async function run(): Promise<void> { const v = cached ?? await load(); }",
         "async function run(): Promise<void> { const v = flag ? await load() : 0; }",
-        "async function run(): Promise<void> { show(parse(x)?, await load()); }",
     ] {
         unchanged(source);
     }

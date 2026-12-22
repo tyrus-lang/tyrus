@@ -28,14 +28,14 @@ impl TypeChecker {
                                         expression_subject(expr),
                                     );
                                 }
-                            } else if !is_template_value(&ty) {
-                                self.error(
-                                    "E0277",
+                            } else if let Some(help) = self.template_refusal(&ty) {
+                                self.refuse_text(
                                     format!(
                                         "type `{}` cannot be interpolated into a string",
                                         ty.display()
                                     ),
-                                    expression_subject(expr),
+                                    expr,
+                                    help,
                                 );
                             }
                         }
@@ -128,6 +128,7 @@ impl TypeChecker {
             }
             ExprKind::ArrayLit(values) => {
                 let mut element_types = vec![];
+                let mut kept_nothing = false;
                 for value in values {
                     match value.kind() {
                         ExprKind::Spread(inner) => {
@@ -158,9 +159,14 @@ impl TypeChecker {
                             element_types.push(spread_elem);
                         }
                         _ => {
-                            element_types.push(self.check_expr(value));
+                            let element = self.check_expr(value);
+                            kept_nothing |= self.refuse_no_value(value, &element);
+                            element_types.push(element);
                         }
                     }
+                }
+                if kept_nothing {
+                    return ValueType::Error;
                 }
                 ValueType::Array(element_types)
             }
@@ -195,6 +201,9 @@ impl TypeChecker {
                     Some(Ok(value)) => usize::try_from(value).ok(),
                 };
                 let element_type = self.check_expr(value);
+                if self.refuse_no_value(value, &element_type) {
+                    return ValueType::Error;
+                }
                 ValueType::Array(vec![element_type; repeat_count.unwrap_or(1)])
             }
             _ => unreachable!("internal: not a literal expression"),

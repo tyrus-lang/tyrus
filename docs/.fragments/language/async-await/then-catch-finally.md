@@ -1,6 +1,6 @@
 ```tyrus
 async function main(): Promise<void> {
-    Promise.resolve(42)
+    await Promise.resolve(42)
         .then((value: i32) => {
             print(value); // 42
         })

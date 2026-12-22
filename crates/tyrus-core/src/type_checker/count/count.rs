@@ -7,6 +7,25 @@ impl TypeChecker {
         let Some(arg) = args.first() else {
             return ValueType::Known(Type::Usize);
         };
+        let is_predicate = match arg.kind() {
+            ExprKind::ArrowFn { .. } => true,
+            ExprKind::Ident(name) => self.lookup(name).is_some_and(|symbol| {
+                matches!(
+                    transparent_value_type(&symbol.ty),
+                    Some(Type::Function { .. })
+                )
+            }),
+            _ => false,
+        };
+        if is_predicate {
+            let available = [
+                element.clone(),
+                Type::Usize,
+                Type::Array(Box::new(element.clone())),
+            ];
+            self.check_array_callback(arg, &available, &Type::Bool, "count");
+            return ValueType::Known(Type::Usize);
+        }
         let mut free: Vec<String> = expr_referenced_identifiers(arg)
             .into_iter()
             .filter(|name| self.lookup(name).is_none())
@@ -21,6 +40,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Usize)
             }
             1 => {
+                self.element_names.insert(arg.span, free[0].clone());
                 let synthetic = implicit_count_condition(&free[0], arg.clone());
                 self.check_array_callback(
                     &synthetic,

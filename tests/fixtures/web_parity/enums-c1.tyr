@@ -1,0 +1,84 @@
+enum E {
+    A(string),
+    B,
+}
+
+function pick(l: E[], i: usize): E {
+    return l[i];
+}
+
+function boom(s: string): E throws string {
+    if (s.length > 3) {
+        throw "bad " + s;
+    }
+
+    return E.A(s);
+}
+
+function main(): void {
+    const l = [
+        E.A("a".repeat(5)),
+        E.B,
+    ];
+
+    match (pick(l, 0)) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+
+    try {
+        const e = boom("z".repeat(5));
+    } catch (x: string) {
+        print(x);
+    }
+
+    try {
+        match (boom("z".repeat(2))) {
+            E.A(t) => {
+                print(t);
+            }
+            E.B => {
+            }
+        }
+    } catch (x: string) {
+        print(x);
+    }
+
+    const [h, w] = [
+        E.A("h".repeat(3)),
+        E.B,
+    ];
+
+    match (h) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+
+    const r = l.filter((e) => {
+        match (e) {
+            E.A(t) => {
+                return true;
+            }
+            E.B => {
+                return false;
+            }
+        }
+    });
+    print(r.length);
+
+    for (const e of r) {
+        match (e) {
+            E.A(t) => {
+                print(t);
+            }
+            E.B => {
+            }
+        }
+    }
+}

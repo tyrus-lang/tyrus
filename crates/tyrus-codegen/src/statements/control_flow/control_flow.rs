@@ -2,11 +2,49 @@ use super::*;
 
 #[path = "enum_patterns/enum_patterns.rs"]
 mod enum_patterns;
+#[path = "literal_match/literal_match.rs"]
+mod literal_match;
 #[path = "literal_patterns/literal_patterns.rs"]
 mod literal_patterns;
 #[path = "object_patterns/object_patterns.rs"]
 mod object_patterns;
 impl<'ctx> Codegen<'ctx> {
+    /// Opens a scope that owns what the header of a statement allocated, such
+    /// as the argument in `for (const x of list("a".repeat(2)))`. The body runs
+    /// statements of its own, and each would release what is still pending: in
+    /// a loop, again on every turn. The scope is closed after the body, and
+    /// whatever leaves the statement early releases it on the way.
+    pub(super) fn hold_header_temporaries(&mut self) -> Result<(), String> {
+        self.push_scope();
+        let (owned, conditional) = self.take_statement_results();
+        for (index, (value, ty, plan)) in owned.into_iter().enumerate() {
+            // No variable can have a name with a space.
+            let name = format!("header {index}");
+            self.store_header_temporary(&name, value, ty)?;
+            if let Some(scope) = self.owned_native_vars.last_mut() {
+                scope.insert(name, plan);
+            }
+        }
+        for (index, (value, ty, bit)) in conditional.into_iter().enumerate() {
+            let name = format!("conditional header {index}");
+            self.store_header_temporary(&name, value, ty)?;
+            self.set_ownership_flag(self.conditionally_owned_vars.len() - 1, &name, bit)?;
+        }
+        Ok(())
+    }
+
+    fn store_header_temporary(
+        &mut self,
+        name: &str,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+    ) -> Result<(), String> {
+        let slot = self.entry_alloca(value.get_type(), "header.temporary")?;
+        self.builder.build_store(slot, value).unwrap();
+        self.store_var(name, slot, ty);
+        Ok(())
+    }
+
     pub(super) fn emit_while(
         &mut self,
         cond: &Expr,
@@ -27,6 +65,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
+        self.apply_condition_narrowing(cond, true);
         self.push_loop_control(cond_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
@@ -72,6 +111,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(body_bb);
         self.push_scope();
+        self.apply_condition_narrowing(cond, true);
         self.push_loop_control(update_bb, end_bb);
         for stmt in body {
             if self.current_block_terminated() {
@@ -110,10 +150,14 @@ impl<'ctx> Codegen<'ctx> {
         if let Type::Range(element) = transparent_codegen_type(&array_type) {
             let element = element.as_ref().clone();
             let range_value = self.emit_expr(iterable)?.into_struct_value();
-            return self.emit_for_of_range(name, range_value, element, body, fn_val);
+            self.hold_header_temporaries()?;
+            self.emit_for_of_range(name, range_value, element, body, fn_val)?;
+            self.pop_scope();
+            return Ok(());
         }
         if let Some(slice) = self.tuple_slice(iterable, "forof_tuple")? {
-            return self.emit_for_of_indexed(
+            self.hold_header_temporaries()?;
+            self.emit_for_of_indexed(
                 name,
                 slice.data,
                 slice.element_llvm,
@@ -122,7 +166,9 @@ impl<'ctx> Codegen<'ctx> {
                 slice.length,
                 body,
                 fn_val,
-            );
+            )?;
+            self.pop_scope();
+            return Ok(());
         }
         // A set iterates its values; a map iterates its `[K, V]` entries. Both
         // are materialized into an array and iterated the same way.
@@ -177,13 +223,24 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
-        if let Some(plan) = release_plan.clone() {
-            self.for_of_iterable_cleanups
-                .push((array.into(), release_type.clone(), plan));
+        let owned = release_plan.is_some();
+        self.hold_header_temporaries()?;
+        if let Some(plan) = release_plan {
+            // The array belongs to a scope around the loop, so whatever leaves
+            // the loop releases it. No variable can have a name with a space.
+            let slot = self
+                .builder
+                .build_alloca(array.get_type(), "forof.owned")
+                .unwrap();
+            self.builder.build_store(slot, array).unwrap();
+            let name = format!("iterated {}", span.start);
+            self.store_var(&name, slot, release_type);
+            if let Some(scope) = self.owned_native_vars.last_mut() {
+                scope.insert(name, plan);
+            }
         }
-        let owns_element =
-            release_plan.is_none() && self.iteration_owns_element(span, &element_type);
-        let result = self.emit_for_of_indexed(
+        let owns_element = !owned && self.iteration_owns_element(span, &element_type);
+        self.emit_for_of_indexed(
             name,
             data,
             element_llvm,
@@ -192,14 +249,8 @@ impl<'ctx> Codegen<'ctx> {
             length,
             body,
             fn_val,
-        );
-        if release_plan.is_some() {
-            self.for_of_iterable_cleanups.pop();
-        }
-        result?;
-        if let Some(plan) = release_plan {
-            self.emit_owned_native_release(array.into(), &release_type, &plan);
-        }
+        )?;
+        self.pop_scope();
         Ok(())
     }
 
@@ -408,19 +459,12 @@ impl<'ctx> Codegen<'ctx> {
             .expr_type_hint(object)
             .ok_or_else(|| "error: cannot infer object type for for...in".to_string())?;
         let obj_ty = self.resolve_type(&obj_ty);
-        let fields: Vec<String> = match &obj_ty {
-            Type::Named(n) => self
-                .interfaces
-                .get(n.as_str())
-                .map(|f| f.iter().map(|field| field.name.clone()).collect())
-                .unwrap_or_default(),
-            Type::Object(fields) => fields.iter().map(|f| f.name.clone()).collect(),
-            _ => {
-                return Err(format!(
-                    "error: for...in requires an object type, found `{obj_ty}`"
-                ));
-            }
-        };
+        let fields = self
+            .declared_fields(&obj_ty)
+            .ok_or_else(|| format!("error: for...in requires an object type, found `{obj_ty}`"))?
+            .into_iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>();
 
         let count = fields.len() as u64;
         if count == 0 {
@@ -672,8 +716,7 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
-        self.forget_owned_native_result(subject);
-        self.discard_owned_native_result();
+        self.hold_header_temporaries()?;
         let subject_ptr = subject.into_struct_value();
 
         let end_block = self.context.append_basic_block(fn_val, "switch.end");
@@ -757,30 +800,24 @@ impl<'ctx> Codegen<'ctx> {
         self.pop_break_target();
 
         self.builder.position_at_end(end_block);
+        self.pop_scope();
         Ok(())
     }
 
     pub(super) fn emit_match_condition(
         &mut self,
         pattern: &MatchPattern,
-        guard: &Option<Expr>,
         subject_expr: &Expr,
         subject: BasicValueEnum<'ctx>,
-        is_string_match: bool,
         index: usize,
     ) -> Result<IntValue<'ctx>, String> {
         match pattern {
             MatchPattern::Lit { .. }
             | MatchPattern::Wildcard
             | MatchPattern::Binding { .. }
-            | MatchPattern::ResultVariant { .. } => self.emit_literal_pattern_condition(
-                pattern,
-                guard,
-                subject_expr,
-                subject,
-                is_string_match,
-                index,
-            ),
+            | MatchPattern::ResultVariant { .. } => {
+                self.emit_literal_pattern_condition(pattern, subject_expr, subject, index)
+            }
             MatchPattern::Array { .. } => {
                 Err("error: match array pattern not yet supported in codegen".to_string())
             }
@@ -788,14 +825,8 @@ impl<'ctx> Codegen<'ctx> {
             MatchPattern::Or(patterns) => {
                 let mut combined = None;
                 for alternative in patterns {
-                    let condition = self.emit_match_condition(
-                        alternative,
-                        &None,
-                        subject_expr,
-                        subject,
-                        is_string_match,
-                        index,
-                    )?;
+                    let condition =
+                        self.emit_match_condition(alternative, subject_expr, subject, index)?;
                     combined = Some(match combined {
                         Some(previous) => self
                             .builder
@@ -860,28 +891,64 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_and(ge, end_ok, &format!("match.range.{index}"))
                     .unwrap();
-                if let Some(guard_expr) = guard {
-                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
-                    Ok(self
-                        .builder
-                        .build_and(range_ok, guard_val, &format!("match.guard.{index}"))
-                        .unwrap())
-                } else {
-                    Ok(range_ok)
-                }
+                Ok(range_ok)
             }
-            MatchPattern::EnumVariant { .. } => self.emit_enum_variant_condition(
-                pattern,
-                guard,
-                subject_expr,
-                subject,
-                is_string_match,
-                index,
-            ),
+            MatchPattern::EnumVariant { .. } => {
+                self.emit_enum_variant_condition(pattern, subject_expr, subject, index)
+            }
             MatchPattern::Object { .. } => {
-                self.emit_object_pattern_condition(pattern, guard, subject_expr, subject, index)
+                self.emit_object_pattern_condition(pattern, subject_expr, subject)
             }
         }
+    }
+
+    /// What the pattern says, and only where it matches also what the guard
+    /// says: the guard reads the bindings, which hold a value of their own type
+    /// only then.
+    pub(super) fn emit_guarded_match(
+        &mut self,
+        condition: IntValue<'ctx>,
+        guard: &Expr,
+        index: usize,
+    ) -> Result<IntValue<'ctx>, String> {
+        let start = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| "internal: match guard outside a block".to_string())?;
+        let function = start
+            .get_parent()
+            .ok_or_else(|| "internal: match guard outside a function".to_string())?;
+        let guard_block = self
+            .context
+            .append_basic_block(function, &format!("match.guard.{index}"));
+        let done = self
+            .context
+            .append_basic_block(function, &format!("match.guard.{index}.done"));
+        self.builder
+            .build_conditional_branch(condition, guard_block, done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(guard_block);
+        let accepted = self.emit_condition_value(guard)?;
+        let guard_end = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| "internal: match guard left its block".to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(done);
+        let matched = self
+            .builder
+            .build_phi(
+                self.context.bool_type(),
+                &format!("match.guard.{index}.matched"),
+            )
+            .map_err(|error| error.to_string())?;
+        matched.add_incoming(&[
+            (&self.context.bool_type().const_zero(), start),
+            (&accepted, guard_end),
+        ]);
+        Ok(matched.as_basic_value().into_int_value())
     }
 
     pub(crate) fn push_loop_control(
@@ -915,6 +982,7 @@ impl<'ctx> Codegen<'ctx> {
             block: break_block,
             finally_depth,
             validation_depth: self.validation_cleanup_scopes.len(),
+            error_cleanup_depth: self.async_error_cleanups.len(),
             scope_depth: body_scope,
             value_slot: Some((value_slot, value_type)),
         });
@@ -962,6 +1030,7 @@ impl<'ctx> Codegen<'ctx> {
             block,
             finally_depth: self.finally_scopes.len(),
             validation_depth: self.validation_cleanup_scopes.len(),
+            error_cleanup_depth: self.async_error_cleanups.len(),
             scope_depth,
             value_slot: None,
         });

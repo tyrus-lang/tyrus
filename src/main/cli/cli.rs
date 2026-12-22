@@ -113,8 +113,45 @@ fn validate_build_args(args: &[String]) -> Result<Option<PathBuf>, String> {
     Ok(entry)
 }
 
+/// Refuses an option that the command does not have, instead of running the
+/// command as if it had not been written.
+fn unknown_option<'a>(args: &'a [String], known: &[&str]) -> Option<&'a str> {
+    args.iter()
+        .map(String::as_str)
+        .find(|arg| arg.starts_with('-') && !known.contains(arg))
+}
+
+fn require_known_options(command: &str, args: &[String], known: &[&str]) {
+    if let Some(option) = unknown_option(args, known) {
+        eprintln!(
+            "error: unknown option `{option}` for `tyrus {command}`\nRun `tyrus --help` for usage."
+        );
+        process::exit(1);
+    }
+}
+
+/// Runs the command on a thread whose stack fits the longest programs.
 pub(super) fn run() {
+    let finished = std::thread::Builder::new()
+        .name("main".to_string())
+        .stack_size(tyrus_core::COMPILER_STACK_SIZE)
+        .spawn(run_command)
+        .expect("failed to spawn the tyrus compiler thread")
+        .join();
+    if finished.is_err() {
+        process::exit(101);
+    }
+}
+
+fn run_command() {
     let args: Vec<String> = env::args().collect();
+
+    let asks_for_help = args
+        .get(2)
+        .is_some_and(|arg| arg == "--help" || arg == "-h");
+    if asks_for_help && args[1] != "mcp" {
+        usage();
+    }
 
     match args.get(1).map(std::string::String::as_str) {
         Some("new") => {
@@ -191,6 +228,7 @@ pub(super) fn run() {
             }
         }
         Some("check") => {
+            require_known_options("check", &args[2..], &[]);
             let dir = env::current_dir().unwrap();
             cmd_check(&dir);
         }
@@ -263,6 +301,11 @@ pub(super) fn run() {
             cmd_run(&binary, &forwarded);
         }
         Some("fmt") => {
+            require_known_options(
+                "fmt",
+                &args[2..],
+                &["--check", "--stdout", "--init", "--default"],
+            );
             let dir = env::current_dir().unwrap();
             if args.iter().any(|arg| arg == "--default") {
                 cmd_fmt_default(&dir);
@@ -281,6 +324,18 @@ pub(super) fn run() {
             }
         }
         Some("lint") => {
+            require_known_options(
+                "lint",
+                &args[2..],
+                &[
+                    "--fix",
+                    "--format",
+                    "--max-warnings",
+                    "--explain",
+                    "--init",
+                    "--default",
+                ],
+            );
             let dir = env::current_dir().unwrap();
             let args: Vec<String> = args.iter().skip(2).cloned().collect();
             cmd_lint(&dir, &args);

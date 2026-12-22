@@ -1,0 +1,14 @@
+interface P { x: i32; n: string; ok: boolean; b: u8; }
+function f(p: P): string {
+    match (p) {
+        ({ x: 0, n }) => { return `zero ${n}`; }
+        ({ b: 200, x }) => { return `b${x}`; }
+        ({ n: "q", ok: true }) => { return "q"; }
+        ({ x, n }) if (x > 5) => { return `big${x}${n}`; }
+        ({ x, n }) => { return `${x}${n}`; }
+    }
+}
+function main(): void {
+    print(f({ x: 0, n: "k", ok: false, b: 1 }), f({ x: 3, n: "k", ok: false, b: 200 }));
+    print(f({ x: 3, n: "q", ok: true, b: 1 }), f({ x: 9, n: "k", ok: false, b: 1 }), f({ x: 4, n: "k", ok: false, b: 1 }));
+}

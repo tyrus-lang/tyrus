@@ -13,7 +13,7 @@ const invalid: Example = { sessionId: "not-a-uuid" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@uuid()` failed for `sessionId`: value must be a valid UUID
+error[E3165]: `@uuid()` failed for `sessionId`: value must be a valid UUID
 at /src/main.tyr:6:39
 const invalid: Example = { sessionId: "not-a-uuid" };
                                       ^^^^^^^^^^^^

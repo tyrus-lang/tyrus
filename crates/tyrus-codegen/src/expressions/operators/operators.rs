@@ -28,12 +28,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.builder.position_at_end(right_block);
         self.push_scope();
-        if matches!(op, BinOp::And)
-            && let Some(name) = Self::detect_optional_presence_narrowing(left)
-            && let Some(concrete) = self.optional_present_type(&name)
-        {
-            self.store_concrete_type(&name, concrete);
-        }
+        self.apply_condition_narrowing(left, matches!(op, BinOp::And));
         self.emit_expr_for_side_effects(right, fn_val)?;
         self.pop_scope();
         if !self.current_block_terminated() {
@@ -43,6 +38,143 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.builder.position_at_end(merge_block);
         Ok(())
+    }
+
+    /// `left === right` when either may be absent. Two absent values are equal,
+    /// and an absent one is equal to no value.
+    fn emit_optional_equality(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        if matches!(left.kind(), ExprKind::Null) || matches!(right.kind(), ExprKind::Null) {
+            return Ok(None);
+        }
+        let present = |ty: Option<Type>| match ty.as_ref().map(transparent_codegen_type) {
+            Some(Type::Optional(inner)) => Some(inner.as_ref().clone()),
+            _ => None,
+        };
+        let left_present = present(self.referent_type_hint(left));
+        let right_present = present(self.referent_type_hint(right));
+        let left_is_optional = left_present.is_some();
+        let inner = match (left_present, right_present) {
+            (Some(inner), Some(_)) => inner,
+            (Some(inner), None) | (None, Some(inner)) => {
+                let (optional, plain) = if left_is_optional {
+                    let optional = self.emit_expr(left)?;
+                    (optional, self.emit_expr_as(right, &inner)?)
+                } else {
+                    let plain = self.emit_expr_as(left, &inner)?;
+                    (self.emit_expr(right)?, plain)
+                };
+                return self
+                    .emit_present_and_equal(optional, plain, &inner)
+                    .map(Some);
+            }
+            (None, None) => return self.emit_union_member_equality(left, right),
+        };
+        let lv = self.emit_expr(left)?;
+        let rv = self.emit_expr(right)?;
+        self.emit_structural_equality(lv, rv, &Type::Optional(Box::new(inner)))
+            .map(Some)
+    }
+
+    /// `value === other` when only `value` may hold one of several types: `other`
+    /// becomes the same union, so a value of another variant is never equal.
+    fn emit_union_member_equality(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<Option<IntValue<'ctx>>, String> {
+        let union_of = |ty: Option<Type>| {
+            ty.map(|ty| self.resolve_type(&ty)).filter(|ty| {
+                matches!(transparent_codegen_type(ty), Type::Union(variants)
+                    if !Self::union_is_payload_free(variants))
+            })
+        };
+        let union = match (
+            union_of(self.referent_type_hint(left)),
+            union_of(self.referent_type_hint(right)),
+        ) {
+            (Some(union), None) | (None, Some(union)) => union,
+            (None, None) if self.never_the_same_kind(left, right) => {
+                self.emit_expr(left)?;
+                self.emit_expr(right)?;
+                return Ok(Some(self.context.bool_type().const_zero()));
+            }
+            _ => return Ok(None),
+        };
+        let lv = self.emit_expr_as(left, &union)?;
+        let rv = self.emit_expr_as(right, &union)?;
+        self.emit_structural_equality(lv, rv, &union).map(Some)
+    }
+
+    /// Whether a binding narrowed to one type of its union is compared with a
+    /// value of another one.
+    fn never_the_same_kind(&self, left: &Expr, right: &Expr) -> bool {
+        #[derive(PartialEq)]
+        enum Kind {
+            Text,
+            Flag,
+            Number,
+        }
+        let kind = |expr: &Expr| {
+            let ty = self.resolve_type(&self.referent_type_hint(expr)?);
+            Some(match transparent_codegen_type(&ty) {
+                Type::Str => Kind::Text,
+                Type::Bool => Kind::Flag,
+                number if is_numeric_type(number) => Kind::Number,
+                Type::Lit(literal) => match literal.kind() {
+                    ExprKind::StrLit(_) => Kind::Text,
+                    ExprKind::BoolLit(_) => Kind::Flag,
+                    ExprKind::IntLit(_) | ExprKind::FloatLit(_) => Kind::Number,
+                    _ => return None,
+                },
+                _ => return None,
+            })
+        };
+        matches!((kind(left), kind(right)), (Some(left), Some(right)) if left != right)
+    }
+
+    fn emit_present_and_equal(
+        &mut self,
+        optional: BasicValueEnum<'ctx>,
+        plain: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<IntValue<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: optional equality outside a function")?;
+        let start = self.builder.get_insert_block().unwrap();
+        let present = self
+            .context
+            .append_basic_block(function, "optional.eq.present");
+        let done = self
+            .context
+            .append_basic_block(function, "optional.eq.done");
+        let pointer = optional.into_pointer_value();
+        let absent = self
+            .builder
+            .build_is_null(pointer, "optional.eq.absent")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(absent, done, present)
+            .unwrap();
+        self.builder.position_at_end(present);
+        let value = self
+            .builder
+            .build_load(self.llvm_type(inner), pointer, "optional.eq.value")
+            .unwrap();
+        let equal = self.emit_structural_equality(value, plain, inner)?;
+        let compared = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        let bool_type = self.context.bool_type();
+        let result = self.builder.build_phi(bool_type, "optional.eq").unwrap();
+        result.add_incoming(&[(&bool_type.const_zero(), start), (&equal, compared)]);
+        Ok(result.as_basic_value().into_int_value())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -57,6 +189,16 @@ impl<'ctx> Codegen<'ctx> {
         }
         if matches!(op, BinOp::NullCoalesce) {
             return self.emit_null_coalesce(left, right);
+        }
+        if matches!(op, BinOp::Eq | BinOp::Neq)
+            && let Some(equal) = self.emit_optional_equality(left, right)?
+        {
+            let result = if matches!(op, BinOp::Eq) {
+                equal
+            } else {
+                self.builder.build_not(equal, "optional.neq").unwrap()
+            };
+            return Ok(result.into());
         }
         if matches!(op, BinOp::Add)
             && let Some(parts) = self.collect_string_concat_chain(left, right)
@@ -457,6 +599,17 @@ impl<'ctx> Codegen<'ctx> {
         }
         let left_value = self.emit_expr_as(left, &Type::Decimal)?;
         let right_value = self.emit_expr_as(right, &Type::Decimal)?;
+        self.emit_decimal_operation(op, left_value, right_value)
+    }
+
+    /// `left op right` of decimals already emitted.
+    pub(super) fn emit_decimal_operation(
+        &mut self,
+        op: &BinOp,
+        left_value: BasicValueEnum<'ctx>,
+        right_value: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let decimal = self.llvm_type(&Type::Decimal);
         let left_slot = self.builder.build_alloca(decimal, "decimal.left").unwrap();
         let right_slot = self.builder.build_alloca(decimal, "decimal.right").unwrap();
         let result_slot = self
@@ -571,6 +724,18 @@ impl<'ctx> Codegen<'ctx> {
             .into())
     }
 
+    /// The type of `left ?? right`, where `left` holds a `present` when it holds
+    /// anything: an alternative that may be absent leaves the result optional.
+    pub(crate) fn coalesced_type(&self, present: Type, right: &Expr) -> Type {
+        let alternative = self.expr_type_hint(right).map(|ty| self.resolve_type(&ty));
+        match alternative {
+            Some(ty) if matches!(transparent_codegen_type(&ty), Type::Optional(_)) => {
+                Type::Optional(Box::new(present))
+            }
+            _ => present,
+        }
+    }
+
     pub(super) fn emit_null_coalesce(
         &mut self,
         left: &Expr,
@@ -583,7 +748,9 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: left operand of `??` must be optional".to_string());
         };
         let inner = self.resolve_type(&inner);
-        let owned_result = !inner.is_copy() && self.async_owned_value_supported(&inner);
+        let result = self.coalesced_type(inner.clone(), right);
+        let stays_optional = result != inner;
+        let owned_result = !result.is_plain_data() && self.async_owned_value_supported(&result);
         // Whether the box's payload is *provably* an allocation, as opposed to
         // merely being a non-`Copy` type. `owned_result` alone is not enough: an
         // `OptionalFieldAccess` box holds whatever the field currently has,
@@ -666,15 +833,15 @@ impl<'ctx> Codegen<'ctx> {
         if owns_left_box {
             self.emit_pointer_free(left_pointer);
         }
-        let fallback_source = self.emit_expr_as(right, &inner)?;
+        let fallback_source = self.emit_expr_as(right, &result)?;
         let fallback_value = if owned_result {
             let slot = self
-                .entry_alloca(self.llvm_type(&inner), "coalesce.fallback.owned")
+                .entry_alloca(self.llvm_type(&result), "coalesce.fallback.owned")
                 .expect("a stack slot needs an enclosing function");
-            self.emit_async_clone_value_into(slot, fallback_source, &inner)?;
-            self.emit_async_cleanup_source_expression(fallback_source, &inner, right)?;
+            self.emit_async_clone_value_into(slot, fallback_source, &result)?;
+            self.emit_async_cleanup_source_expression(fallback_source, &result, right)?;
             self.builder
-                .build_load(self.llvm_type(&inner), slot, "coalesce.fallback.value")
+                .build_load(self.llvm_type(&result), slot, "coalesce.fallback.value")
                 .unwrap()
         } else {
             fallback_source
@@ -683,29 +850,34 @@ impl<'ctx> Codegen<'ctx> {
         let fallback_block = self.builder.get_insert_block().unwrap();
 
         self.builder.position_at_end(present);
-        let present_source = self
-            .builder
-            .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
-            .unwrap();
-        if owns_left_box {
+        let present_source = if stays_optional {
+            left_value
+        } else {
+            self.builder
+                .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
+                .unwrap()
+        };
+        if owns_left_box && !stays_optional {
             self.emit_pointer_free(left_pointer);
         }
         let present_value = if owned_result {
             let slot = self
-                .entry_alloca(self.llvm_type(&inner), "coalesce.present.owned")
+                .entry_alloca(self.llvm_type(&result), "coalesce.present.owned")
                 .expect("a stack slot needs an enclosing function");
-            self.emit_async_clone_value_into(slot, present_source, &inner)?;
+            self.emit_async_clone_value_into(slot, present_source, &result)?;
             if present_payload_is_provably_owned {
                 let discard_slot = self
-                    .entry_alloca(self.llvm_type(&inner), "coalesce.present.discard")
+                    .entry_alloca(self.llvm_type(&result), "coalesce.present.discard")
                     .expect("a stack slot needs an enclosing function");
                 self.builder
                     .build_store(discard_slot, present_source)
                     .unwrap();
-                self.emit_async_drop_value_in_place(function, discard_slot, &inner)?;
+                self.emit_async_drop_value_in_place(function, discard_slot, &result)?;
+            } else if stays_optional && owns_left_box {
+                self.emit_pointer_free(left_pointer);
             }
             self.builder
-                .build_load(self.llvm_type(&inner), slot, "coalesce.present.value")
+                .build_load(self.llvm_type(&result), slot, "coalesce.present.value")
                 .unwrap()
         } else {
             present_source
@@ -716,7 +888,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(merge);
         let phi = self
             .builder
-            .build_phi(self.llvm_type(&inner), "coalesce")
+            .build_phi(self.llvm_type(&result), "coalesce")
             .unwrap();
         phi.add_incoming(&[
             (&fallback_value, fallback_block),
@@ -724,7 +896,7 @@ impl<'ctx> Codegen<'ctx> {
         ]);
         let value = phi.as_basic_value();
         if owned_result {
-            self.record_owned_native_result(value, inner);
+            self.record_owned_native_result(value, result);
         }
         Ok(value)
     }

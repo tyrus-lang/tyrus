@@ -41,6 +41,33 @@ impl<'ctx> Codegen<'ctx> {
         self.loop_stack = state.loop_stack;
     }
 
+    /// A closure that stays in this frame works on the bindings themselves. One
+    /// it assigns is handed over as a `&mut` reference, so the write releases
+    /// the value it replaces and leaves behind one the binding owns.
+    fn lend_written_captures(
+        &mut self,
+        params: &[Param],
+        body: &[Stmt],
+        captures: &mut [(String, PointerValue<'ctx>, Type)],
+    ) -> Result<(), String> {
+        let written = tyrus_core::escape_analysis::closure_assigned_captures(params, body);
+        for (name, slot, ty) in captures {
+            if !written.iter().any(|(assigned, _)| assigned == name)
+                || matches!(ty, Type::Ref(_) | Type::MutRef(_))
+                || self.resolve_type(ty).is_plain_data()
+            {
+                continue;
+            }
+            self.own_borrowed_root(name)?;
+            if let Some((owned_slot, _)) = self.load_var(name) {
+                *slot = owned_slot;
+                self.lent_bindings.insert(owned_slot);
+            }
+            *ty = Type::MutRef(Box::new(ty.clone()));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_arrow_fn(
         &mut self,
@@ -62,22 +89,24 @@ impl<'ctx> Codegen<'ctx> {
         let symbol = format!("__tyrus_arrow_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
 
-        let param_types: Vec<_> = params
-            .iter()
-            .map(|param| {
-                if param.optional && param.default_value.is_none() && !param.rest {
-                    Type::Optional(Box::new(param.ty.clone()))
-                } else {
-                    param.ty.clone()
-                }
-            })
-            .collect();
-        let capture_names = closure_captures(params, body);
+        let param_types: Vec<_> = params.iter().map(|param| param.received_type()).collect();
+        let capture_names = tyrus_core::free_names::closure_free_names(params, body);
         let mut captures = capture_names
             .into_iter()
             .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
             .collect::<Vec<_>>();
         captures.sort_by(|left, right| left.0.cmp(&right.0));
+        let module_vars = if is_escaping {
+            captures.retain(|(_, slot, _)| !slot.is_const());
+            self.module_vars()
+        } else {
+            self.lend_written_captures(params, body, &mut captures)?;
+            HashMap::default()
+        };
+        let module_resources = module_vars
+            .keys()
+            .map(|name| (name.clone(), self.is_resource_var(name)))
+            .collect();
         let resource_captures = captures
             .iter()
             .filter(|(name, _, _)| self.is_resource_var(name))
@@ -86,65 +115,10 @@ impl<'ctx> Codegen<'ctx> {
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        let mut env_drop: Option<FunctionValue<'ctx>> = None;
-        self.closure_env_on_stack = false;
         let (environment_type, environment) = if captures.is_empty() {
             (self.context.struct_type(&[], false), pointer.const_null())
         } else if is_escaping {
-            let i64_type = self.context.i64_type();
-            let mut field_types = vec![i64_type.into(), pointer.into()];
-            field_types.extend(captures.iter().map(|(_, _, ty)| self.llvm_type(ty)));
-            let env_ty = self.context.struct_type(&field_types, false);
-
-            env_drop = self.emit_escaping_env_drop(&symbol, env_ty, &captures)?;
-
-            let size = env_ty.size_of().unwrap();
-            let (malloc, size) = self.declare_malloc(size);
-            let env = self
-                .builder
-                .build_call(malloc, &[size.into()], "closure_environment")
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_pointer_value();
-
-            let count_slot = self
-                .builder
-                .build_struct_gep(env_ty, env, 0, "closure_env_refcount")
-                .unwrap();
-            self.builder
-                .build_store(count_slot, i64_type.const_int(1, false))
-                .unwrap();
-            let drop_slot = self
-                .builder
-                .build_struct_gep(env_ty, env, 1, "closure_env_drop")
-                .unwrap();
-            let drop_ptr = match env_drop {
-                Some(drop) => drop.as_global_value().as_pointer_value(),
-                None => pointer.const_null(),
-            };
-            self.builder.build_store(drop_slot, drop_ptr).unwrap();
-
-            for (index, (_, slot, ty)) in captures.iter().enumerate() {
-                let field = self
-                    .builder
-                    .build_struct_gep(env_ty, env, index as u32 + 2, "capture")
-                    .unwrap();
-                let value = self
-                    .builder
-                    .build_load(self.llvm_type(ty), *slot, "capture_value")
-                    .unwrap();
-                if self.escaping_capture_is_owned(ty) {
-                    self.emit_async_clone_value_into(field, value, ty)?;
-                } else if self.capture_is_closure(ty) {
-                    self.builder.build_store(field, value).unwrap();
-                    self.emit_closure_retain(value);
-                } else {
-                    self.builder.build_store(field, value).unwrap();
-                }
-            }
-            (env_ty, env)
+            self.emit_closure_environment(&symbol, &captures)?
         } else {
             let ptr_fields: Vec<inkwell::types::BasicTypeEnum<'ctx>> =
                 captures.iter().map(|_| pointer.into()).collect();
@@ -153,7 +127,6 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_alloca(env_ty, "closure_env_stack")
                 .unwrap();
-            self.closure_env_on_stack = true;
             for (index, (_, slot, _)) in captures.iter().enumerate() {
                 let field = self
                     .builder
@@ -169,25 +142,11 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self.context.append_basic_block(fn_val, "entry");
 
         let outer_block = self.builder.get_insert_block();
-        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::default()]);
+        let outer_flow_scopes = self.var_concrete_types.len();
+        let outer_vars = std::mem::replace(&mut self.vars, vec![module_vars]);
         let outer_resource_vars =
-            std::mem::replace(&mut self.resource_vars, vec![HashMap::default()]);
-        let outer_owned_closures =
-            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
-        let outer_owned_closure_drops =
-            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::default()]);
-        let outer_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
-        let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
-        let outer_conditionally_owned_vars =
-            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::default()]);
-        let outer_conditionally_owned_results =
-            std::mem::take(&mut self.pending_conditionally_owned_results);
-        let outer_mutable_string_ownership =
-            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::default()]);
-        let outer_string_array_ownership =
-            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::default()]);
+            std::mem::replace(&mut self.resource_vars, vec![module_resources]);
+        let outer_ownership = self.suspend_ownership();
         let outer_async_results = std::mem::take(&mut self.async_results);
         let outer_deferred_scopes = std::mem::replace(&mut self.deferred_scopes, vec![Vec::new()]);
         let outer_try_state = self.take_enclosing_try_state();
@@ -199,10 +158,7 @@ impl<'ctx> Codegen<'ctx> {
             let env_param = fn_val.get_nth_param(0).unwrap().into_pointer_value();
             if is_escaping {
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
-                    let field = self
-                        .builder
-                        .build_struct_gep(environment_type, env_param, index as u32 + 2, name)
-                        .unwrap();
+                    let field = self.closure_capture_slot(environment_type, env_param, index, name);
                     let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
                     let value = self
                         .builder
@@ -232,12 +188,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             for (index, param) in params.iter().enumerate() {
-                let storage_type = if param.optional && param.default_value.is_none() && !param.rest
-                {
-                    Type::Optional(Box::new(param.ty.clone()))
-                } else {
-                    param.ty.clone()
-                };
+                let storage_type = param.received_type();
                 let param_idx = index as u32 + 1;
                 match &param.pattern {
                     ParamPattern::Name(name) => {
@@ -378,17 +329,15 @@ impl<'ctx> Codegen<'ctx> {
 
         self.deferred_scopes = outer_deferred_scopes;
         self.restore_enclosing_try_state(outer_try_state);
+        // What the body settled about its bindings says nothing about the ones
+        // of the same name around it.
+        self.var_concrete_types.truncate(outer_flow_scopes);
+        self.condition_settled_types.truncate(outer_flow_scopes);
+        self.non_zero_vars.truncate(outer_flow_scopes);
+        self.narrowed_paths.truncate(outer_flow_scopes);
         self.vars = outer_vars;
         self.resource_vars = outer_resource_vars;
-        self.owned_closure_vars = outer_owned_closures;
-        self.owned_closure_drop_fns = outer_owned_closure_drops;
-        self.owned_native_vars = outer_owned_native;
-        self.pending_owned_native_results = outer_native_results;
-        self.for_of_iterable_cleanups = outer_for_of_iterables;
-        self.conditionally_owned_vars = outer_conditionally_owned_vars;
-        self.pending_conditionally_owned_results = outer_conditionally_owned_results;
-        self.mutable_string_ownership = outer_mutable_string_ownership;
-        self.string_array_ownership = outer_string_array_ownership;
+        self.resume_ownership(outer_ownership);
         self.async_results = outer_async_results;
         self.return_types.pop();
         self.pop_throw_frame();
@@ -397,12 +346,11 @@ impl<'ctx> Codegen<'ctx> {
         }
         result?;
 
-        let closure_type = self
-            .llvm_type(&Type::Function {
-                params: param_types,
-                ret: Box::new(ret_type.clone()),
-            })
-            .into_struct_type();
+        let closure_ty = Type::Function {
+            params: param_types,
+            ret: Box::new(ret_type.clone()),
+        };
+        let closure_type = self.llvm_type(&closure_ty).into_struct_type();
         let mut closure = closure_type.get_undef();
         closure = self
             .builder
@@ -419,23 +367,10 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(closure, environment, 1, "closure.env")
             .unwrap()
             .into_struct_value();
-        let _ = env_drop;
+        if is_escaping && !captures.is_empty() {
+            self.record_owned_native_result(closure.into(), closure_ty);
+        }
         Ok(closure.into())
-    }
-
-    /// Predicate shared by the clone into an escaping environment and the drop
-    /// that releases it. They must agree exactly: cloning a field the drop does
-    /// not release leaks it, and releasing a field the clone did not own frees
-    /// borrowed memory, so both read this one function.
-    pub(super) fn escaping_capture_is_owned(&self, ty: &Type) -> bool {
-        !ty.is_copy() && self.async_owned_value_supported(ty)
-    }
-
-    pub(super) fn capture_is_closure(&self, ty: &Type) -> bool {
-        matches!(
-            transparent_codegen_type(&self.resolve_type(ty)),
-            Type::Function { .. }
-        )
     }
 
     #[allow(
@@ -527,30 +462,5 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         Ok(call.try_as_basic_value().basic())
-    }
-
-    pub(crate) fn release_synchronous_closure(
-        &self,
-        closure: BasicValueEnum<'ctx>,
-        owned: bool,
-    ) -> Result<(), String> {
-        if !owned {
-            return Ok(());
-        }
-        let environment = self
-            .builder
-            .build_extract_value(
-                closure.into_struct_value(),
-                1,
-                "callback_environment_release",
-            )
-            .unwrap()
-            .into_pointer_value();
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[environment.into()], "")
-            .unwrap();
-        Ok(())
     }
 }

@@ -1,0 +1,120 @@
+enum E {
+    A(string),
+    B,
+}
+
+interface P {
+    e: E;
+    n: string;
+}
+
+function main(): void {
+    let kept = "";
+    const e = E.A("r".repeat(20));
+
+    match (e) {
+        E.A(t) => {
+            kept = t;
+        }
+        E.B => {
+        }
+    }
+
+    print(kept);
+    let o: E = E.B;
+
+    for (let i = 0; i < 3; i += 1) {
+        o = E.A(`${i}`.repeat(6));
+    }
+
+    match (o) {
+        E.A(t) => {
+            const q = t;
+            let list: string[] = [];
+            list.push(q);
+            print(list);
+        }
+        E.B => {
+        }
+    }
+
+    const m: Map<string, E> = { };
+    m.set("k", E.A("m".repeat(6)));
+    m.set("k", E.A("w".repeat(6)));
+    const got = m.get("k");
+
+    if (got) {
+        match (got) {
+            E.A(t) => {
+                print(t);
+            }
+            E.B => {
+            }
+        }
+    }
+
+    let p: P = {
+        e: E.A("p".repeat(6)),
+        n: "n".repeat(3),
+    };
+
+    p.e = E.A("q".repeat(7));
+
+    match (p.e) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+
+    p.e = E.B;
+    const f = (): void => {
+        match (o) {
+            E.A(t) => {
+                print(t);
+            }
+            E.B => {
+            }
+        }
+    };
+    f();
+    f();
+    const x: E? = E.A("x".repeat(8));
+
+    if (x) {
+        match (x) {
+            E.A(t) => {
+                print(t);
+            }
+            E.B => {
+            }
+        }
+    }
+
+    const tern = kept.length > 3 ? E.A("t".repeat(5)) : E.B;
+
+    match (tern) {
+        E.A(t) => {
+            print(t);
+        }
+        E.B => {
+        }
+    }
+
+    const fs = ["a", "b"].map((s) => {
+        return () => {
+            return E.A(s.repeat(4));
+        };
+    });
+
+    for (const g of fs) {
+        match (g()) {
+            E.A(t) => {
+                print(t);
+            }
+            E.B => {
+            }
+        }
+    }
+}

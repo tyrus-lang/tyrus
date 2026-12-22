@@ -54,6 +54,12 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 <!-- @include: ../.fragments/language/collections/const-mutate-error.md -->
 :::
 
+### Assigning to Elements
+
+An element of a mutable array is a place: assign to it, use a compound operator on it, or call a mutating method on it, at any depth.
+
+<!-- @include: ../.fragments/language/collections/element-assignment.md -->
+
 ## Properties
 
 | Member | Type | Behavior |

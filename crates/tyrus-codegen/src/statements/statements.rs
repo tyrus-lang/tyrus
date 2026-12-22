@@ -99,8 +99,21 @@ mod errors;
 mod flow_exits;
 #[path = "match_stmt/match_stmt.rs"]
 mod match_stmt;
+#[path = "place_assignments/place_assignments.rs"]
+mod place_assignments;
 #[path = "switch_stmt/switch_stmt.rs"]
 mod switch_stmt;
+
+/// What the conditions known at a statement narrowed, as it was before it.
+#[derive(Default)]
+pub(crate) struct OuterNarrowing {
+    types: Vec<(String, Option<Type>)>,
+    /// What replaced each of `types`. The statement changed the ones that are
+    /// no longer in place, and those stay as it left them.
+    applied: Vec<Option<Type>>,
+    paths: Option<HashSet<String>>,
+    settled: Option<HashMap<String, Type>>,
+}
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_stmt(
@@ -108,19 +121,147 @@ impl<'ctx> Codegen<'ctx> {
         stmt: &Stmt,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
+        // Temporaries are released when the statement ends, so a statement
+        // registers them when it runs in one segment: it has no `await`, or
+        // every one of them has settled and its value waits in the frame.
         let tracked = !self.async_results.is_empty()
-            && crate::core::first_await_in_block(std::slice::from_ref(stmt)).is_none();
+            && (crate::core::first_await_in_block(std::slice::from_ref(stmt)).is_none()
+                || self.awaits_have_settled(stmt));
         if tracked {
             self.async_temporaries_tracked += 1;
         }
         if matches!(stmt.kind(), StmtKind::Throw(_)) {
             self.emit_async_throw_region_marker(stmt.span, fn_val);
         }
+        let outer_types = self.apply_known_conditions(stmt.span);
         let result = self.emit_stmt_kind(stmt, fn_val);
+        self.restore_concrete_types(outer_types);
         if tracked {
             self.async_temporaries_tracked -= 1;
         }
         result
+    }
+
+    fn awaits_have_settled(&self, stmt: &Stmt) -> bool {
+        let Some(settled) = self.async_await_values.last() else {
+            return false;
+        };
+        let Some(expression) = crate::core::simple_async_statement_expression(stmt) else {
+            return false;
+        };
+        let mut awaits = Vec::new();
+        tyrus_core::async_shapes::collect_await_expressions(expression, &mut awaits);
+        awaits
+            .iter()
+            .all(|awaited| settled.contains_key(&awaited.span))
+    }
+
+    /// Gives the bindings an earlier `if` settled the variant they hold at the
+    /// statement written at `span`, and returns what to put back after it.
+    pub(crate) fn apply_known_conditions(
+        &mut self,
+        span: tyrus_core::span::Span,
+    ) -> OuterNarrowing {
+        let mut outer = OuterNarrowing::default();
+        let Some(known) = self.exit_narrowing.within(span).cloned() else {
+            return outer;
+        };
+        outer.paths = self.narrowed_paths.last().cloned();
+        outer.settled = self.condition_settled_types.last().cloned();
+        for entry in known {
+            let Some(name) = tyrus_core::exit_narrowing::tested_binding(&entry.condition) else {
+                continue;
+            };
+            let previous = self
+                .var_concrete_types
+                .last()
+                .and_then(|scope| scope.get(name).cloned());
+            outer.types.push((name.to_string(), previous));
+            self.apply_condition_narrowing(&entry.condition, entry.holds);
+        }
+        if let Some(scope) = self.var_concrete_types.last() {
+            outer.applied = outer
+                .types
+                .iter()
+                .map(|(name, _)| scope.get(name).cloned())
+                .collect();
+        }
+        outer
+    }
+
+    /// Runs `work` with the bindings narrowed as they are at `span`.
+    pub(crate) fn knowing_conditions<T>(
+        &mut self,
+        span: tyrus_core::span::Span,
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.var_concrete_types.push(HashMap::default());
+        self.condition_settled_types.push(HashMap::default());
+        let outer = self.apply_known_conditions(span);
+        let result = work(self);
+        self.restore_concrete_types(outer);
+        self.var_concrete_types.pop();
+        self.condition_settled_types.pop();
+        result
+    }
+
+    /// The whole type of a binding. An `async` body is typed before its locals
+    /// have a place to live, so those are looked up by what was scanned.
+    pub(super) fn binding_type(&self, name: &str) -> Option<Type> {
+        self.load_var(name)
+            .map(|(_, ty)| ty)
+            .or_else(|| self.async_prescan_types.get(name).cloned())
+    }
+
+    /// The type a binding has here, as far as a condition narrowed it.
+    pub(crate) fn narrowed_binding_type(&self, name: &str) -> Option<Type> {
+        let ty = self.binding_type(name)?;
+        let may_be_narrowed = matches!(
+            transparent_codegen_type(&ty),
+            Type::Union(_) | Type::Optional(_) | Type::Result { .. }
+        );
+        Some(
+            may_be_narrowed
+                .then(|| self.load_concrete_type(name))
+                .flatten()
+                .unwrap_or(ty),
+        )
+    }
+
+    pub(crate) fn restore_concrete_types(&mut self, outer: OuterNarrowing) {
+        if let (Some(scope), Some(paths)) = (self.narrowed_paths.last_mut(), outer.paths) {
+            *scope = paths;
+        }
+        let unchanged = self.var_concrete_types.last().map(|scope| {
+            outer
+                .types
+                .iter()
+                .zip(&outer.applied)
+                .map(|((name, _), applied)| scope.get(name) == applied.as_ref())
+                .collect::<Vec<_>>()
+        });
+        let entries = outer.types.into_iter().zip(unchanged.unwrap_or_default());
+        for ((name, previous), unchanged) in entries.rev() {
+            if !unchanged {
+                continue;
+            }
+            if let (Some(scope), Some(settled)) =
+                (self.condition_settled_types.last_mut(), &outer.settled)
+            {
+                match settled.get(&name) {
+                    Some(ty) => scope.insert(name.clone(), ty.clone()),
+                    None => scope.remove(&name),
+                };
+            }
+            match previous {
+                Some(ty) => self.store_concrete_type(&name, ty),
+                None => {
+                    if let Some(scope) = self.var_concrete_types.last_mut() {
+                        scope.remove(&name);
+                    }
+                }
+            }
+        }
     }
 
     fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
@@ -149,7 +290,10 @@ impl<'ctx> Codegen<'ctx> {
             StmtKind::VarDecl { .. } => self.emit_var_decl_stmt(stmt, fn_val),
             StmtKind::Assign { .. }
             | StmtKind::IndexAssign { .. }
-            | StmtKind::FieldAssign { .. } => self.emit_assignment_stmt(stmt, fn_val),
+            | StmtKind::FieldAssign { .. } => {
+                self.emit_assignment_stmt(stmt, fn_val)?;
+                self.own_lent_assignment(stmt)
+            }
             StmtKind::Return { .. } | StmtKind::Break { .. } | StmtKind::Continue => {
                 self.emit_flow_exit_stmt(stmt, fn_val)
             }
@@ -182,6 +326,11 @@ impl<'ctx> Codegen<'ctx> {
                     args,
                 } = expr.kind()
                 {
+                    if callee == crate::core::async_scope_exit::SCOPE_RELEASE
+                        && let Some(ExprKind::Ident(name)) = args.first().map(Expr::kind)
+                    {
+                        return self.emit_scope_release(name);
+                    }
                     let is_user_defined = self.fn_signatures.contains_key(callee)
                         || self.generic_fns.contains_key(callee)
                         || self.load_var(callee).is_some();
@@ -638,18 +787,7 @@ impl<'ctx> Codegen<'ctx> {
         else_block: Option<&[Stmt]>,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        let typeof_narrowing = Self::detect_typeof_narrowing(cond);
-        let is_narrowing = Self::detect_is_narrowing(cond);
-        let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
-        let optional_path_narrowing =
-            codegen_expression_path(cond).filter(|path| path.contains('.'));
-        let result_narrowing = Self::detect_result_narrowing(cond);
-        let discriminant_narrowing = self.detect_discriminant_narrowing(cond);
-        let cond_val = if let Some(narrowing) = &discriminant_narrowing {
-            self.emit_discriminant_condition(narrowing)?
-        } else {
-            self.emit_condition_value(cond)?
-        };
+        let cond_val = self.emit_condition_value(cond)?;
         // `pending_owned_native_results` is a single flat, compile-time list:
         // whichever statement's own end-of-statement discard happens to run
         // *next* is the one that emits the `free` for anything still on it,
@@ -678,46 +816,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(then_bb);
         self.push_scope();
-        if let Some((name, type_name, type_in_then)) = &typeof_narrowing
-            && let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then)
-        {
-            self.store_concrete_type(name, concrete);
-        }
-        if let Some((name, target, target_in_then)) = &is_narrowing
-            && !self.apply_error_subtype_narrowing(name, target, *target_in_then)
-            && let Some(concrete) = self.is_branch_type(name, target, *target_in_then)
-        {
-            self.store_concrete_type(name, concrete);
-        }
-        if let Some(name) = &optional_narrowing
-            && let Some(concrete) = self.optional_present_type(name)
-        {
-            self.store_concrete_type(name, concrete);
-        }
-        if let Some(path) = &optional_path_narrowing
-            && let Some(scope) = self.narrowed_paths.last_mut()
-        {
-            scope.insert(path.clone());
-        }
-        if let Some((name, success_in_then)) = &result_narrowing {
-            if *success_in_then {
-                if let Some(concrete) = self.result_success_type(name) {
-                    self.store_concrete_type(name, concrete);
-                }
-            } else if let Some(concrete) = self.result_error_type(name) {
-                self.store_concrete_type(name, concrete);
-            }
-        }
-        if let Some(narrowing) = &discriminant_narrowing
-            && let Some(concrete) = self.discriminant_branch_type(
-                &narrowing.name,
-                &narrowing.field,
-                &narrowing.literal,
-                narrowing.matches_in_then,
-            )
-        {
-            self.store_concrete_type(&narrowing.name, concrete);
-        }
+        self.apply_condition_narrowing(cond, true);
         for stmt in then_block {
             self.emit_stmt(stmt, fn_val)?;
         }
@@ -734,36 +833,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(else_bb);
         if let Some(else_stmts) = else_block {
             self.push_scope();
-            if let Some((name, success_in_then)) = &result_narrowing {
-                if !*success_in_then {
-                    if let Some(concrete) = self.result_success_type(name) {
-                        self.store_concrete_type(name, concrete);
-                    }
-                } else if let Some(concrete) = self.result_error_type(name) {
-                    self.store_concrete_type(name, concrete);
-                }
-            }
-            if let Some((name, type_name, type_in_then)) = &typeof_narrowing
-                && let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then)
-            {
-                self.store_concrete_type(name, concrete);
-            }
-            if let Some((name, target, target_in_then)) = &is_narrowing
-                && !self.apply_error_subtype_narrowing(name, target, !*target_in_then)
-                && let Some(concrete) = self.is_branch_type(name, target, !*target_in_then)
-            {
-                self.store_concrete_type(name, concrete);
-            }
-            if let Some(narrowing) = &discriminant_narrowing
-                && let Some(concrete) = self.discriminant_branch_type(
-                    &narrowing.name,
-                    &narrowing.field,
-                    &narrowing.literal,
-                    !narrowing.matches_in_then,
-                )
-            {
-                self.store_concrete_type(&narrowing.name, concrete);
-            }
+            self.apply_condition_narrowing(cond, false);
             for stmt in else_stmts {
                 self.emit_stmt(stmt, fn_val)?;
             }
@@ -783,9 +853,29 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
-        let value = self.emit_expr(cond)?;
+        let outer = self.apply_known_conditions(cond.span);
+        let value = self.emit_known_condition_value(cond);
+        self.restore_concrete_types(outer);
+        value
+    }
+
+    fn emit_known_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
+        if let Some(narrowing) = self.detect_discriminant_narrowing(cond)
+            && self.tag_answers(&narrowing)
+        {
+            return self.emit_discriminant_condition(&narrowing);
+        }
+        // The condition ends here, whatever the statement around it awaits.
+        self.async_temporaries_tracked += 1;
+        let emitted = self.emit_expr(cond);
+        self.async_temporaries_tracked -= 1;
+        let value = emitted?;
         self.discard_owned_native_result();
-        if matches!(self.expr_type_hint(cond), Some(Type::Optional(_))) {
+        let hint = self.expr_type_hint(cond);
+        if matches!(
+            hint.as_ref().map(transparent_codegen_type),
+            Some(Type::Optional(_))
+        ) {
             return Ok(self
                 .builder
                 .build_is_not_null(value.into_pointer_value(), "optional.is_present")
@@ -810,44 +900,83 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into_int_value())
     }
 
-    pub(super) fn apply_condition_narrowing(&mut self, cond: &Expr, in_then: bool) {
-        if in_then
-            && let Some(name) = Self::detect_optional_presence_narrowing(cond)
-            && let Some(concrete) = self.optional_present_type(&name)
-        {
-            self.store_concrete_type(&name, concrete);
-        }
-        if let Some((name, success_in_then)) = Self::detect_result_narrowing(cond) {
-            if success_in_then == in_then {
-                if let Some(concrete) = self.result_success_type(&name) {
-                    self.store_concrete_type(&name, concrete);
-                }
-            } else if let Some(concrete) = self.result_error_type(&name) {
-                self.store_concrete_type(&name, concrete);
+    /// Gives the bindings and paths `cond` tests what they are known to hold
+    /// when it holds, or when it does not.
+    pub(super) fn apply_condition_narrowing(&mut self, cond: &Expr, holds: bool) {
+        for (part, holds) in tyrus_core::exit_narrowing::condition_parts(cond, holds) {
+            if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(part) {
+                self.apply_error_subtype_narrowing(&name, &target, target_in_then == holds);
             }
         }
-        if let Some((name, type_name, type_in_then)) = Self::detect_typeof_narrowing(cond)
-            && let Some(concrete) =
-                self.typeof_branch_type(&name, &type_name, type_in_then == in_then)
-        {
+        for (name, concrete) in self.condition_types(cond, holds) {
+            if name.contains('.') {
+                if let Some(scope) = self.narrowed_paths.last_mut() {
+                    scope.insert(name);
+                }
+                continue;
+            }
+            if let Some(scope) = self.condition_settled_types.last_mut() {
+                scope.insert(name.clone(), concrete.clone());
+            }
             self.store_concrete_type(&name, concrete);
         }
-        if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(cond)
-            && !self.apply_error_subtype_narrowing(&name, &target, target_in_then == in_then)
-            && let Some(concrete) = self.is_branch_type(&name, &target, target_in_then == in_then)
-        {
-            self.store_concrete_type(&name, concrete);
+    }
+
+    fn presence_test(part: &Expr, holds: bool) -> (&Expr, bool) {
+        match part.kind() {
+            ExprKind::Not(inner) => (inner.as_ref(), !holds),
+            _ => (part, holds),
         }
-        if let Some(narrowing) = self.detect_discriminant_narrowing(cond)
-            && let Some(concrete) = self.discriminant_branch_type(
-                &narrowing.name,
-                &narrowing.field,
-                &narrowing.literal,
-                narrowing.matches_in_then == in_then,
-            )
-        {
-            self.store_concrete_type(&narrowing.name, concrete);
+    }
+
+    /// The type of each binding and field path `cond` settles, in the order it tests them:
+    /// a later test of a binding reads what the earlier ones left of it.
+    pub(crate) fn condition_types(&self, cond: &Expr, holds: bool) -> Vec<(String, Type)> {
+        let known = self.present_in_arm.borrow().len();
+        for (part, holds) in tyrus_core::exit_narrowing::condition_parts(cond, holds) {
+            let learn = |name: &str, ty: Option<Type>| {
+                self.present_in_arm
+                    .borrow_mut()
+                    .extend(ty.map(|ty| (name.to_string(), ty)));
+            };
+            let (tested, present) = Self::presence_test(part, holds);
+            if present && let Some(name) = Self::detect_optional_presence_narrowing(tested) {
+                learn(&name, self.optional_present_type(&name));
+            } else if present
+                && !self.exit_narrowing.is_changeable(tested.span)
+                && let Some(path) = codegen_expression_path(tested)
+                && let Some(ty) = self.declared_expr_type_hint(tested)
+                && let Type::Optional(present) = transparent_codegen_type(&ty)
+            {
+                learn(&path, Some(present.as_ref().clone()));
+            }
+            if let Some((name, success_in_then)) = Self::detect_result_narrowing(part) {
+                let settled = if success_in_then == holds {
+                    self.result_success_type(&name)
+                } else {
+                    self.result_error_type(&name)
+                };
+                learn(&name, settled);
+            }
+            if let Some((name, type_name, type_in_then)) = Self::detect_typeof_narrowing(part) {
+                let settled = self.typeof_branch_type(&name, &type_name, type_in_then == holds);
+                learn(&name, settled);
+            }
+            if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(part) {
+                let settled = self.is_branch_type(&name, &target, target_in_then == holds);
+                learn(&name, settled);
+            }
+            if let Some(narrowing) = self.detect_discriminant_narrowing(part) {
+                let settled = self.discriminant_branch_type(
+                    &narrowing.name,
+                    &narrowing.field,
+                    &narrowing.literal,
+                    narrowing.matches_in_then == holds,
+                );
+                learn(&narrowing.name, settled);
+            }
         }
+        self.present_in_arm.borrow_mut().split_off(known)
     }
 
     pub(super) fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
@@ -870,18 +999,22 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn path_is_narrowed(&self, path: &str) -> bool {
         self.narrowed_paths.iter().any(|scope| scope.contains(path))
+            || self
+                .present_in_arm
+                .borrow()
+                .iter()
+                .any(|(known, _)| known == path)
     }
 
     pub(super) fn optional_present_type(&self, name: &str) -> Option<Type> {
-        let (_, ty) = self.load_var(name)?;
-        match ty {
-            Type::Optional(inner) => Some(*inner),
+        match transparent_codegen_type(&self.binding_type(name)?) {
+            Type::Optional(inner) => Some(inner.as_ref().clone()),
             _ => None,
         }
     }
 
     pub(super) fn result_success_type(&self, name: &str) -> Option<Type> {
-        let (_, ty) = self.load_var(name)?;
+        let ty = self.binding_type(name)?;
         match self.resolve_type(&ty) {
             Type::Result { success, .. } => Some(*success),
             _ => None,
@@ -963,9 +1096,10 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => name.clone(),
             _ => return None,
         };
-        let is_union = self
-            .load_var(&name)
-            .is_some_and(|(_, ty)| matches!(transparent_codegen_type(&ty), Type::Union(_)));
+        let is_union = [self.binding_type(&name), self.load_concrete_type(&name)]
+            .into_iter()
+            .flatten()
+            .any(|ty| matches!(transparent_codegen_type(&ty), Type::Union(_)));
         if !is_union {
             return None;
         }
@@ -1011,6 +1145,20 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    /// Whether the variant a binding holds settles the condition by itself.
+    fn tag_answers(&self, narrowing: &DiscriminantNarrowing) -> bool {
+        let Some((_, ty)) = self.load_var(&narrowing.name) else {
+            return false;
+        };
+        let Type::Union(variants) = transparent_codegen_type(&ty) else {
+            return false;
+        };
+        variants.iter().all(|variant| {
+            self.variant_discriminant_matches(variant, &narrowing.field, &narrowing.literal)
+                .is_some()
+        })
+    }
+
     fn emit_discriminant_condition(
         &self,
         narrowing: &DiscriminantNarrowing,
@@ -1040,8 +1188,8 @@ impl<'ctx> Codegen<'ctx> {
                 })
             })
             .filter(|(_, variant)| {
-                Self::variant_discriminant_matches(variant, &narrowing.field, &narrowing.literal)
-                    == narrowing.matches_in_then
+                self.variant_discriminant_matches(variant, &narrowing.field, &narrowing.literal)
+                    == Some(narrowing.matches_in_then)
             })
             .map(|(index, _)| index as u64)
             .collect::<Vec<_>>();
@@ -1100,18 +1248,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn is_branch_type(&self, name: &str, target: &Type, holds_in_branch: bool) -> Option<Type> {
-        let current_ty = self.current_union_flow_type(name)?;
-        match transparent_codegen_type(&current_ty) {
-            Type::Union(variants) => {
-                let narrowed = variants
-                    .iter()
-                    .filter(|variant| self.types_assignable(variant, target) == holds_in_branch)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                Self::type_from_narrowed_variants(narrowed)
-            }
-            _ => None,
-        }
+        self.narrowed_union(name, |variant| {
+            self.types_assignable(variant, target) == holds_in_branch
+        })
     }
 
     fn typeof_branch_type(
@@ -1120,23 +1259,9 @@ impl<'ctx> Codegen<'ctx> {
         type_name: &str,
         type_in_branch: bool,
     ) -> Option<Type> {
-        let current_ty = self.current_union_flow_type(name)?;
-        match transparent_codegen_type(&current_ty) {
-            Type::Union(variants) => {
-                let narrowed = variants
-                    .iter()
-                    .filter(|variant| {
-                        (Self::type_string_for_variant(variant) == type_name) == type_in_branch
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                Self::type_from_narrowed_variants(narrowed).filter(|ty| !matches!(ty, Type::Never))
-            }
-            ty if type_in_branch && Self::type_string_for_variant(ty) == type_name => {
-                Some(ty.clone())
-            }
-            _ => None,
-        }
+        self.narrowed_union(name, |variant| {
+            (Self::type_string_for_variant(variant) == type_name) == type_in_branch
+        })
     }
 
     fn discriminant_branch_type(
@@ -1146,18 +1271,32 @@ impl<'ctx> Codegen<'ctx> {
         literal: &Expr,
         matches_branch: bool,
     ) -> Option<Type> {
-        let current_ty = self.current_union_flow_type(name)?;
-        let Type::Union(variants) = transparent_codegen_type(&current_ty) else {
-            return None;
-        };
-        let narrowed = variants
-            .iter()
-            .filter(|variant| {
-                Self::variant_discriminant_matches(variant, field, literal) == matches_branch
+        self.narrowed_union(name, |variant| {
+            self.variant_discriminant_matches(variant, field, literal)
+                .is_none_or(|matches| matches == matches_branch)
+        })
+    }
+
+    /// The variants of the union `name` that `keeps` accepts. A branch that the
+    /// variant known so far rules out never runs, but it is still emitted, with
+    /// the type the whole union gives it.
+    fn narrowed_union(&self, name: &str, keeps: impl Fn(&Type) -> bool) -> Option<Type> {
+        let declared = self.binding_type(name);
+        [self.load_concrete_type(name), declared]
+            .into_iter()
+            .flatten()
+            .find_map(|ty| {
+                let variants = match transparent_codegen_type(&ty) {
+                    Type::Union(variants) => {
+                        variants.iter().filter(|v| keeps(v)).cloned().collect()
+                    }
+                    Type::Optional(_) | Type::Result { .. } => Vec::new(),
+                    concrete if keeps(concrete) => vec![concrete.clone()],
+                    _ => Vec::new(),
+                };
+                Self::type_from_narrowed_variants(variants)
+                    .filter(|narrowed| !matches!(narrowed, Type::Never))
             })
-            .cloned()
-            .collect::<Vec<_>>();
-        Self::type_from_narrowed_variants(narrowed)
     }
 
     fn current_union_flow_type(&self, name: &str) -> Option<Type> {
@@ -1165,18 +1304,42 @@ impl<'ctx> Codegen<'ctx> {
             .or_else(|| self.load_var(name).map(|(_, ty)| ty))
     }
 
-    fn variant_discriminant_matches(variant: &Type, field: &str, literal: &Expr) -> bool {
-        let Type::Object(fields) = transparent_codegen_type(variant) else {
-            return false;
+    /// Whether `variant.field === literal` holds for every value of the
+    /// variant, or for none. `None` when it depends on the value.
+    fn variant_discriminant_matches(
+        &self,
+        variant: &Type,
+        field: &str,
+        literal: &Expr,
+    ) -> Option<bool> {
+        let Some(fields) = self.declared_fields(variant) else {
+            return Some(false);
         };
         let Some(field_ty) = fields
             .iter()
             .find(|candidate| candidate.name == field)
             .map(field_storage_type)
         else {
-            return false;
+            return Some(false);
         };
-        matches!(transparent_codegen_type(&field_ty), Type::Lit(expected) if Self::literal_expr_matches(expected, literal))
+        self.type_equals_literal(&field_ty, literal)
+    }
+
+    fn type_equals_literal(&self, ty: &Type, literal: &Expr) -> Option<bool> {
+        match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Lit(expected) => Some(Self::literal_expr_matches(expected, literal)),
+            Type::Union(variants) => {
+                let mut answers = variants
+                    .iter()
+                    .map(|variant| self.type_equals_literal(variant, literal));
+                let first = answers.next()??;
+                answers.all(|answer| answer == Some(first)).then_some(first)
+            }
+            Type::Optional(inner) => self
+                .type_equals_literal(inner, literal)
+                .filter(|answer| !answer),
+            _ => None,
+        }
     }
 
     fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
@@ -1189,6 +1352,16 @@ impl<'ctx> Codegen<'ctx> {
 
     fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
         match (expected, actual) {
+            (
+                Expr {
+                    kind: ExprKind::Neg(expected),
+                    ..
+                },
+                Expr {
+                    kind: ExprKind::Neg(actual),
+                    ..
+                },
+            ) => Self::literal_expr_matches(expected, actual),
             (
                 Expr {
                     kind: ExprKind::StrLit(expected),
@@ -1269,11 +1442,18 @@ impl<'ctx> Codegen<'ctx> {
             && let Some(discriminated) = variants.iter().find(|variant| {
                 fields.iter().any(|(field, value)| {
                     Self::is_narrowing_literal(value)
-                        && Self::variant_discriminant_matches(variant, field, value)
+                        && self.variant_discriminant_matches(variant, field, value) == Some(true)
                 })
             })
         {
             return discriminated.clone();
+        }
+        if let ExprKind::ObjectLit(written) = expr.kind()
+            && let Some(shaped) = variants
+                .iter()
+                .find(|variant| self.object_literal_fits(written, variant))
+        {
+            return shaped.clone();
         }
         if matches!(
             expr.kind(),
@@ -1306,6 +1486,20 @@ impl<'ctx> Codegen<'ctx> {
         variants[0].clone()
     }
 
+    /// Whether an object literal with the fields `written` is a whole `ty`.
+    fn object_literal_fits(&self, written: &[(String, Expr)], ty: &Type) -> bool {
+        let resolved = self.resolve_type(ty);
+        let Some(fields) = self.async_object_fields(&resolved) else {
+            return false;
+        };
+        written
+            .iter()
+            .all(|(name, _)| fields.iter().any(|field| field.name == *name))
+            && fields
+                .iter()
+                .all(|field| field.optional || written.iter().any(|(name, _)| *name == field.name))
+    }
+
     pub(super) fn emit_if_expr(
         &mut self,
         cond: &Expr,
@@ -1320,44 +1514,6 @@ impl<'ctx> Codegen<'ctx> {
 
         self.emit_if_stmt(cond, then_block, else_block, current_fn)?;
         Ok(self.context.i32_type().const_int(0, false).into())
-    }
-
-    fn emit_conditional_return_owned_bit(&mut self, fn_val: FunctionValue<'ctx>, expr: &Expr) {
-        let Ok(name) = fn_val.get_name().to_str() else {
-            return;
-        };
-        if !self.fn_conditionally_owned_returns.contains(name) {
-            return;
-        }
-        let owned_bit = match expr.kind() {
-            ExprKind::NewMap { .. } | ExprKind::NewSet { .. } => {
-                self.context.bool_type().const_int(1, false)
-            }
-            ExprKind::Ident(local) => {
-                if let Some(bit) = self
-                    .conditionally_owned_vars
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.get(local))
-                    .copied()
-                {
-                    bit
-                } else {
-                    let owned = self
-                        .owned_native_vars
-                        .iter()
-                        .rev()
-                        .find_map(|scope| scope.get(local))
-                        .is_some_and(|plan| *plan == ReleasePlan::Deep);
-                    self.context.bool_type().const_int(owned as u64, false)
-                }
-            }
-            _ => self.context.bool_type().const_int(0, false),
-        };
-        let global = self.get_or_declare_return_owned();
-        self.builder
-            .build_store(global.as_pointer_value(), owned_bit)
-            .unwrap();
     }
 
     pub(super) fn get_or_declare_return_owned(&self) -> GlobalValue<'ctx> {
@@ -1516,7 +1672,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// A declaration that reads a field through a reference copies it, because
     /// the value still belongs to whoever lent it.
-    fn copy_field_read_through_reference(
+    fn copy_field_the_source_keeps(
         &mut self,
         binding: &str,
         value: &Expr,
@@ -1528,8 +1684,10 @@ impl<'ctx> Codegen<'ctx> {
             || !self.async_results.is_empty()
             || self.async_frame_owns_value(binding)
             || matches!(declared, Type::Ref(_) | Type::MutRef(_))
-            || transparent_codegen_type(&declared).is_copy()
-            || !field_move_root(value).is_some_and(|root| self.is_reference_binding(root))
+            || transparent_codegen_type(&declared).is_plain_data()
+            || !(field_move_root(value).is_some_and(|root| {
+                self.is_reference_binding(root) || self.is_caught_binding(root)
+            }) || crate::core::value_ownership::is_copied_with_functions(&declared))
         {
             return Ok(val);
         }
@@ -1538,6 +1696,16 @@ impl<'ctx> Codegen<'ctx> {
         };
         self.record_owned_native_result_with(copied, declared, ReleasePlan::Deep);
         Ok(copied)
+    }
+
+    /// A `catch` binding is released by what the throw said about it, known
+    /// only when the program runs, so a field read from it is copied.
+    fn is_caught_binding(&self, name: &str) -> bool {
+        self.load_var(name).is_some_and(|(slot, _)| {
+            self.catch_binding_releases
+                .iter()
+                .any(|release| release.name == name && release.error_slot == slot)
+        })
     }
 
     fn take_field_moved_by_declaration(
@@ -1551,7 +1719,9 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         };
         let declared = self.resolve_type(ty);
-        if transparent_codegen_type(&declared).is_copy() {
+        if transparent_codegen_type(&declared).is_plain_data()
+            || crate::core::value_ownership::is_copied_with_functions(&declared)
+        {
             return Ok(());
         }
         let Some(root) = field_move_root(value) else {
@@ -1562,7 +1732,10 @@ impl<'ctx> Codegen<'ctx> {
         }
         // Through a reference the field stays the borrowed value's: emptying it
         // would erase the caller's data, so the binding took a copy instead.
-        if self.async_frame_owns_value(binding) || self.is_reference_binding(root) {
+        if self.async_frame_owns_value(binding)
+            || self.is_reference_binding(root)
+            || self.is_caught_binding(root)
+        {
             return Ok(());
         }
         let Some(owner_type) = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty)) else {
@@ -1598,13 +1771,17 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             ExprKind::FieldAccess { object, field } => {
-                let parent = self.field_release_plan(object)?;
+                // What a field belongs to is the value, wherever it is boxed.
+                let mut parent = self.field_release_plan(object)?;
+                while let ReleasePlan::Box(present) = parent {
+                    parent = *present;
+                }
                 let owner_type = self
                     .expr_type_hint(object)
                     .map(|ty| self.resolve_type(&ty))?;
                 let index = self.struct_field_index(&owner_type, field)? as usize;
                 match parent {
-                    ReleasePlan::Deep => Some(ReleasePlan::Deep),
+                    whole @ (ReleasePlan::Deep | ReleasePlan::Value) => Some(whole),
                     ReleasePlan::Fields(plans) => plans
                         .into_iter()
                         .find(|(candidate, _)| *candidate == index)
@@ -1628,12 +1805,7 @@ impl<'ctx> Codegen<'ctx> {
                     .finally_scopes
                     .pop()
                     .expect("internal: missing finally scope");
-                for stmt in &scope.body {
-                    if self.current_block_terminated() {
-                        break;
-                    }
-                    self.emit_stmt(stmt, fn_val)?;
-                }
+                self.emit_finally_on_exit(&scope, fn_val)?;
                 if self.current_block_terminated() {
                     break;
                 }
@@ -1685,18 +1857,47 @@ impl<'ctx> Codegen<'ctx> {
             if exiting_loop_depth.is_some_and(|depth| scope.loop_depth < depth) {
                 continue;
             }
-            for stmt in &scope.body {
-                if self.current_block_terminated() {
-                    break;
-                }
-                self.emit_stmt(stmt, fn_val)?;
-            }
+            self.emit_finally_on_exit(&scope, fn_val)?;
             if self.current_block_terminated() {
                 break;
             }
         }
         self.finally_scopes = saved;
         Ok(())
+    }
+
+    /// Runs a `finally` on the way out of its `try`. What it throws belongs to
+    /// the handlers around the `try`, not to the one being left.
+    fn emit_finally_on_exit(
+        &mut self,
+        scope: &FinallyScope,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let contexts = self.catch_context_restores.clone();
+        self.restore_catch_contexts_since(scope.scope_depth);
+        self.catch_context_restores
+            .retain(|(_, _, depth)| *depth < scope.scope_depth);
+        let result = scope.body.iter().try_for_each(|stmt| {
+            if self.current_block_terminated() {
+                return Ok(());
+            }
+            self.emit_stmt(stmt, fn_val)
+        });
+        self.catch_context_restores = contexts;
+        result
+    }
+
+    /// Puts back the handler that was active before the scopes from `depth` on
+    /// installed theirs. A handler left behind would receive the next error
+    /// after its function has already returned.
+    pub(super) fn restore_catch_contexts_since(&self, depth: usize) {
+        if let Some((catch_top, previous, _)) = self
+            .catch_context_restores
+            .iter()
+            .find(|(_, _, installed)| *installed >= depth)
+        {
+            self.builder.build_store(*catch_top, *previous).unwrap();
+        }
     }
 
     pub(super) fn emit_pending_validation_cleanups(&self, exiting_loop_depth: Option<usize>) {

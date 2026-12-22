@@ -1,0 +1,25 @@
+const r = (n: i32): Result<i32, string> => {
+    if (n > 0) {
+        return Ok(n);
+    }
+
+    return Err("bad");
+};
+
+function main(): void {
+    const a = r(1);
+    const b = r(2);
+
+    if (a && b) {
+        print(a + b);
+    }
+
+    const c = r(0);
+
+    if (!c) {
+        print(c);
+        return;
+    }
+
+    print(c);
+}

@@ -1,0 +1,7 @@
+function main(): void {
+    const f: f64 = 3.99;
+    print(f as i32, -3.99 as i32, 7 as f64, 300 as i64);
+    const i: i32 = 7;
+    print(i / 2, -7 / 2, -7 % 3, i as f64 / 2.0);
+    print(1.0 / 3.0, 1e21, 0.1 + 0.2, 100.0, 1.5e-7);
+}

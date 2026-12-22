@@ -1,4 +1,8 @@
 ```tyrus
+interface Account {
+    id: i32;
+}
+
 const findAccount = (found: boolean): Account? => {
     if (found) {
         return { id: 1 };
@@ -7,7 +11,7 @@ const findAccount = (found: boolean): Account? => {
     return; // empty
 };
 
-let pending: i32?; // starts empty
+let pending: string?; // starts empty
 const size: usize? = pending?.length;
 
 print(size ?? 0); // 0

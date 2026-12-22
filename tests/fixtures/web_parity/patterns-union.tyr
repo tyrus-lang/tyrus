@@ -1,0 +1,18 @@
+type Ev = { kind: "move"; x: i32 } | { kind: "stop" };
+
+function f(e: Ev): string {
+    match (e) {
+        ({ kind: "move", x }) => {
+            return `m${x}`;
+        }
+        ({ kind: "stop" }) => {
+            return "s";
+        }
+    }
+
+    return "?";
+}
+
+function main(): void {
+    print(f({ kind: "move", x: 2 }), f({ kind: "stop" }));
+}

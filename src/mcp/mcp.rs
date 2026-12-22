@@ -48,6 +48,7 @@ where
     F: std::future::Future<Output = Result<(), String>>,
 {
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(tyrus_core::COMPILER_STACK_SIZE)
         .enable_all()
         .build()
         .map_err(|error| format!("could not create the MCP runtime: {error}"))?;

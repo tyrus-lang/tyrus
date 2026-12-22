@@ -1,0 +1,9 @@
+function f(s: string?): string {
+    match (s) {
+        "a" => { return "A"; }
+        (v) => { return `v${v}`; }
+        _ => { return "absent"; }
+    }
+}
+function g(): string? { return; }
+function main(): void { print(f("a"), f("b"), f(g())); }

@@ -1,5 +1,5 @@
 ```tyrus
-import { rm, type FsError } from "tyrus:fs";
+import { RmOptions, rm, type FsError } from "tyrus:fs";
 
 match (rm("temp.txt")) {
     Ok(_) => {}

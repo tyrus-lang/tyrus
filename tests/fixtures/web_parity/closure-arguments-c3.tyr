@@ -1,0 +1,14 @@
+function id(g: () => string): () => string {
+    return g;
+}
+
+function use(p: string): () => string {
+    return id(() => {
+        return p;
+    });
+}
+
+function main(): void {
+    const g = use("p".repeat(5));
+    print(g());
+}

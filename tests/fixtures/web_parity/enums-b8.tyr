@@ -1,0 +1,39 @@
+enum E {
+    A(i32),
+    B,
+}
+
+interface P {
+    e: E;
+}
+
+function main(): void {
+    let l: E[] = [
+        E.A(3),
+        E.B,
+    ];
+
+    l.push(E.A(4));
+
+    for (const e of l) {
+        match (e) {
+            E.A(n) => {
+                print(n);
+            }
+            E.B => {
+                print("b");
+            }
+        }
+    }
+
+    const p: P = { e: E.A(5) };
+    const q = p;
+
+    match (q.e) {
+        E.A(n) => {
+            print(n);
+        }
+        E.B => {
+        }
+    }
+}

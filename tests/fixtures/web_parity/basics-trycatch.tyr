@@ -1,0 +1,33 @@
+interface E {
+    code: string;
+    message: string;
+}
+
+function f(n: i32): i32 throws E {
+    if (n > 1) {
+        const e: E = {
+            code: "BIG",
+            message: `n ${n}`,
+        };
+
+        throw e;
+    }
+
+    return n;
+}
+
+function g(n: i32): string {
+    try {
+        const v: i32 = f(n);
+        return `v${v}`;
+    } catch (e: E) {
+        return e.code + e.message;
+    } finally {
+        print("fin");
+    }
+}
+
+function main(): void {
+    print(g(1));
+    print(g(2));
+}

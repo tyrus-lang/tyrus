@@ -220,6 +220,7 @@ impl Renamer {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 self.expr(expr, renaming);
                 for arm in arms {

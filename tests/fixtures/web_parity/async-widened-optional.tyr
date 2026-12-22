@@ -1,0 +1,40 @@
+interface N {
+    n: i32;
+    s: string;
+}
+
+const sleep = async (ms: i32): Promise<string> => {
+    return `${ms}` + "s";
+};
+
+const mk = (n: i32): N? => {
+    if (n < 0) {
+        return;
+    }
+
+    return {
+        n,
+        s: "s" + `${n}`,
+    };
+};
+
+async function main(): Promise<void> {
+    let p = mk(1);
+
+    if (p) {
+        const a = p.n;
+        await sleep(1);
+        p = mk(5);
+        print(a, p?.n ?? 0);
+    }
+
+    if (!p) {
+        return;
+    }
+
+    p.n = 3;
+    await sleep(1);
+    print(p.n, p.s);
+    p.s += "!";
+    print(p.s);
+}

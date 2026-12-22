@@ -243,6 +243,8 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_unconditional_branch(after_block)
             .unwrap();
+        // The handler leaves the function, and none of this was made there.
+        let (owned, conditional) = self.take_statement_results();
 
         self.builder.position_at_end(error_block);
         self.builder.build_store(catch_top, previous).unwrap();
@@ -298,11 +300,15 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(after_block);
         self.store_var(name, binding_slot, binding_ty);
+        self.pending_owned_native_results.extend(owned);
+        self.pending_conditionally_owned_results.extend(conditional);
+        self.transfer_owned_native_result(name, success);
+        self.transfer_conditionally_owned_result(name, success);
         Ok(())
     }
 
     pub(super) fn result_error_type(&self, name: &str) -> Option<Type> {
-        let (_, ty) = self.load_var(name)?;
+        let ty = self.binding_type(name)?;
         match self.resolve_type(&ty) {
             Type::Result { error, .. } => Some(*error),
             _ => None,
@@ -494,7 +500,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let struct_type = self.llvm_type(subtype).into_struct_type();
         for field in fields {
-            if field.name == "message" || field.name == "code" || field.ty.is_copy() {
+            if field.name == "message" || field.name == "code" || field.ty.is_plain_data() {
                 continue;
             }
             let Some(index) = self.struct_field_index(subtype, &field.name) else {
@@ -624,7 +630,8 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 self.emit_expr(expr)?
             };
-        self.forget_owned_native_result(value);
+        let source = value;
+        let source_plan = self.take_owned_native_result(value);
         let thrown = Self::thrown_value_kind(&thrown_ty);
         if let Some(completion) = self
             .async_finally_completion_scopes
@@ -688,7 +695,13 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             None
         };
-        let mut owned = self.emit_thrown_value_owned_bit(thrown, expr);
+        let mut owned = if matches!(source_plan, Some(ReleasePlan::Deep))
+            && self.thrown_value_can_be_cloned(&thrown_ty)
+        {
+            self.context.bool_type().const_all_ones()
+        } else {
+            self.emit_thrown_value_owned_bit(thrown, expr)
+        };
         let borrowed_named_error = matches!(expr.kind(), ExprKind::Ident(name)
             if !self.match_result_bindings.iter().rev().any(|bindings| bindings.contains(name)))
             && matches!(transparent_codegen_type(&self.resolve_type(&thrown_ty)), Type::Named(name)
@@ -709,7 +722,7 @@ impl<'ctx> Codegen<'ctx> {
                 .get_zero_extended_constant()
                 .is_some_and(|value| value != 0)
             && !borrowed_named_error
-            && !thrown_ty.is_copy()
+            && !thrown_ty.is_plain_data()
             && self.async_owned_value_supported(&thrown_ty)
             && self.thrown_value_can_be_cloned(&thrown_ty)
             && kept_error_subtype.is_none()
@@ -722,6 +735,16 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
             owned = self.context.bool_type().const_all_ones();
             thrown_local = None;
+            if let Some(plan) = &source_plan {
+                self.emit_owned_native_release(source, &thrown_ty, plan);
+            }
+            // The copy is what travels, so what the statement allocated to
+            // build the original has no other end than this one.
+            self.discard_all_owned_native_results();
+        } else if matches!(thrown, ThrownValue::Str)
+            || matches!(source_plan, Some(ReleasePlan::Deep))
+        {
+            self.discard_all_owned_native_results();
         }
         self.emit_active_async_error_cleanups(thrown_local);
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
@@ -760,7 +783,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Array(element) | Type::Optional(element) => {
                 self.thrown_value_can_be_cloned(element)
             }
-            _ => ty.is_copy(),
+            _ => ty.is_plain_data(),
         }
     }
 
@@ -816,6 +839,21 @@ impl<'ctx> Codegen<'ctx> {
             .iter()
             .rev()
             .filter(|(binding, _)| exclude != Some(binding.as_str()))
+            .map(|(_, cleanup)| cleanup.clone())
+            .collect::<Vec<_>>();
+        for cleanup in cleanups {
+            self.emit_async_error_cleanup(&cleanup);
+        }
+    }
+
+    /// Releases the errors bound by the `catch` blocks that a `break` or a
+    /// `continue` leaves.
+    pub(super) fn emit_async_error_cleanups_since(&mut self, depth: usize) {
+        let cleanups = self
+            .async_error_cleanups
+            .iter()
+            .skip(depth)
+            .rev()
             .map(|(_, cleanup)| cleanup.clone())
             .collect::<Vec<_>>();
         for cleanup in cleanups {
@@ -2247,6 +2285,7 @@ impl<'ctx> Codegen<'ctx> {
             body: finally_body.unwrap_or_default().to_vec(),
             catches_throw: false,
             loop_depth: self.loop_stack.len(),
+            scope_depth: self.owned_native_vars.len(),
         });
         self.push_scope();
         let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
@@ -2289,6 +2328,7 @@ impl<'ctx> Codegen<'ctx> {
                 body: body.to_vec(),
                 catches_throw: true,
                 loop_depth: self.loop_stack.len(),
+                scope_depth: self.owned_native_vars.len(),
             });
         }
         self.push_scope();
@@ -2323,8 +2363,8 @@ impl<'ctx> Codegen<'ctx> {
         // ownership bit this catch received. A catch binding is not a
         // scope-owned local, so rechecking its ownership from local metadata
         // would report false and lose ownership of the thrown payload.
-        let tracks_owned_rethrow =
-            !self.resolve_type(catch_type).is_copy() && self.thrown_value_can_be_cloned(catch_type);
+        let tracks_owned_rethrow = !self.resolve_type(catch_type).is_plain_data()
+            && self.thrown_value_can_be_cloned(catch_type);
         if tracks_owned_rethrow {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), owned_slot));

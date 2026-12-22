@@ -13,6 +13,18 @@ Tyrus uses concise object syntax, while named interfaces and object aliases lowe
 
 `readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object. When a field's value is a local variable with the same name, write the name once, `{ active }` is shorthand for `{ active: active }`, and mixes freely with explicit `key: value` fields and with a spread update.
 
+### Types That Contain Themselves
+
+An interface may mention itself through an array, a `T?`, a `Map`, or an optional field, which keep their contents elsewhere:
+
+<!-- @include: ../.fragments/language/objects/type-reaching-itself.md -->
+
+A field that holds the type itself is `E3321`, since every value would need room for another one inside it, without end. The same goes for a cycle that passes through other types, and for the payload of an enum:
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-holding-itself.md -->
+:::
+
 ## Automatic Data Methods
 
 Every named data interface receives automatic data methods without annotations or declarations. The first four are regular instance calls, and `fromJson` is a static call on the concrete interface name. A behavior interface can define an instance method with the same name and takes precedence over the automatic method.
@@ -49,7 +61,7 @@ Produces a readable representation in declared field order, quotes and escapes s
 
 ### `toJson(options?: { pretty: boolean })`
 
-Encodes canonical JSON with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation. Keys are written in sorted order, not declaration order, so the same data always produces the same text: adding a field later does not move the ones already there. A `decimal` is written in plain notation, the same text it prints as: `12.50d` is `12.5`, with every digit preserved and no rounding.
+Encodes canonical JSON with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation. Keys are written in the order the interface declares them, so the same data always produces the same text. A `decimal` is written in plain notation, the same text it prints as: `12.50d` is `12.5`, with every digit preserved and no rounding.
 
 <!-- @include: ../.fragments/language/objects/automatic-data-to-json.md -->
 
@@ -410,7 +422,9 @@ Binds a type variable inside the constraint of a conditional, when the constrain
 
 Tagged unions narrow through literal discriminant checks. The compiler tracks positive and negative branches so each branch exposes the fields available for the narrowed variant set.
 
-Unions also work with enums for type-safe event payloads:
+A field every variant declares can be read without settling the variant. When some of them may leave it out, it reads as `T?`; when the variants give it unrelated types, reading it is refused (`E0609`). Such a field can be assigned only if it has the same type in every variant.
+
+An enum whose variants carry fields describes the same kind of value, with the variant in the place of the discriminant:
 
 <!-- @include: ../.fragments/language/objects/union-with-enums.md -->
 
@@ -419,5 +433,7 @@ Unions also work with enums for type-safe event payloads:
 Algebraic enums model a closed set of variants, where each variant may have no payload, positional payload fields, or named payload fields. A `match` over an algebraic enum must be exhaustive unless it includes `_`; tuple and struct patterns bind the selected payload directly.
 
 The web target preserves these variant and payload semantics with tagged JavaScript values. Tuple payloads use positional arrays and struct payloads retain named fields, so `match` bindings behave the same in web and native builds.
+
+A variant owns the values it carries. An enum can be copied, stored in fields, arrays and maps, captured by closures and kept across an `await` like any other value.
 
 <!-- @include: ../.fragments/language/objects/algebraic-enums.md -->

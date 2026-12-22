@@ -1,0 +1,50 @@
+// A value stored as a type laid out differently (`string[]` as `(string?)[]`,
+// an object with its fields in another order, a longer union) is rebuilt as a
+// copy the receiver owns, and the source keeps its own. A missing release shows
+// up as a leak and an extra one as a read of freed memory, synchronously and
+// across an `await`.
+
+interface Sorted {
+    name: string;
+    count: i32;
+}
+
+const words = (index: i32): string[] => [`first ${index}`, `second ${index}`];
+
+const measure = (values: (string?)[]): i32 => {
+    let total = 0;
+    for (const value of values) {
+        total += (value ?? "").length as i32;
+    }
+    return total;
+};
+
+const load = async (index: i32): Promise<string[]> => words(index);
+
+const label = async (index: i32): Promise<string> => `label ${index}`;
+
+const stored = (index: i32): i32 => {
+    const list = words(index);
+    const spread: (string?)[] = [...list, "extra"];
+    const written: { count: i32, name: string } = { count: index, name: `name ${index}` };
+    const sorted: Sorted = written;
+    const either: (string | i32)[] = words(index);
+    let replaced: (string?)[] = [];
+    replaced = words(index);
+    return measure(list) + measure(spread) + measure(replaced) + (sorted.name.length as i32) + (either.length as i32);
+};
+
+const main = async (): Promise<void> => {
+    let total = 0;
+    for (let index = 0; index < 5; index += 1) {
+        total += stored(index);
+        const loaded: (string?)[] = await load(index);
+        let current: string? = "none";
+        current = await label(index);
+        const local = `local ${index}`;
+        const boxed: string? = local;
+        total += measure(loaded) + ((current ?? "").length as i32) + ((boxed ?? "").length as i32);
+    }
+    print(total); // 435
+    console.log("assert:", 435);
+};

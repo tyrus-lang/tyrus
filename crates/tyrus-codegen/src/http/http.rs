@@ -1316,7 +1316,9 @@ impl<'ctx> Codegen<'ctx> {
         let boxed = |this: &mut Self, name: &str, ty: Type| -> Result<_, String> {
             match fields.iter().find(|(field, _)| field == name) {
                 Some((_, expr)) => {
+                    // The runtime releases the options as it reads them.
                     let inner = this.emit_expr_as(expr, &ty)?;
+                    let inner = this.own_promise_payload(expr, inner, &ty)?;
                     this.emit_optional_box(inner, &ty)
                 }
                 None => Ok(pointer.const_null()),

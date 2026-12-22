@@ -1,0 +1,5 @@
+function main(): void {
+    const r = /(\w+)@(\w+)\.com/i;
+    print(r.test("me@site.com"), r.test("no"));
+    print("a1b22c".replace(/\d+/, "#"), "a,b;c".split(/[,;]/).length);
+}

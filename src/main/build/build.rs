@@ -128,10 +128,16 @@ pub(super) fn cmd_build(
         process::exit(1);
     }
 
+    // Tests of a web project run natively; only the program itself is a page.
+    let is_page = config.project.target.as_deref() == Some("web")
+        && compile_target == codegen::CompileTarget::Native
+        && !test_mode;
     let restriction = if sandbox {
         module_loader::ModuleRestriction::Sandbox
     } else if matches!(compile_target, codegen::CompileTarget::Wasm) {
         module_loader::ModuleRestriction::WasmTarget
+    } else if is_page {
+        module_loader::ModuleRestriction::WebTarget
     } else {
         module_loader::ModuleRestriction::None
     };
@@ -208,6 +214,23 @@ pub(super) fn cmd_build(
         fs::create_dir_all(&profile_dir).unwrap();
         (profile_dir, project_name.clone())
     };
+
+    if is_page {
+        emit_web_artifacts(
+            &target_dir,
+            &artifact_dir,
+            dir,
+            &program,
+            env_schema.as_ref(),
+            env_sealed,
+            optimized,
+            dev_web_inspector,
+            tailwind_cli.as_deref(),
+        );
+        let page = dir.join("dist");
+        eprintln!("  Finished → {}", page.display());
+        return page;
+    }
 
     let ll_stem = artifact_dir.join(&artifact_stem);
     let ll_path = format!("{}.ll", ll_stem.display());
@@ -366,20 +389,6 @@ pub(super) fn cmd_build(
 
             return wasm_path;
         }
-    }
-
-    if config.project.target.as_deref() == Some("web") {
-        emit_web_artifacts(
-            &target_dir,
-            &artifact_dir,
-            dir,
-            &program,
-            env_schema.as_ref(),
-            env_sealed,
-            optimized,
-            dev_web_inspector,
-            tailwind_cli.as_deref(),
-        );
     }
 
     eprintln!("  Finished → {}", binary_path.display());
@@ -891,19 +900,19 @@ fn emit_web_artifacts(
     }
 
     let source_html_path = dir.join("index.html");
-    if source_html_path.is_file() {
-        if let Ok(content) = fs::read_to_string(&source_html_path) {
-            let rewritten = content
-                .replace("./target/web/app.js", "./app.js")
-                .replace("target/web/app.js", "./app.js")
-                .replace("./target/web/app.css", "./app.css")
-                .replace("target/web/app.css", "./app.css");
-            let dist_index = dist_dir.join("index.html");
-            if let Err(e) = fs::write(&dist_index, rewritten) {
-                eprintln!("warning: could not write `{}`: {e}", dist_index.display());
-            } else {
-                eprintln!("  Generated → {}", dist_index.display());
-            }
+    if source_html_path.is_file()
+        && let Ok(content) = fs::read_to_string(&source_html_path)
+    {
+        let rewritten = content
+            .replace("./target/web/app.js", "./app.js")
+            .replace("target/web/app.js", "./app.js")
+            .replace("./target/web/app.css", "./app.css")
+            .replace("target/web/app.css", "./app.css");
+        let dist_index = dist_dir.join("index.html");
+        if let Err(e) = fs::write(&dist_index, rewritten) {
+            eprintln!("warning: could not write `{}`: {e}", dist_index.display());
+        } else {
+            eprintln!("  Generated → {}", dist_index.display());
         }
     }
 
@@ -931,23 +940,21 @@ fn write_web_chunks(root: &Path, chunks: &[(String, String)]) {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| !expected.contains(name));
-            if is_stale_js {
-                if let Err(error) = fs::remove_file(&path) {
-                    eprintln!(
-                        "warning: could not remove stale chunk `{}`: {error}",
-                        path.display()
-                    );
-                }
+            if is_stale_js && let Err(error) = fs::remove_file(&path) {
+                eprintln!(
+                    "warning: could not remove stale chunk `{}`: {error}",
+                    path.display()
+                );
             }
         }
     }
     for (file_name, source) in chunks {
         let path = chunk_dir.join(file_name);
-        if let Some(parent) = path.parent() {
-            if let Err(error) = fs::create_dir_all(parent) {
-                eprintln!("warning: could not create `{}`: {error}", parent.display());
-                continue;
-            }
+        if let Some(parent) = path.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            eprintln!("warning: could not create `{}`: {error}", parent.display());
+            continue;
         }
         if let Err(error) = fs::write(&path, source) {
             eprintln!("warning: could not write `{}`: {error}", path.display());
@@ -1018,23 +1025,21 @@ fn write_web_css_chunks(root: &Path, chunks: &[(String, String)]) {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| !expected.contains(name));
-            if is_stale_css {
-                if let Err(error) = fs::remove_file(&path) {
-                    eprintln!(
-                        "warning: could not remove stale chunk stylesheet `{}`: {error}",
-                        path.display()
-                    );
-                }
+            if is_stale_css && let Err(error) = fs::remove_file(&path) {
+                eprintln!(
+                    "warning: could not remove stale chunk stylesheet `{}`: {error}",
+                    path.display()
+                );
             }
         }
     }
     for (file_name, source) in chunks {
         let path = chunk_dir.join(file_name);
-        if let Some(parent) = path.parent() {
-            if let Err(error) = fs::create_dir_all(parent) {
-                eprintln!("warning: could not create `{}`: {error}", parent.display());
-                continue;
-            }
+        if let Some(parent) = path.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            eprintln!("warning: could not create `{}`: {error}", parent.display());
+            continue;
         }
         if let Err(error) = fs::write(&path, source) {
             eprintln!("warning: could not write `{}`: {error}", path.display());
@@ -1043,11 +1048,11 @@ fn write_web_css_chunks(root: &Path, chunks: &[(String, String)]) {
 }
 
 fn write_web_artifact(path: &Path, contents: &str, report_success: bool) {
-    if let Some(parent) = path.parent() {
-        if let Err(error) = fs::create_dir_all(parent) {
-            eprintln!("warning: could not create `{}`: {error}", parent.display());
-            return;
-        }
+    if let Some(parent) = path.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        eprintln!("warning: could not create `{}`: {error}", parent.display());
+        return;
     }
     if let Err(error) = fs::write(path, contents) {
         eprintln!("warning: could not write `{}`: {error}", path.display());
@@ -1058,13 +1063,13 @@ fn write_web_artifact(path: &Path, contents: &str, report_success: bool) {
 
 fn remove_stale_lucide_license(dist_dir: &Path) {
     let license_path = dist_dir.join("licenses/lucide-LICENSE.txt");
-    if let Err(error) = fs::remove_file(&license_path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            eprintln!(
-                "warning: could not remove `{}`: {error}",
-                license_path.display()
-            );
-        }
+    if let Err(error) = fs::remove_file(&license_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "warning: could not remove `{}`: {error}",
+            license_path.display()
+        );
     }
 }
 
@@ -1108,10 +1113,10 @@ fn compile_wasm_folder(
             }
         }
         for export_decl in &wasm_program.exports {
-            if let Some(name) = export_decl.exported_name() {
-                if !exports.contains(&name.to_string()) {
-                    exports.push(name.to_string());
-                }
+            if let Some(name) = export_decl.exported_name()
+                && !exports.contains(&name.to_string())
+            {
+                exports.push(name.to_string());
             }
         }
 
@@ -1146,7 +1151,7 @@ fn compile_wasm_folder(
         let mut llc_cmd = process::Command::new(&llc);
         llc_cmd.args(["--mtriple=wasm32-unknown-unknown", "--filetype=obj", "-O3"]);
         llc_cmd.arg(&ll_path);
-        llc_cmd.args(["-o", &obj_path.to_string_lossy().to_string()]);
+        llc_cmd.args(["-o", obj_path.to_string_lossy().as_ref()]);
         let llc_ok = llc_cmd.status().map(|s| s.success()).unwrap_or(false);
         if !llc_ok {
             eprintln!("warning: llc failed for `{}`", path.display());
@@ -1165,7 +1170,7 @@ fn compile_wasm_folder(
         for exp in &exports {
             ld_cmd.arg(format!("--export={exp}"));
         }
-        ld_cmd.args(["-o", &wasm_public_path.to_string_lossy().to_string()]);
+        ld_cmd.args(["-o", wasm_public_path.to_string_lossy().as_ref()]);
         let ld_ok = ld_cmd.status().map(|s| s.success()).unwrap_or(false);
         if ld_ok {
             let dist_public_wasm = dist_dir.join("public").join("wasm");

@@ -1,6 +1,10 @@
 ```tyrus
 import { MemoryError, zeroize } from "tyrus:memory";
 
+function readToken(): string {
+    return process.pid.toString();
+}
+
 function eraseToken(): void throws MemoryError {
     let token: string = readToken();
     zeroize(token);

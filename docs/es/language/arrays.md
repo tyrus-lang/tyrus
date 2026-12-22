@@ -54,6 +54,12 @@ Un array `const` es profundamente inmutable. Llamar a `push`, `sort`, `reverse` 
 <!-- @include: ../../.fragments/language/collections/const-mutate-error.md -->
 :::
 
+### Asignar a elementos
+
+Un elemento de un array mutable es un lugar: asígnale un valor, usa un operador compuesto sobre él o llama a un método que lo cambie, a cualquier profundidad.
+
+<!-- @include: ../../.fragments/language/collections/element-assignment.md -->
+
 ## Propiedades
 
 | Miembro | Tipo | Comportamiento |

@@ -42,6 +42,23 @@ pub(crate) fn annotate(program: &mut Program, signatures: &HashMap<Span, Type>) 
     });
 }
 
+/// Writes the default values a call of a local function left out into the call.
+/// A closure is called through its type, which only says how many arguments it
+/// takes.
+pub(crate) fn complete_calls(program: &mut Program, omitted: &HashMap<Span, Vec<Expr>>) {
+    if omitted.is_empty() {
+        return;
+    }
+    crate::ctfe::rewrite_expressions(program, &mut |expr| {
+        if let Some(defaults) = omitted.get(&expr.span)
+            && let ExprKind::FnCall { args, .. } = &mut expr.kind
+        {
+            args.extend(defaults.iter().cloned());
+        }
+        false
+    });
+}
+
 fn annotate_arrow(expr: &mut Expr, signature: &Type) {
     if let (ExprKind::FnCall { type_args, .. }, Type::Tuple(inferred)) = (&mut expr.kind, signature)
     {
@@ -72,7 +89,11 @@ fn write_signature(params: &mut [Param], ret_type: &mut Type, signature: &Type) 
     }
     for (parameter, ty) in params.iter_mut().zip(types) {
         if matches!(parameter.ty, Type::Infer) && is_settled(ty) {
-            parameter.ty = ty.clone();
+            parameter.ty = match ty {
+                // The `?` of the parameter already says it.
+                Type::Optional(inner) if parameter.optional => inner.as_ref().clone(),
+                _ => ty.clone(),
+            };
         }
     }
     if matches!(ret_type, Type::Infer) && is_settled(ret) {

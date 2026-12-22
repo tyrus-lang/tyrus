@@ -7,13 +7,22 @@ impl Parser {
         let mut stmts = vec![];
 
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
-            let stmt = self.parse_stmt()?;
-            stmts.push(stmt);
+            self.parse_stmt_into(&mut stmts)?;
         }
 
         self.expect(&Token::RBrace)?;
         self.depth -= 1;
         Ok(stmts)
+    }
+
+    fn parse_stmt_into(&mut self, statements: &mut Vec<Stmt>) -> Result<(), String> {
+        let statement = self.parse_stmt()?;
+        if let Some((before, after)) = self.surrounding.take() {
+            statements.extend([before, statement, after]);
+        } else {
+            statements.push(statement);
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -288,6 +297,10 @@ impl Parser {
                     ty
                 };
 
+                if self.match_follows_eq() {
+                    return self.parse_match_declaration(__stmt_start, mutable, name, ty);
+                }
+
                 let (value, onfail) = self.parse_var_decl_value(mutable)?;
                 self.expect_semicolon("declaration")?;
 
@@ -444,7 +457,7 @@ impl Parser {
             self.peek(),
             Some(Token::Case | Token::Default | Token::RBrace) | None
         ) {
-            body.push(self.parse_stmt()?);
+            self.parse_stmt_into(&mut body)?;
         }
         Ok(body)
     }
@@ -472,7 +485,9 @@ impl Parser {
                 }
                 Some(Token::Default) => {
                     if default.is_some() {
-                        return Err("Only one default clause is allowed in a switch".to_string());
+                        return Err(
+                            self.fail("Only one default clause is allowed in a switch".to_string())
+                        );
                     }
                     self.advance();
                     self.expect(&Token::Colon)?;
@@ -500,11 +515,99 @@ impl Parser {
         self.expect(&Token::LParen)?;
         let expr = self.parse_expr()?;
         self.expect(&Token::RParen)?;
+        let arms = self.parse_match_arms(None)?;
+        Ok(StmtKind::Match {
+            expr,
+            arms,
+            default: None,
+            result: None,
+        }
+        .spanned(self.finish_span(__stmt_start)))
+    }
+
+    pub(super) fn match_follows_eq(&self) -> bool {
+        matches!(self.peek(), Some(Token::Eq)) && matches!(self.peek2(), Some(Token::Match))
+    }
+
+    /// `name: ty = match subject { ... };`, from the `=`.
+    pub(super) fn parse_match_declaration(
+        &mut self,
+        start: Span,
+        mutable: bool,
+        name: String,
+        ty: Type,
+    ) -> Result<Stmt, String> {
+        let temporary = crate::match_results::temporary(&name);
+        let declaration = self.finish_span(start);
+        self.advance();
+        let match_start = self.start_span();
+        self.advance();
+        let parenthesized_subject = self.parentheses_hold_the_subject();
+        let expr = self.parse_expr()?;
+        let arms = self.parse_match_arms(Some(&temporary))?;
+        let statement = StmtKind::Match {
+            expr,
+            arms,
+            default: None,
+            result: Some(MatchResult {
+                name: name.clone(),
+                mutable,
+                ty: ty.clone(),
+                temporary: declaration,
+                parenthesized_subject,
+            }),
+        }
+        .spanned(self.finish_span(match_start));
+        self.expect_semicolon("declaration")?;
+        let before = StmtKind::VarDecl {
+            mutable: true,
+            name: temporary.clone(),
+            ty: ty.clone(),
+            value: None,
+            onfail: None,
+        }
+        .spanned(declaration);
+        let value = ExprKind::Ident(temporary).spanned(statement.span);
+        let after = StmtKind::VarDecl {
+            mutable,
+            name,
+            ty,
+            value: Some(value),
+            onfail: None,
+        }
+        .spanned(self.finish_span(start));
+        self.surrounding = Some((before, after));
+        Ok(statement)
+    }
+
+    /// Whether the subject of a `match` is all inside the parentheses it starts
+    /// with, as in `match (result) {`.
+    fn parentheses_hold_the_subject(&self) -> bool {
+        if !matches!(self.peek(), Some(Token::LParen)) {
+            return false;
+        }
+        let mut depth = 0usize;
+        for (index, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(self.tokens.get(index + 1), Some(Token::LBrace));
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The arms of a `match`, from its `{`. An arm written `pattern => value`
+    /// returns the value, or stores it in `result` when the `match` declares a
+    /// binding.
+    fn parse_match_arms(&mut self, result: Option<&str>) -> Result<Vec<MatchArm>, String> {
         self.expect(&Token::LBrace)?;
-
         let mut arms = vec![];
-        let default = None;
-
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
             let __pattern_start = self.start_span();
             let pattern = self.parse_match_pattern()?;
@@ -521,16 +624,25 @@ impl Parser {
             self.expect(&Token::Arrow)?;
             let (compact, body) = if matches!(self.peek(), Some(Token::LBrace)) {
                 let body = self.parse_block()?;
-                self.skip_semicolon();
+                if result.is_some() && matches!(self.peek(), Some(Token::Comma)) {
+                    self.advance();
+                } else {
+                    self.skip_semicolon();
+                }
                 (false, body)
             } else {
-                let expression = self.parse_expr()?;
-                let span = expression.span;
-                self.expect(&Token::Semicolon)?;
-                (
-                    true,
-                    vec![Stmt::new(StmtKind::Return(Some(expression)), span)],
-                )
+                let value = self.parse_expr()?;
+                let span = value.span;
+                let statement = match result {
+                    Some(name) => StmtKind::Assign {
+                        name: name.to_string(),
+                        op: AssignOp::Assign,
+                        value,
+                    },
+                    None => StmtKind::Return(Some(value)),
+                };
+                self.end_match_value(result.is_some())?;
+                (true, vec![Stmt::new(statement, span)])
             };
             arms.push(MatchArm {
                 pattern,
@@ -540,14 +652,25 @@ impl Parser {
                 body,
             });
         }
-
         self.expect(&Token::RBrace)?;
-        Ok(StmtKind::Match {
-            expr,
-            arms,
-            default,
+        Ok(arms)
+    }
+
+    fn end_match_value(&mut self, declares: bool) -> Result<(), String> {
+        if !declares {
+            return self.expect(&Token::Semicolon);
         }
-        .spanned(self.finish_span(__stmt_start)))
+        match self.peek() {
+            Some(Token::Comma) => {
+                self.advance();
+                Ok(())
+            }
+            Some(Token::RBrace) => Ok(()),
+            _ => Err(self.fail(
+                "the arms of a `match` that gives a value to a declaration are separated by `,`"
+                    .to_string(),
+            )),
+        }
     }
 
     pub(super) fn parse_match_pattern(&mut self) -> Result<MatchPattern, String> {
@@ -630,6 +753,17 @@ impl Parser {
                             ));
                         }
                     };
+                    // `shapes.Shape.Circle`, an enum of a module imported with
+                    // `* as shapes`.
+                    let (name, variant_name) = match self.tokens.get(self.pos + 1) {
+                        Some(Token::Ident(variant)) if self.peek() == Some(&Token::Dot) => {
+                            let qualified = (format!("{name}.{variant_name}"), variant.clone());
+                            self.advance();
+                            self.advance();
+                            qualified
+                        }
+                        _ => (name, variant_name),
+                    };
                     let binding = if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
                         let mut patterns = Vec::new();
@@ -649,45 +783,7 @@ impl Parser {
                         };
                         Some(Box::new(inner))
                     } else if matches!(self.peek(), Some(Token::LBrace)) {
-                        self.advance();
-                        let mut fields = vec![];
-                        while !matches!(self.peek(), Some(Token::RBrace) | None) {
-                            let field_name = match self.advance() {
-                                Some(Token::Ident(f)) => f.clone(),
-                                Some(token) if keyword_as_name(token).is_some() => {
-                                    keyword_as_name(token).unwrap().to_string()
-                                }
-                                other => {
-                                    return Err(format!(
-                                        "Expected field name in struct pattern, found {}",
-                                        found(&other)
-                                    ));
-                                }
-                            };
-                            let field_binding =
-                                if matches!(self.peek(), Some(Token::Colon)) {
-                                    self.advance();
-                                    match self.parse_match_pattern()? {
-                                        MatchPattern::Binding(name) => name,
-                                        _ => return Err(
-                                            "expected an identifier binding in enum struct pattern"
-                                                .to_string(),
-                                        ),
-                                    }
-                                } else {
-                                    field_name.clone()
-                                };
-                            fields.push(ObjectMatchField {
-                                key: field_name,
-                                binding: Some(field_binding),
-                                literal: None,
-                            });
-                            if matches!(self.peek(), Some(Token::Comma)) {
-                                self.advance();
-                            }
-                        }
-                        self.expect(&Token::RBrace)?;
-                        Some(Box::new(MatchPattern::Object(fields)))
+                        Some(Box::new(self.parse_match_pattern_inner()?))
                     } else {
                         None
                     };
@@ -703,6 +799,7 @@ impl Parser {
                 self.advance();
                 let mut fields = vec![];
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let key_start = self.start_span();
                     let key = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
                         Some(token) if keyword_as_name(token).is_some() => {
@@ -715,12 +812,15 @@ impl Parser {
                             ));
                         }
                     };
+                    let span = self.finish_span(key_start);
                     if matches!(self.peek(), Some(Token::Colon)) {
                         self.advance();
                         match self.peek() {
                             Some(
                                 Token::StringLit(_)
                                 | Token::IntLit(_)
+                                | Token::IntOverflowLit(_)
+                                | Token::Minus
                                 | Token::FloatLit(_)
                                 | Token::SpecialFloatLit(_)
                                 | Token::True
@@ -728,9 +828,11 @@ impl Parser {
                                 | Token::Null
                                 | Token::None,
                             ) => {
-                                let value = self.parse_literal_expr()?;
+                                let value = self.parse_pattern_literal()?;
                                 fields.push(ObjectMatchField {
                                     key,
+                                    span,
+                                    may_be_absent: false,
                                     binding: None,
                                     literal: Some(value),
                                 });
@@ -740,13 +842,15 @@ impl Parser {
                                 self.advance();
                                 fields.push(ObjectMatchField {
                                     key,
+                                    span,
+                                    may_be_absent: false,
                                     binding: Some(name),
                                     literal: None,
                                 });
                             }
                             Some(other) => {
                                 return Err(format!(
-                                    "Expected literal or identifier after `:` in object pattern, found {other:?}"
+                                    "Expected literal or identifier after `:` in object pattern, found {other}"
                                 ));
                             }
                             None => {
@@ -759,6 +863,8 @@ impl Parser {
                     } else {
                         fields.push(ObjectMatchField {
                             key: key.clone(),
+                            span,
+                            may_be_absent: false,
                             binding: Some(key),
                             literal: None,
                         });
@@ -876,11 +982,17 @@ impl Parser {
                 }
                 match &expr.kind() {
                     ExprKind::IntLit(_)
+                    | ExprKind::UIntLit(_)
                     | ExprKind::FloatLit(_)
                     | ExprKind::StrLit(_)
                     | ExprKind::BoolLit(_)
                     | ExprKind::Null
                     | ExprKind::None => Ok(MatchPattern::Lit(expr)),
+                    ExprKind::Neg(number)
+                        if matches!(number.kind(), ExprKind::IntLit(_) | ExprKind::FloatLit(_)) =>
+                    {
+                        Ok(MatchPattern::Lit(expr))
+                    }
                     _ => Err(
                         "Expected pattern (wildcard _, binding, destructure, literal, or range)"
                             .to_string(),

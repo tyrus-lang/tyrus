@@ -1,0 +1,17 @@
+async function later(s: string): Promise<string> {
+    return s;
+}
+
+async function main(): Promise<void> {
+    let text = await later("x".repeat(9));
+    ["a", "b"].forEach((s) => {
+        text += s.repeat(10);
+    });
+    print(text);
+    print(await later(text));
+    let n = 0;
+    [1, 2].forEach((x) => {
+        n += x;
+    });
+    print(n, await later("k"));
+}

@@ -95,7 +95,7 @@ Crie promises resolvidas ou rejeitadas diretamente.
 
 ## Promise.all
 
-Aguarda todas as promises resolverem. Rejeita imediatamente se qualquer promise rejeitar.
+Aguarda todas as promises resolverem. Rejeita imediatamente se qualquer promise rejeitar. Promises de `void` não têm valor para guardar, então o `await Promise.all(...)` delas é escrito como uma instrução.
 
 <SignatureBlock label="Assinatura">Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
 
@@ -103,7 +103,7 @@ Aguarda todas as promises resolverem. Rejeita imediatamente se qualquer promise 
 
 ## Promise.allSettled
 
-Aguarda todas as promises se estabelecerem (resolverem ou rejeitarem). Nunca rejeita.
+Aguarda todas as promises se estabelecerem (resolverem ou rejeitarem). Nunca rejeita. Uma chamada dentro da lista não precisa de `catch`, porque sua falha vira um dos resultados. O resultado de uma promise de `void` não tem o campo `value`.
 
 <SignatureBlock label="Assinatura">Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
 
@@ -163,6 +163,14 @@ Uma `Promise<T>` é consumida pelo `await`. O runtime mantém uma única referê
 
 Guarde o valor aguardado num binding e leia o binding. A mesma regra vale para `JoinHandle<T>` e `.join()`.
 
+Uma `Promise<T>` guardada num campo, num array ou num segundo binding pode ser alcançada por mais de um nome, e o compilador só acompanha bindings. Aguardá-la de novo por outro nome encerra o programa com uma mensagem que diz que a `Promise` já foi aguardada.
+
+## Ordem de Avaliação
+
+Uma instrução com `await` avalia suas partes na ordem em que foram escritas. O que vem antes do `await` executa antes de a função suspender, e o que vem depois executa quando a função retoma.
+
+<!-- @include: ../../.fragments/language/async-await/await-order.md -->
+
 ## Exemplos de Erro
 
 ::: danger Função async deve retornar Promise
@@ -174,8 +182,8 @@ Uma função async que retorna um tipo não-Promise é erro de compilação:
 
 :::
 
-::: warning Promise descartada
-Uma Promise que não é aguardada, retornada ou armazenada produz um warning:
+::: danger Promise descartada
+Uma Promise que não é aguardada, retornada ou armazenada é recusada:
 
 <!-- @include: ../../.fragments/language/async-await/err-discarded-promise.md -->
 

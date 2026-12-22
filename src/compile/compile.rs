@@ -253,10 +253,10 @@ fn find_llvm_profdata() -> String {
         return configured.to_string();
     }
     let driver = find_clang();
-    if let Some(directory) = std::path::Path::new(&driver).parent() {
-        if let Some(tool) = crate::platform::sibling_llvm_tool(directory, &candidates) {
-            return tool.to_string_lossy().into_owned();
-        }
+    if let Some(directory) = std::path::Path::new(&driver).parent()
+        && let Some(tool) = crate::platform::sibling_llvm_tool(directory, &candidates)
+    {
+        return tool.to_string_lossy().into_owned();
     }
     crate::platform::find_llvm_tool(
         std::env::var_os("TYRUS_LLVM_PROFDATA"),

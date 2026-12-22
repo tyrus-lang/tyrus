@@ -1,0 +1,24 @@
+enum L {
+    Cons(i32, L?),
+    End,
+}
+
+function len(l: L): i32 {
+    match (l) {
+        L.Cons(n, rest) => {
+            if (rest) {
+                return 1 + len(rest);
+            }
+
+            return 1;
+        }
+        L.End => {
+            return 0;
+        }
+    }
+}
+
+function main(): void {
+    const a = L.Cons(1, L.Cons(2, L.End));
+    print(len(a));
+}

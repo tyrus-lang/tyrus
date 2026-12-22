@@ -357,8 +357,7 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
         "SQRT2" => Some(consts::SQRT_2),
         "EPSILON" => Some(f64::EPSILON),
         "TAU" => Some(consts::TAU),
-        #[allow(clippy::excessive_precision)]
-        "PHI" => Some(1.618_033_988_749_894_848_204_586_834_365_638_118),
+        "PHI" => Some(consts::GOLDEN_RATIO),
         _ => None,
     }
 }

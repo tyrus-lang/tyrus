@@ -236,20 +236,20 @@ fn native_library_directories(runtime: &Path, manifest_directory: Option<&Path>)
         {
             directories.push(profile_directory.to_path_buf());
         }
-        if is_profile_directory(directory) {
-            if let Some(target_directory) = directory.parent() {
-                let sibling = target_directory.join(
-                    if directory
-                        .file_name()
-                        .is_some_and(|name| name == std::ffi::OsStr::new("debug"))
-                    {
-                        "release"
-                    } else {
-                        "debug"
-                    },
-                );
-                append_profile_directories(&mut directories, &sibling);
-            }
+        if is_profile_directory(directory)
+            && let Some(target_directory) = directory.parent()
+        {
+            let sibling = target_directory.join(
+                if directory
+                    .file_name()
+                    .is_some_and(|name| name == std::ffi::OsStr::new("debug"))
+                {
+                    "release"
+                } else {
+                    "debug"
+                },
+            );
+            append_profile_directories(&mut directories, &sibling);
         }
     }
     if let Some(directory) = manifest_directory {

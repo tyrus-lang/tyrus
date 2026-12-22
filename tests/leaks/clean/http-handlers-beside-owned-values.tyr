@@ -1,0 +1,43 @@
+import { Trie } from "tyrus:algorithm";
+import { createRouter, fetch, HttpClientResponse, HttpError, HttpReply, HttpRequest, HttpRouter, HttpServer, HttpStatus, TextBody } from "tyrus:http";
+function unwrap<T>(result: Result<T, HttpError>): T throws HttpError {
+    match (result) { Ok(value) => { return value; } Err(error) => { throw error; } }
+}
+function make(word: string): Trie { const t = Trie(); t.insert(word); return t; }
+function build(): HttpRouter throws HttpError {
+    const outer = make("outer");
+    const app: HttpRouter = createRouter();
+    let label = "start".toUpperCase();
+    if (outer.search("outer")) {
+        app.get("/a", { response: { 200: TextBody }, handler: async (request, reply): Promise<void> => {
+            let kept = make("first");
+            let text = "x".toUpperCase();
+            let parts: string[] = ["a", "b"];
+            if (kept.search("first")) { kept = make("second"); text = text + "y"; parts.push(text); }
+            await Promise.resolve(1);
+            kept = make("third");
+            text += "z";
+            reply.status(HttpStatus.Ok).send(`${text} ${kept.search("third")} ${parts.length}`);
+        } });
+        app.get("/b", { response: { 200: TextBody }, handler: (request, reply): void => {
+            let kept = make("first");
+            let text = "x".toUpperCase();
+            for (let i: i32 = 0; i < 2; i += 1) { kept = make("second"); text += "y"; }
+            reply.status(HttpStatus.Ok).send(`${text} ${kept.search("second")}`);
+        } });
+        label += "!";
+    }
+    print(label, outer.search("outer"));
+    return app;
+}
+async function main(): Promise<void> {
+    try {
+        const app = build();
+        const server: HttpServer = unwrap(app.listen(0));
+        const a: HttpClientResponse = unwrap(await fetch(`http://127.0.0.1:${server.port()}/a`));
+        print(a.text()); a.close();
+        const b: HttpClientResponse = unwrap(await fetch(`http://127.0.0.1:${server.port()}/b`));
+        print(b.text()); b.close();
+        await server.close();
+    } catch (error: HttpError) { print(error.code); }
+}

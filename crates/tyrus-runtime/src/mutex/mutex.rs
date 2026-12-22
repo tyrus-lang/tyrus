@@ -6,7 +6,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
-use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::promise::{tyrus_promise_fulfill_owned, tyrus_promise_pending, tyrus_promise_retain};
 
 pub struct TyrusMutex {
     lock: Arc<AsyncMutex<()>>,
@@ -87,11 +87,7 @@ pub unsafe extern "C" fn tyrus_mutex_lock(mutex: *const TyrusMutex) -> *mut Tyru
                 as *mut *mut TyrusMutexGuard;
             std::ptr::write(boxed, guard_ptr);
             let promise = promise_address as *mut TyrusPromise;
-            tyrus_promise_fulfill(
-                promise,
-                boxed.cast(),
-                Some(crate::async_payload::tyrus_drop_async_box),
-            );
+            tyrus_promise_fulfill_owned(promise, boxed.cast(), Some(drop_unread_guard));
             crate::promise::tyrus_promise_free(promise);
         });
         promise
@@ -127,5 +123,14 @@ pub unsafe extern "C" fn tyrus_mutex_guard_unlock(guard: *mut TyrusMutexGuard) {
         }
         let guard = Box::from_raw(guard);
         tyrus_mutex_free(guard.mutex);
+    }
+}
+
+/// Drops the box of a guard whose promise nobody read, such as the one of a
+/// bare `await` or of a cancelled task, and gives back what the guard holds.
+unsafe extern "C" fn drop_unread_guard(payload: *mut c_void) {
+    unsafe {
+        tyrus_mutex_guard_unlock(std::ptr::read(payload.cast()));
+        libc::free(payload);
     }
 }

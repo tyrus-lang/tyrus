@@ -98,11 +98,12 @@ impl<'ctx> Codegen<'ctx> {
                             "http.response.bytes.copy",
                         )
                         .map_err(|error| error.to_string())?;
-                    return (self
+                    let copied = self
                         .builder
                         .build_load(array_type, output, "http.response.bytes.value")
-                        .map_err(|error| error.to_string()))
-                    .map(Some);
+                        .map_err(|error| error.to_string())?;
+                    self.record_owned_native_result(copied, Type::Array(Box::new(Type::U8)));
+                    return Ok(Some(copied));
                 }
                 "json" => {
                     let [Type::Named(type_name)] = type_args else {
@@ -137,17 +138,18 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(Some(decoded));
                 }
                 "close" if args.is_empty() => {
-                    let free = self.declare_libc_fn(
-                        "tyrus_http_client_response_free",
-                        &[pointer.into()],
-                        None,
-                    );
-                    self.builder
-                        .build_call(free, &[response.into()], "http.response.close")
-                        .map_err(|error| error.to_string())?;
                     if let ExprKind::Ident(name) = object.kind()
+                        && self.async_frame_owns_value(name)
                         && let Some((slot, _)) = self.async_frame_slot(name)
                     {
+                        let free = self.declare_libc_fn(
+                            "tyrus_http_client_response_free",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(free, &[response.into()], "http.response.release")
+                            .map_err(|error| error.to_string())?;
                         self.builder
                             .build_store(slot, pointer.const_null())
                             .map_err(|error| error.to_string())?;
@@ -231,17 +233,26 @@ impl<'ctx> Codegen<'ctx> {
                     .map(Some);
                 }
                 "close" if args.is_empty() => {
-                    let free = self.declare_libc_fn(
-                        "tyrus_http_client_stream_response_free",
+                    let close = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_close",
                         &[pointer.into()],
                         None,
                     );
                     self.builder
-                        .build_call(free, &[response.into()], "http.stream_response.close")
+                        .build_call(close, &[response.into()], "http.stream_response.close")
                         .map_err(|error| error.to_string())?;
                     if let ExprKind::Ident(name) = object.kind()
+                        && self.async_frame_owns_value(name)
                         && let Some((slot, _)) = self.async_frame_slot(name)
                     {
+                        let free = self.declare_libc_fn(
+                            "tyrus_http_client_stream_response_free",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(free, &[response.into()], "http.stream_response.release")
+                            .map_err(|error| error.to_string())?;
                         self.builder
                             .build_store(slot, pointer.const_null())
                             .map_err(|error| error.to_string())?;

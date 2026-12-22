@@ -25,3 +25,7 @@ Every read goes to the current route, so an expression that reads `routeParams` 
 <!-- @include: ../../.fragments/modules/web/router-primitives/location.md -->
 
 A read inside JSX or an `effect` subscribes to navigation, so the bindings above update when the location changes.
+
+## useParams and useLocation
+
+`useParams` and `useLocation` are other names for `params` and `location`, with the same signatures and the same reactive behavior.

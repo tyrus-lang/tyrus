@@ -1782,6 +1782,7 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             expr,
             arms,
             default,
+            ..
         } => {
             walk_expr_assignments(expr, names);
             for arm in arms {

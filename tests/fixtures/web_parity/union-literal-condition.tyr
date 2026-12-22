@@ -1,0 +1,41 @@
+interface A {
+    kind: "a";
+    n: i32;
+}
+
+interface B {
+    kind: "b";
+    t: string;
+}
+
+interface C {
+    kind: "c";
+    t: string;
+}
+
+type U = A | B | C;
+
+const mk = (i: i32): U => {
+    if (i === 0) {
+        return { kind: "a", n: 5 };
+    }
+
+    if (i === 1) {
+        return {
+            kind: "b",
+            t: "p" + "q",
+        };
+    }
+
+    return {
+        kind: "c",
+        t: "r" + "s",
+    };
+};
+
+function main(): void {
+    const f = (u: U): boolean => {
+        return u.kind !== "a" && u.t === "pq";
+    };
+    print(f(mk(1)), f(mk(2)), f(mk(0)));
+}

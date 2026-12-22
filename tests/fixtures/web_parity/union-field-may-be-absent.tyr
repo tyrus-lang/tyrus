@@ -1,0 +1,67 @@
+// A field every variant declares, which one of them may leave out, reads as an
+// optional whatever the variable was given.
+interface Account {
+    id: i32;
+    email?: string;
+    phone: string;
+}
+
+interface Full {
+    kind: "full";
+    text: string;
+    size: i32;
+    parts: string[];
+}
+
+interface Partial {
+    kind: "partial";
+    text?: string;
+    size?: i32;
+    parts?: string[];
+}
+
+type Contact = AtLeastOne<Account, "email" | "phone">;
+
+const reach = (contact: Contact): string => contact.email ?? contact.phone ?? "nobody";
+
+const make = (step: i32): Full | Partial => {
+    if (step === 0) {
+        return { kind: "full", text: `text ${step}`, size: step, parts: [`part ${step}`] };
+    }
+
+    if (step === 1) {
+        return { kind: "partial" };
+    }
+
+    return { kind: "partial", text: `text ${step}`, size: step, parts: [`part ${step}`, "end"] };
+};
+
+const later = async (text: string?): Promise<string> => text ?? "later";
+
+async function main(): Promise<void> {
+    const suffix = 3;
+    const byEmail: Contact = { id: 1, email: `ada${suffix}` };
+    const byPhone: Contact = { id: 2, phone: `555${suffix}` };
+
+    print(reach(byEmail), reach(byPhone));
+    print(byEmail.email ?? "no email", byPhone.email ?? "no email");
+
+    let kept: string[] = [];
+
+    for (let step = 0; step < 3; step++) {
+        const value = make(step);
+        let text = value.text;
+
+        print(value.text ?? "no text", value.size ?? -1, value.parts?.length ?? 0);
+        kept.push(value.text ?? "-");
+        text = `${text ?? "none"}!`;
+        print(text ?? "none", make(step).text ?? "gone");
+        print(await later(value.text));
+
+        if (value.text) {
+            print("present");
+        }
+    }
+
+    print(kept);
+}

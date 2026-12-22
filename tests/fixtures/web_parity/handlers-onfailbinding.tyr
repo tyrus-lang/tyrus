@@ -1,0 +1,25 @@
+interface E {
+    message: string;
+}
+
+async function f(n: i32): Promise<i32> throws E {
+    if (n > 1) {
+        const e: E = { message: "thrown" };
+        throw e;
+    }
+
+    return n;
+}
+
+async function g(n: i32): Promise<i32> {
+    const v: i32 = await f(n) onfail  {
+        print(v.message);
+        return -1;
+    };
+    return v;
+}
+
+async function main(): Promise<void> {
+    print(await g(1));
+    print(await g(2));
+}

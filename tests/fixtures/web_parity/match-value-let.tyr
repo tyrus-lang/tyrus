@@ -1,0 +1,5 @@
+function main(): void {
+    let total = match true { true => 1, false => 2 };
+    total += 4;
+    print(total);
+}

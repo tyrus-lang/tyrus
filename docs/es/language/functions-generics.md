@@ -15,7 +15,7 @@ Las firmas de función incluyen tipos de parámetros y retorno. Los cuerpos de e
 
 ### Inferencia del Tipo de Retorno
 
-El tipo de retorno de una arrow function puede omitirse cuando el cuerpo lo define. Todos los `return` deben coincidir en un único tipo, y una función sin valor devuelto devuelve `void`.
+El tipo de retorno de una arrow function puede omitirse cuando el cuerpo lo define. Todos los `return` deben coincidir en un único tipo, y una función sin valor devuelto devuelve `void`. `void` dice que no hay valor: no puede ser el tipo de una variable, un parámetro, un campo o un elemento, y el resultado de una llamada así no se puede guardar (`E3325`).
 
 <!-- @include: ../../.fragments/language/functions-generics/return-inference.md -->
 
@@ -45,10 +45,14 @@ La función devuelta también puede llamarse directamente, sin un binding interm
 
 <!-- @include: ../../.fragments/language/functions-generics/immediate-call.md -->
 
-::: warning La captura de dos niveles aún no está soportada
-Una closure que captura un binding de dos niveles arriba, como en `(a) => (b) => (c) => a + b + c`, es rechazada con `E0435`, anclado en la mención que llega demasiado lejos. Una closure solo puede capturar de la función inmediatamente alrededor de ella.
-:::
+Las funciones pueden anidarse a cualquier profundidad: una closure captura de toda función que la rodea, y cada closure intermedia lleva consigo lo que mencionan las internas.
 
+<!-- @include: ../../.fragments/language/functions-generics/nested-captures.md -->
+
+
+Una función declarada dentro de otra acepta valores por defecto y parámetros opcionales como cualquier otra:
+
+<!-- @include: ../../.fragments/language/functions-generics/local-functions.md -->
 
 ## Parámetros Mutables
 
@@ -83,6 +87,10 @@ Una closure así captura una *copia*, tomada en el momento en que se construye. 
 ::: tip
 La corrección es devolver el valor en lugar de escribirlo, o guardar el estado compartido en un [`Mutex`](../modules/task/mutex.md) que ambos lados alcancen. Lo segundo es lo que necesita una task iniciada con [`spawn`](../modules/task/spawn.md), y la misma regla es lo que impide que una task comparta estado mutable con el código que la inició.
 :::
+
+Un binding del módulo no se copia: vive tanto como el programa, así que toda closure lo usa directamente.
+
+<!-- @include: ../../.fragments/language/functions-generics/module-binding-capture.md -->
 
 ## Generics
 

@@ -435,7 +435,7 @@ pub(crate) fn collect_type_declaration_symbols(
                 if index < tokens.len() && declarations.insert(index) {
                     let range = tokens[index].range.clone();
                     let ty = Type::Function {
-                        params: params.iter().map(|p| p.ty.clone()).collect(),
+                        params: params.iter().map(Param::received_type).collect(),
                         ret: Box::new(ret_type.clone()),
                     };
                     let display_ty = format!(

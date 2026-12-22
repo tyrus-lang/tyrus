@@ -127,6 +127,7 @@ pub(crate) fn mention_stmt(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
             expr,
             arms,
             default,
+            ..
         } => {
             mention_expr(expr, visit);
             for arm in arms {

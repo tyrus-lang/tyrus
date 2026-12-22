@@ -1,0 +1,33 @@
+const apply = <T, U>(v: T, f: (T) => U): U => {
+    return f(v);
+};
+
+const map2 = <T, U>(f: (T) => U, xs: T[]): U[] => {
+    return xs.map(f);
+};
+
+const f = (a: i32): i32 => {
+    return a;
+};
+
+function main(): void {
+    print(apply(4, (q) => {
+        return `n${q}`;
+    }));
+    print(map2((s) => {
+        return s.length;
+    }, ["a", "bcd"]));
+    const g = (a: string, b: string = "z" + "w", c: i32 = 3): string => {
+        return `${a}${b}${c}`;
+    };
+    print(g("a"), g("a", "b"), g("a", "b", 1));
+
+    if (true) {
+        const f = (x: string, y: boolean = true): string => {
+            return `${x}${y}`;
+        };
+        print(f("q"));
+    }
+
+    print(f(2));
+}

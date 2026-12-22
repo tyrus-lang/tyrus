@@ -7,6 +7,8 @@ description: Complete tyrus-fmt command and configuration reference.
 
 `tyrus fmt` formats `.tyr` source files from the project root. The formatter reads `tyrus-fmt.json` when it exists; every key is optional and omitted keys use the built-in default.
 
+The formatter changes layout and nothing else. After formatting a file it reads the result back and compares it with the original; if the program or its comments would not be the same, it leaves the file untouched, reports the path on stderr and exits with status 1. Formatting a file that is already formatted changes nothing.
+
 ## Commands
 
 <!-- @include: ../.fragments/tooling/formatter-commands.md -->
@@ -133,6 +135,8 @@ Selects preferred string literal quotes. With `"off"`, the formatter preserves t
 ## `remove_unused_imports`
 
 Removes unused import specifiers or entire unused import declarations.
+
+A name that starts with a capital letter is always kept, because it may be a type: a value needs its type imported even when the code never writes the name, as `app.listen(3000)` needs `HttpServer`. Remove such an import yourself when nothing needs it.
 
 <!-- @include: ../.fragments/tooling/formatter-remove-unused.md -->
 

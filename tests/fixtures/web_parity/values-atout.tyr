@@ -1,0 +1,10 @@
+function main(): void {
+    const a = [1];
+    const n = a.at(4);
+
+    if (n) {
+        print(n);
+    } else {
+        print("none");
+    }
+}

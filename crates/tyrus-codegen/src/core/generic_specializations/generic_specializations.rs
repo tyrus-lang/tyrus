@@ -116,14 +116,7 @@ impl<'ctx> Codegen<'ctx> {
         } = pending;
         let global_scope = self.vars.first().cloned().unwrap_or_default();
         let previous_vars = std::mem::replace(&mut self.vars, vec![global_scope]);
-        let previous_owned_closures =
-            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
-        let previous_owned_closure_drops =
-            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::default()]);
-        let previous_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
-        let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
+        let outer_ownership = self.suspend_ownership();
         let previous_non_zero_vars =
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::default()]);
         self.type_substitutions.push(substitutions);
@@ -281,11 +274,7 @@ impl<'ctx> Codegen<'ctx> {
         self.pop_throw_frame();
         self.type_substitutions.pop();
         self.vars = previous_vars;
-        self.owned_closure_vars = previous_owned_closures;
-        self.owned_closure_drop_fns = previous_owned_closure_drops;
-        self.owned_native_vars = previous_owned_native;
-        self.pending_owned_native_results = previous_native_results;
-        self.for_of_iterable_cleanups = previous_for_of_iterables;
+        self.resume_ownership(outer_ownership);
         self.non_zero_vars = previous_non_zero_vars;
         result
     }

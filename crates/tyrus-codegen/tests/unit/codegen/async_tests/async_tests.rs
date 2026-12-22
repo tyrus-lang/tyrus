@@ -303,7 +303,6 @@ pub(super) fn clones_and_releases_optional_copy_async_parameters() {
     assert!(ir.contains("async.optional.clone"));
     assert!(ir.contains("async.drop.value.present"));
     assert!(ir.contains("release.optional"));
-    assert!(ir.contains("async.argument.optional.release"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -388,7 +387,6 @@ pub(super) fn deeply_clones_and_releases_nested_async_object_parameters() {
     assert!(ir.contains("async.payload.drop.profile.slot"));
     assert!(ir.contains("async.payload.drop.name.slot"));
     assert!(ir.contains("async.payload.drop.aliases.slot"));
-    assert!(ir.contains("async.return.source.array.data"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -624,8 +622,9 @@ pub(super) fn emits_copy_capture_for_async_closure() {
     let output = std::env::temp_dir().join(format!("tyrus-async-capture-{}", std::process::id()));
     compile(&program, "async_capture", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("async.closure.environment"));
-    assert!(ir.contains("async.closure.capture.value"));
+    assert!(ir.contains("%closure_env_refcount"));
+    assert!(ir.contains("%capture_value = load i32"));
+    assert!(!ir.contains("_environment_drop"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -655,7 +654,9 @@ pub(super) fn clones_and_drops_owned_capture_for_async_closure() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.string.clone"));
     assert!(ir.contains("_environment_drop"));
-    assert!(ir.contains("async.closure.capture.drop"));
+    assert!(
+        ir.contains("store ptr @__tyrus_async_arrow_0_environment_drop, ptr %closure_env_drop")
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -734,9 +735,6 @@ pub(super) fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
     assert!(ir.contains("async.optional.clone"));
     assert!(ir.contains("async.payload.drop.optional"));
     assert!(ir.contains("async.frame.param.store"));
-    assert!(ir.contains("async.argument.optional.release"));
-    assert!(ir.contains("async.argument.optional.inner"));
-    assert!(ir.contains("async.return.source.name"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

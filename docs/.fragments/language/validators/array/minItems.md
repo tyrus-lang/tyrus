@@ -13,7 +13,7 @@ const invalid: Example = { tags: [] }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@minItems(1)` failed for `tags`: array must contain at least 1 items
+error[E3165]: `@minItems(1)` failed for `tags`: array must contain at least 1 items
 at /src/main.tyr:6:34
 const invalid: Example = { tags: [] };
                                  ^^

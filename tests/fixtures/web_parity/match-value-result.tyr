@@ -1,0 +1,6 @@
+function parse(text: string): Result<i32, string> { if (text === "") { return Err("empty"); } return Ok(7); }
+function show(text: string): void {
+    const value = match parse(text) { Ok(value) => value, Err(error) => { print(error); return; } };
+    print(value + 1);
+}
+function main(): void { show("a"); show(""); }

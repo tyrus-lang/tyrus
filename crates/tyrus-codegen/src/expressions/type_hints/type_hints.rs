@@ -5,6 +5,28 @@ mod fn_call_hints;
 #[path = "method_call_hints/method_call_hints.rs"]
 mod method_call_hints;
 
+/// The type of a group of functions a native module exports under one name,
+/// such as `rand` of `tyrus:crypto` and `hex` of `tyrus:encoding`.
+pub(super) fn native_namespace_type(name: &str) -> Option<Type> {
+    let ty = match name {
+        "digest" => "DigestNamespace",
+        "hmac" => "HmacNamespace",
+        "cipher" => "CipherNamespace",
+        "rand" => "RandNamespace",
+        "argon2" => "Argon2Namespace",
+        "jwt" => "JwtNamespace",
+        "utf8" => "Utf8Namespace",
+        "utf16" => "Utf16Namespace",
+        "hex" => "HexNamespace",
+        "base64" => "Base64Namespace",
+        "base64Url" => "Base64UrlNamespace",
+        "base32" => "Base32Namespace",
+        "radix" => "RadixNamespace",
+        _ => return None,
+    };
+    Some(Type::Named(ty.to_string()))
+}
+
 impl Codegen<'_> {
     fn mongo_model_row_type(&self, model_name: &str) -> Option<Type> {
         let mongodb = self
@@ -242,7 +264,10 @@ impl Codegen<'_> {
             {
                 return Some(Type::Apply {
                     name: "Promise".to_string(),
-                    args: vec![Type::Named("HttpClientStreamResponse".to_string())],
+                    args: vec![Type::Result {
+                        success: Box::new(Type::Named("HttpClientStreamResponse".to_string())),
+                        error: Box::new(Type::Named("HttpError".to_string())),
+                    }],
                 });
             }
         }
@@ -404,9 +429,9 @@ impl Codegen<'_> {
                             .unwrap_or(Type::Unknown);
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![Type::Array(Box::new(promise_settled_codegen_type(
-                                payload,
-                            )))],
+                            args: vec![Type::Array(Box::new(
+                                tyrus_core::type_checker::promise_settled_result(payload),
+                            ))],
                         });
                     }
                     "race" | "any" => {
@@ -528,14 +553,18 @@ impl Codegen<'_> {
                     if let Some(enum_info) = self.enums.get(type_name)
                         && enum_info.members.iter().any(|(member, _)| member == field)
                     {
-                        return Some(enum_info.repr.clone());
+                        return Some(if enum_info.is_algebraic {
+                            Type::Named(type_name.clone())
+                        } else {
+                            enum_info.repr.clone()
+                        });
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
                 self.field_type_on(&object_type, field)
             }
             ExprKind::OptionalFieldAccess { object, field } => {
-                let Type::Optional(inner) = self.expr_type_hint(object)? else {
+                let Type::Optional(inner) = self.referent_type_hint(object)? else {
                     return None;
                 };
                 let field_type = self.field_type_on(&inner, field)?;
@@ -570,27 +599,8 @@ impl Codegen<'_> {
                 }
             }
             ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => self
-                .load_var(name)
-                .map(|(_, ty)| {
-                    if matches!(
-                        transparent_codegen_type(&ty),
-                        Type::Union(_) | Type::Optional(_)
-                    ) {
-                        self.load_concrete_type(name).unwrap_or(ty)
-                    } else {
-                        ty
-                    }
-                })
-                .or_else(|| self.async_prescan_types.get(name).cloned())
-                .or_else(|| match name.as_str() {
-                    "digest" => Some(Type::Named("DigestNamespace".to_string())),
-                    "hmac" => Some(Type::Named("HmacNamespace".to_string())),
-                    "cipher" => Some(Type::Named("CipherNamespace".to_string())),
-                    "rand" => Some(Type::Named("RandNamespace".to_string())),
-                    "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
-                    "jwt" => Some(Type::Named("JwtNamespace".to_string())),
-                    _ => None,
-                })
+                .narrowed_binding_type(name)
+                .or_else(|| native_namespace_type(name))
                 .or_else(|| {
                     self.fn_signatures
                         .get(name)
@@ -635,7 +645,7 @@ impl Codegen<'_> {
                 | BinOp::And
                 | BinOp::Or => Some(Type::Bool),
                 BinOp::NullCoalesce => match self.referent_type_hint(left) {
-                    Some(Type::Optional(inner)) => Some(*inner),
+                    Some(Type::Optional(inner)) => Some(self.coalesced_type(*inner, right)),
                     other => other.or_else(|| self.expr_type_hint(right)),
                 },
                 _ => self
@@ -674,10 +684,7 @@ impl Codegen<'_> {
                         .iter()
                         .all(|parameter| !matches!(parameter.ty, Type::Infer));
                 written.then(|| Type::Function {
-                    params: params
-                        .iter()
-                        .map(|parameter| parameter.ty.clone())
-                        .collect(),
+                    params: params.iter().map(Param::received_type).collect(),
                     ret: Box::new(ret_type.clone()),
                 })
             }
@@ -687,7 +694,11 @@ impl Codegen<'_> {
             | ExprKind::PostfixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixDecr(inner) => self.expr_type_hint(inner),
-            ExprKind::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
+            ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => self.ternary_type_hint(cond, then_expr, else_expr),
             ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
             ExprKind::ConstAssert(inner) => {
                 Some(tyrus_core::type_checker::const_assertion_type(inner))

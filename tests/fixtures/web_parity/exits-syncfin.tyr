@@ -1,0 +1,21 @@
+function f(n: i32): string {
+    let s: string = `a${n}`;
+
+    try {
+        if (n > 0) {
+            return s;
+        }
+    } catch (e: Error) {
+        print("no");
+    } finally {
+        s = `b${n}`;
+        print(s);
+    }
+
+    return "z";
+}
+
+function main(): void {
+    print(f(1));
+    print(f(0));
+}

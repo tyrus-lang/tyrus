@@ -155,6 +155,8 @@ Read members of an optional value with `?.`. The access short-circuits when the 
 Forced unwrap with `value!` is rejected by the compiler (`E0716`) because it can turn absence into a runtime failure. Narrow the value with `if (value)` or supply a fallback with `??`.
 :::
 
+Alternatives can be chained: `a ?? b` is still optional while `b` may be absent, so `a ?? b ?? "none"` gives the first value there is.
+
 Optional types compose with collections and function returns:
 
 <!-- @include: ../.fragments/language/types/optional-composition.md -->

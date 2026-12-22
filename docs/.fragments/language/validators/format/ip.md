@@ -13,7 +13,7 @@ const invalid: Example = { clientIp: "999.999.999.999" }; // [!code error]
 ```
 
 ```text
-error[validator-decorations-failed]: `@ip()` failed for `clientIp`: value must be a valid IP address
+error[E3165]: `@ip()` failed for `clientIp`: value must be a valid IP address
 at /src/main.tyr:6:38
 const invalid: Example = { clientIp: "999.999.999.999" };
                                      ^^^^^^^^^^^^^^^^^

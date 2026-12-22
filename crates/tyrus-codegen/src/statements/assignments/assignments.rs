@@ -1,12 +1,22 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    #[allow(clippy::too_many_lines)]
+    /// Emits an assignment and releases its temporaries where it is: the next
+    /// statement may run on another path.
     pub(super) fn emit_assignment_stmt(
         &mut self,
         stmt: &Stmt,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
+        self.emit_assignment(stmt, fn_val)?;
+        if !self.current_block_terminated() {
+            self.discard_owned_native_result();
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn emit_assignment(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::Assign { name, op, value } => {
                 let string_ownership = self.async_frame_string_ownership(name);
@@ -35,7 +45,7 @@ impl<'ctx> Codegen<'ctx> {
                         },
                         stmt.span,
                     );
-                    return self.emit_assignment_stmt(&assignment, fn_val);
+                    return self.emit_assignment(&assignment, fn_val);
                 }
                 if mutable_string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
                     return Err(format!(
@@ -62,8 +72,26 @@ impl<'ctx> Codegen<'ctx> {
                     .load_var(name)
                     .ok_or_else(|| format!("internal: variable `{name}` not found in codegen"))?;
                 let resolved_target = transparent_codegen_type(&target_ty).clone();
+                if matches!(resolved_target, Type::Optional(_) | Type::Union(_))
+                    && let Some(operator) = assign_op_binop(op)
+                {
+                    let combined = Expr::synthetic(ExprKind::BinOp {
+                        op: operator,
+                        left: Box::new(Expr::synthetic(ExprKind::Ident(name.clone()))),
+                        right: Box::new(value.clone()),
+                    });
+                    let assignment = Stmt::new(
+                        StmtKind::Assign {
+                            name: name.clone(),
+                            op: AssignOp::Assign,
+                            value: combined,
+                        },
+                        stmt.span,
+                    );
+                    return self.emit_assignment(&assignment, fn_val);
+                }
                 if let Type::MutRef(referent) = &target_ty
-                    && !resolved_target.is_copy()
+                    && !resolved_target.is_plain_data()
                 {
                     // The place keeps the value, so a compound result is stored
                     // as an owned value too, not as the temporary it is here.
@@ -96,15 +124,33 @@ impl<'ctx> Codegen<'ctx> {
                     }) && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         let val = self.emit_expr_as(value, &target_ty)?;
-                        let val = self.own_assigned_union(name, ptr, val, &target_ty)?;
-                        self.builder.build_store(ptr, val).unwrap();
-                        self.clear_concrete_type(name);
+                        if self.async_frame_owns_value(name) {
+                            self.replace_async_frame_value(
+                                fn_val, name, ptr, &target_ty, val, value,
+                            )?;
+                        } else {
+                            let val = self.own_assigned_union(name, ptr, val, &target_ty)?;
+                            self.builder.build_store(ptr, val).unwrap();
+                        }
+                        match self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)) {
+                            Some(assigned) => {
+                                self.keep_concrete_types_holding(name, Some(&assigned));
+                                self.store_assigned_variant(name, variants, assigned);
+                            }
+                            None => self.clear_concrete_type(name),
+                        }
                     } else {
                         let (val, concrete) = self.build_union_value(variants, value, name)?;
-                        let val = self.own_assigned_union(name, ptr, val, &target_ty)?;
-                        self.builder.build_store(ptr, val).unwrap();
-                        self.clear_concrete_type(name);
-                        self.store_concrete_type(name, concrete);
+                        if self.async_frame_owns_value(name) {
+                            self.replace_async_frame_value(
+                                fn_val, name, ptr, &target_ty, val, value,
+                            )?;
+                        } else {
+                            let val = self.own_assigned_union(name, ptr, val, &target_ty)?;
+                            self.builder.build_store(ptr, val).unwrap();
+                        }
+                        self.keep_concrete_types_holding(name, Some(&concrete));
+                        self.store_assigned_variant(name, variants, concrete);
                     }
                     self.discard_owned_native_result();
                     return Ok(());
@@ -185,16 +231,7 @@ impl<'ctx> Codegen<'ctx> {
                     // binding needs the identical registration; otherwise
                     // `prepare_owned_native_assignment` below has no pending
                     // entry to find and the box leaks every time.
-                    let value_is_boxed_here =
-                        matches!(transparent_codegen_type(&target_ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
-                            && !self
-                                .expr_type_hint(value)
-                                .map(|hint| self.resolve_type(&hint))
-                                .is_some_and(|hint| {
-                                    matches!(transparent_codegen_type(&hint), Type::Optional(_))
-                                })
-                            && self.pending_owned_native_results.is_empty();
+                    let value_is_boxed_here = self.owes_new_box(value, &target_ty, 0);
                     if value_is_boxed_here {
                         self.record_owned_native_result_with(
                             val,
@@ -204,35 +241,29 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     val = self.own_assigned_value(name, value, val, &target_ty)?;
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
-                    self.prepare_conditionally_owned_assignment(name, ptr, &target_ty, val);
+                    self.prepare_conditionally_owned_assignment(name, ptr, &target_ty, val, value)?;
+                }
+                if matches!(resolved_target, Type::Optional(_) | Type::Result { .. })
+                    && self.expr_type_hint(value).is_some_and(|ty| {
+                        matches!(
+                            transparent_codegen_type(&self.resolve_type(&ty)),
+                            Type::Optional(_) | Type::Result { .. }
+                        )
+                    })
+                {
+                    self.keep_concrete_types_holding(name, None);
                 }
                 if self.async_frame_owns_value(name) && matches!(op, AssignOp::Assign) {
-                    let temporary = self
-                        .builder
-                        .build_alloca(self.llvm_type(&target_ty), "async.local.replacement")
-                        .unwrap();
-                    self.builder
-                        .build_store(temporary, self.llvm_type(&target_ty).const_zero())
-                        .unwrap();
-                    self.emit_async_clone_value_into(temporary, val, &target_ty)?;
-                    self.emit_async_cleanup_source_expression(val, &target_ty, value)?;
-                    self.clear_async_frame_local_before_store(fn_val, name, ptr, &target_ty)?;
-                    let replacement = self
-                        .builder
-                        .build_load(
-                            self.llvm_type(&target_ty),
-                            temporary,
-                            "async.local.replacement.value",
-                        )
-                        .unwrap();
-                    self.builder.build_store(ptr, replacement).unwrap();
-                    self.mark_async_frame_value_initialized(name, true);
+                    self.replace_async_frame_value(fn_val, name, ptr, &target_ty, val, value)?;
                 } else if let Some(ownership) = string_ownership {
                     let new_owned = if matches!(op, AssignOp::AddAssign) {
                         true
                     } else if matches!(value.kind(), ExprKind::StrLit(_)) {
                         false
                     } else if self.async_owned_string_expression(value) {
+                        true
+                    } else if self.async_temporaries_tracked > 0 {
+                        val = self.own_tracked_value(val, &target_ty)?;
                         true
                     } else {
                         return Err(format!(
@@ -249,7 +280,11 @@ impl<'ctx> Codegen<'ctx> {
                         new_owned,
                     );
                 } else if tracked_copy_array {
-                    if !self.async_owned_copy_array_expression(value) {
+                    if self.async_owned_copy_array_expression(value) {
+                        // Already a fresh buffer.
+                    } else if self.async_temporaries_tracked > 0 {
+                        val = self.own_tracked_value(val, &target_ty)?;
+                    } else {
                         return Err(format!(
                             "error: assignment to mutable async array local `{name}` requires a fresh owned buffer"
                         ));
@@ -257,11 +292,19 @@ impl<'ctx> Codegen<'ctx> {
                     self.forget_owned_native_result(val);
                     self.replace_async_copy_array_local(fn_val, name, ptr, val.into_struct_value());
                 } else if let Some(ownership) = string_array_ownership {
-                    let new_mode = self.async_string_array_ownership_mode(value).ok_or_else(|| {
-                        format!(
-                            "error: assignment to mutable async string-array local `{name}` requires known element ownership"
-                        )
-                    })?;
+                    let new_mode = match self.async_string_array_ownership_mode(value) {
+                        Some(mode) => mode,
+                        None if self.async_temporaries_tracked > 0 => {
+                            val = self.own_tracked_value(val, &target_ty)?;
+                            // The elements are this binding's own.
+                            2
+                        }
+                        None => {
+                            return Err(format!(
+                                "error: assignment to mutable async string-array local `{name}` requires known element ownership"
+                            ));
+                        }
+                    };
                     self.forget_owned_native_result(val);
                     self.replace_async_string_array_local(
                         fn_val,
@@ -307,6 +350,19 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::IndexAssign { name, index, value } => {
+                if super::place_assignments::may_change_storage(value) {
+                    let place = Expr::synthetic(ExprKind::IndexAccess {
+                        object: Box::new(Expr::synthetic(ExprKind::Ident(name.clone()))),
+                        index: Box::new(index.clone()),
+                    });
+                    return self.emit_place_assignment(
+                        &place,
+                        None,
+                        &AssignOp::Assign,
+                        value,
+                        fn_val,
+                    );
+                }
                 if let Some(ownership) = self.async_frame_string_array_ownership(name) {
                     let (slot, ty) = self.async_frame_slot(name).ok_or_else(|| {
                         format!("internal: async string-array local `{name}` has no frame slot")
@@ -315,9 +371,8 @@ impl<'ctx> Codegen<'ctx> {
                         fn_val, name, slot, ownership, &ty,
                     )?;
                 }
-                let (array_slot, array_type) = self
-                    .load_var(name)
-                    .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
+                let (array_slot, array_type) =
+                    self.emit_present_place_ptr(&Expr::synthetic(ExprKind::Ident(name.clone())))?;
                 if let Some(mode_slot) = self.string_array_ownership_slot(name) {
                     self.normalize_string_array_for_mutation(
                         fn_val,
@@ -460,65 +515,49 @@ impl<'ctx> Codegen<'ctx> {
                 field,
                 op,
                 value,
-            } => {
-                let target = Expr::synthetic(ExprKind::FieldAccess {
-                    object: Box::new(object.clone()),
-                    field: field.clone(),
-                });
-                let (field_ptr, field_ty) = self.emit_place_ptr(&target)?;
-                if !transparent_codegen_type(&field_ty).is_copy() {
-                    if !matches!(op, AssignOp::Assign) {
-                        return Err(format!(
-                            "error: compound assignment `{op:?}` is not supported for owned field `{field}`"
-                        ));
-                    }
-                    if !self.async_owned_value_supported(&field_ty) {
-                        return Err(format!(
-                            "error: assignment to owned field `{field}` requires supported clone and drop glue"
-                        ));
-                    }
-                    let replacement = self.emit_expr_as(value, &field_ty)?;
-                    let temporary = self
-                        .builder
-                        .build_alloca(self.llvm_type(&field_ty), "owned.field.replacement")
-                        .unwrap();
-                    self.builder
-                        .build_store(temporary, self.llvm_type(&field_ty).const_zero())
-                        .unwrap();
-                    self.emit_async_clone_value_into(temporary, replacement, &field_ty)?;
-                    self.emit_async_cleanup_source_expression(replacement, &field_ty, value)?;
-                    self.emit_async_drop_value_in_place(fn_val, field_ptr, &field_ty)?;
-                    let replacement = self
-                        .builder
-                        .build_load(
-                            self.llvm_type(&field_ty),
-                            temporary,
-                            "owned.field.replacement.value",
-                        )
-                        .unwrap();
-                    self.emit_assigned_field_validator_checks(object, field, replacement)?;
-                    self.builder.build_store(field_ptr, replacement).unwrap();
-                    if let Some(root) = tyrus_core::ast::place_root_ident(object) {
-                        self.promote_owned_synchronous_binding(root);
-                    }
-                    return Ok(());
-                }
-                let stored = match op {
-                    AssignOp::Assign => self.emit_expr_as(value, &field_ty)?,
-                    _ => {
-                        let binop = assign_op_binop(op).ok_or_else(|| {
-                            format!(
-                                "error: compound assignment `{op:?}` is not supported for field `{field}`"
-                            )
-                        })?;
-                        self.emit_binop(&binop, &target, value)?
-                    }
-                };
-                self.emit_assigned_field_validator_checks(object, field, stored)?;
-                self.builder.build_store(field_ptr, stored).unwrap();
-                Ok(())
-            }
+            } => self.emit_place_assignment(object, field.as_deref(), op, value, fn_val),
             _ => Err("internal: not an assignment statement".to_string()),
         }
+    }
+
+    /// Gives the frame local `name` a copy of its own of `val`, releasing what
+    /// it held. The copy is made first: `val` may be read from the old value.
+    fn replace_async_frame_value(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ty: &Type,
+        val: BasicValueEnum<'ctx>,
+        value: &Expr,
+    ) -> Result<(), String> {
+        if self.moves_without_copy(ty) {
+            if !matches!(value.kind(), ExprKind::Ident(source) if source == name) {
+                let owned = self.take_moved_ownership(value, val);
+                self.clear_async_frame_local_before_store(fn_val, name, slot, ty)?;
+                self.builder
+                    .build_store(slot, val)
+                    .map_err(|error| error.to_string())?;
+                self.set_async_frame_value_initialized(name, owned);
+            }
+            return Ok(());
+        }
+        let storage = self.llvm_type(ty);
+        let temporary = self.entry_alloca(storage, "async.local.replacement")?;
+        self.builder
+            .build_store(temporary, storage.const_zero())
+            .map_err(|error| error.to_string())?;
+        self.emit_async_clone_value_into(temporary, val, ty)?;
+        self.emit_async_cleanup_source_expression(val, ty, value)?;
+        self.clear_async_frame_local_before_store(fn_val, name, slot, ty)?;
+        let replacement = self
+            .builder
+            .build_load(storage, temporary, "async.local.replacement.value")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, replacement)
+            .map_err(|error| error.to_string())?;
+        self.mark_async_frame_value_initialized(name, true);
+        Ok(())
     }
 }

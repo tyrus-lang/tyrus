@@ -1,0 +1,7 @@
+interface U { id: i64; n?: string; }
+function a(): Result<string?, string> { return Ok("x" + "y"); }
+function b(): Result<U, string> { return Ok({ id: 1 }); }
+function c(): Result<string[], string> { return Ok([]); }
+function d(): Result<string | i32, string> { return Ok("a" + "b"); }
+function e(): Result<i64[], string> { return Ok([1, 2]); }
+function main(): void { match (a()) { Ok(v) => { print(v ?? "-"); } Err(e) => {} } match (b()) { Ok(v) => { print(v); } Err(e) => {} } match (c()) { Ok(v) => { print(v.length); } Err(e) => { print(e); } } match (d()) { Ok(v) => { print(typeof v); } Err(e) => {} } match (e()) { Ok(v) => { print(v); } Err(e) => {} } }

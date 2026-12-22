@@ -1,0 +1,42 @@
+// A bare `await` releases what the promise delivered, a lock included.
+import { Mutex, RwLock, Semaphore } from "tyrus:task";
+
+interface Named { kind: "named"; name: string; }
+interface Counted { kind: "counted"; count: i32; }
+
+const pair = async (): Promise<[string, string]> => ["a".repeat(3), "b".repeat(3)];
+const index = async (): Promise<Map<string, string>> => {
+    const entries = Map<string, string>();
+    entries.set("k", "v".repeat(3));
+    return entries;
+};
+const names = async (): Promise<Set<string>> => {
+    const entries = Set<string>();
+    entries.add("n".repeat(3));
+    return entries;
+};
+const either = async (named: boolean): Promise<Named | Counted> => {
+    if (named) {
+        return { kind: "named", name: "x".repeat(3) };
+    }
+    return { kind: "counted", count: 1 };
+};
+
+async function main(): Promise<void> {
+    await pair();
+    await index();
+    await names();
+    await either(true);
+    await either(false);
+    const lock = Mutex<i32>(1);
+    await lock.lock();
+    await lock.lock();
+    const shared = RwLock<i32>(1);
+    await shared.write();
+    await shared.read();
+    await shared.write();
+    const permits = Semaphore(1);
+    await permits.acquire();
+    await permits.acquire();
+    print("done");
+}

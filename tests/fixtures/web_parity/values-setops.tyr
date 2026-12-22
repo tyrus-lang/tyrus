@@ -1,0 +1,11 @@
+function main(): void {
+    let s: Set<i32> = Set([1, 2, 2]);
+    s.add(3);
+    print(s.size, s.has(2), s.delete(9));
+
+    for (const v of s) {
+        print(v);
+    }
+
+    print(s.values());
+}

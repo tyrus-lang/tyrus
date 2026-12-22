@@ -1,0 +1,10 @@
+interface Circle { kind: "circle"; r: f64; }
+interface Sq { kind: "sq"; s: f64; }
+type Sh = Circle | Sq;
+function f(u: Sh): f64 {
+    match (u) {
+        ({ kind: "circle", r }) => { return r; }
+        ({ kind: "sq", s }) => { return s * s; }
+    }
+}
+function main(): void { print(f({ kind: "circle", r: 2.0 }), f({ kind: "sq", s: 3.0 })); }

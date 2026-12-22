@@ -1,0 +1,7 @@
+// A subject with memory of its own is compared with every case and released.
+function make(): string? { return "k".repeat(20); }
+function name(): string { return "n".repeat(20); }
+function main(): void {
+    switch (make()) { case "k": print("short"); break; default: print("other"); }
+    switch (name()) { case "n": print("short"); break; default: print("other"); }
+}

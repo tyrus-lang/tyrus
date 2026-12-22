@@ -178,7 +178,7 @@ export const App = () => {
     assert!(
         emitter
             .output
-            .contains("h(\"p\", null, textsFor(\"static\").headline)"),
+            .contains("h(\"p\", null, __tyrus_live(() => (textsFor(\"static\").headline)))"),
         "{}",
         emitter.output
     );

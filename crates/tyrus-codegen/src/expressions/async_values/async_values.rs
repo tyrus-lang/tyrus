@@ -38,9 +38,8 @@ impl<'ctx> Codegen<'ctx> {
         let Type::Union(variants) = settled else {
             return Err("internal: Promise.allSettled result is not a union".to_string());
         };
-        let fulfilled_value_index = self
-            .struct_field_index(&variants[0], "value")
-            .expect("fulfilled result always has a value field");
+        // Absent when the promises give no value.
+        let fulfilled_value_index = self.struct_field_index(&variants[0], "value");
         let rejected_reason_index = self
             .struct_field_index(&variants[1], "reason")
             .expect("rejected result always has a reason field");
@@ -122,24 +121,24 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(is_rejected, rejected, fulfilled)
             .unwrap();
         self.builder.position_at_end(fulfilled);
-        let fulfilled_result =
-            self.load_union_payload(variants, slot, &variants[0], "settled.fulfilled")?;
-        let fulfilled_value = self
-            .builder
-            .build_extract_value(
-                fulfilled_result.into_struct_value(),
-                fulfilled_value_index,
-                "settled.fulfilled.value",
-            )
-            .map_err(|error| error.to_string())?;
-        let fulfilled_slot = self
-            .builder
-            .build_alloca(self.llvm_type(payload), "settled.fulfilled.slot")
-            .unwrap();
-        self.builder
-            .build_store(fulfilled_slot, fulfilled_value)
-            .unwrap();
-        self.emit_async_drop_value_in_place(function, fulfilled_slot, payload)?;
+        if let Some(fulfilled_value_index) = fulfilled_value_index {
+            let fulfilled_result =
+                self.load_union_payload(variants, slot, &variants[0], "settled.fulfilled")?;
+            let fulfilled_value = self
+                .builder
+                .build_extract_value(
+                    fulfilled_result.into_struct_value(),
+                    fulfilled_value_index,
+                    "settled.fulfilled.value",
+                )
+                .map_err(|error| error.to_string())?;
+            let fulfilled_slot =
+                self.entry_alloca(self.llvm_type(payload), "settled.fulfilled.slot")?;
+            self.builder
+                .build_store(fulfilled_slot, fulfilled_value)
+                .unwrap();
+            self.emit_async_drop_value_in_place(function, fulfilled_slot, payload)?;
+        }
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(next).unwrap();
         }
@@ -316,29 +315,20 @@ impl<'ctx> Codegen<'ctx> {
                                 "error: cannot infer `Promise.resolve` payload type".to_string()
                             })?;
                         let emitted = self.emit_expr_as(value, &ty)?;
-                        let emitted = if matches!(transparent_codegen_type(&ty), Type::Str) {
-                            self.emit_string_clone(
-                                emitted.into_struct_value(),
-                                "promise.resolve.string.clone",
-                            )?
-                        } else {
-                            emitted
-                        };
-                        if !matches!(transparent_codegen_type(&ty), Type::Str) {
-                            self.forget_owned_native_result(emitted);
-                        }
+                        let emitted = self.own_promise_payload(value, emitted, &ty)?;
                         let payload =
                             self.heap_alloc(self.llvm_type(&ty), "promise.resolve.payload")?;
                         self.builder.build_store(payload, emitted).unwrap();
-                        let drop_symbol = match transparent_codegen_type(&ty) {
-                            Type::Str => "tyrus_drop_async_string",
-                            Type::Array(element) if element.is_copy() => {
-                                "tyrus_drop_async_copy_array"
-                            }
-                            _ => "tyrus_drop_async_box",
+                        // A value without release glue, such as a native
+                        // handle, is closed by whoever awaits it.
+                        let drop_payload = match self.emit_promise_payload_drop(&ty)? {
+                            Some(drop_payload) => drop_payload,
+                            None => self.declare_libc_fn(
+                                "tyrus_drop_async_box",
+                                &[pointer.into()],
+                                None,
+                            ),
                         };
-                        let drop_payload =
-                            self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
                         let resolve = self.declare_libc_fn(
                             "tyrus_promise_resolve",
                             &[pointer.into(), pointer.into()],
@@ -403,7 +393,7 @@ impl<'ctx> Codegen<'ctx> {
                             ));
                         }
                         if !void_payload
-                            && !payload.is_copy()
+                            && !payload.is_plain_data()
                             && !self.async_owned_value_supported(&payload)
                         {
                             return Err(format!(
@@ -432,16 +422,26 @@ impl<'ctx> Codegen<'ctx> {
                         let payload = payload.ok_or_else(|| {
                             "error: cannot infer `Promise.allSettled` payload type".to_string()
                         })?;
-                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                        let payload = self.resolve_type(&payload);
+                        let void_payload = matches!(transparent_codegen_type(&payload), Type::Void);
+                        if !void_payload
+                            && !payload.is_plain_data()
+                            && !self.async_owned_value_supported(&payload)
+                        {
                             return Err(format!(
                                 "error: `Promise.allSettled` payload `{payload}` is not supported by native code generation"
                             ));
                         }
-                        let settled = promise_settled_codegen_type(payload.clone());
+                        let settled =
+                            tyrus_core::type_checker::promise_settled_result(payload.clone());
                         let Type::Union(variants) = &settled else {
                             unreachable!()
                         };
-                        let (element_size, element_align) = self.type_layout(&payload);
+                        let (element_size, element_align) = if void_payload {
+                            (0, 1)
+                        } else {
+                            self.type_layout(&payload)
+                        };
                         let (result_size, _) = self.type_layout(&settled);
                         let (_, fulfilled_align) = self.type_layout(&variants[0]);
                         let payload_offset = 1_usize.div_ceil(fulfilled_align) * fulfilled_align;
@@ -489,7 +489,11 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .unwrap();
-                    if let ExprKind::ArrayLit(elements) = values.kind() {
+                    // An array the statement releases gives its promises back
+                    // itself.
+                    if self.pending_plan(array.into()).is_none()
+                        && let ExprKind::ArrayLit(elements) = values.kind()
+                    {
                         let promise_free =
                             self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                         for (index, element) in elements.iter().enumerate() {
@@ -524,44 +528,27 @@ impl<'ctx> Codegen<'ctx> {
                         "error: `Promise.withResolvers` requires an explicit payload type during native code generation"
                             .to_string()
                     })?;
-                    let capability_fn = self.declare_libc_fn(
-                        "tyrus_promise_with_resolvers",
-                        &[],
-                        Some(pointer.into()),
-                    );
-                    let capability = self
-                        .builder
-                        .build_call(capability_fn, &[], "promise.capability")
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_pointer_value();
-                    let promise_fn = self.declare_libc_fn(
-                        "tyrus_promise_capability_promise",
-                        &[pointer.into()],
-                        Some(pointer.into()),
-                    );
+                    let pending =
+                        self.declare_libc_fn("tyrus_promise_pending", &[], Some(pointer.into()));
                     let promise = self
                         .builder
-                        .build_call(
-                            promise_fn,
-                            &[capability.into()],
-                            "promise.capability.promise",
-                        )
+                        .build_call(pending, &[], "promise.capability.promise")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
                         .unwrap();
-                    let capability_free = self.declare_libc_fn(
-                        "tyrus_promise_capability_free",
+                    let resolver = self.declare_libc_fn(
+                        "tyrus_promise_resolver",
                         &[pointer.into()],
-                        None,
+                        Some(pointer.into()),
                     );
-                    self.builder
-                        .build_call(capability_free, &[capability.into()], "")
+                    let environment = self
+                        .builder
+                        .build_call(resolver, &[promise.into()], "promise.capability.resolver")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
                         .unwrap();
-                    let promise_pointer = promise.into_pointer_value();
 
                     let resolve_type = Type::Function {
                         params: vec![payload.clone()],
@@ -582,30 +569,22 @@ impl<'ctx> Codegen<'ctx> {
                     let resolve_entry = self.context.append_basic_block(resolve_fn, "entry");
                     let outer_block = self.builder.get_insert_block();
                     self.builder.position_at_end(resolve_entry);
-                    let resolve_promise = resolve_fn.get_nth_param(0).unwrap().into_pointer_value();
-                    let mut resolve_value = resolve_fn.get_nth_param(1).unwrap();
-                    if matches!(transparent_codegen_type(&payload), Type::Str) {
-                        resolve_value = self.emit_string_clone(
-                            resolve_value.into_struct_value(),
-                            "promise.capability.string.clone",
-                        )?;
-                    }
+                    let resolve_environment = resolve_fn.get_nth_param(0).unwrap();
+                    let resolve_value = resolve_fn.get_nth_param(1).unwrap();
                     let boxed =
                         self.heap_alloc(self.llvm_type(&payload), "promise.capability.payload")?;
-                    self.builder.build_store(boxed, resolve_value).unwrap();
-                    let drop_symbol = match transparent_codegen_type(&payload) {
-                        Type::Str => "tyrus_drop_async_string",
-                        Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
-                        _ if payload.is_copy() => "tyrus_drop_async_box",
-                        _ => {
-                            return Err(format!(
-                                "error: `Promise.withResolvers` payload `{payload}` is not supported by native code generation"
-                            ));
-                        }
-                    };
-                    let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                    if payload.is_plain_data() {
+                        self.builder.build_store(boxed, resolve_value).unwrap();
+                    } else {
+                        self.emit_async_clone_value_into(boxed, resolve_value, &payload)?;
+                    }
+                    let drop_payload = self.emit_promise_payload_drop(&payload)?.ok_or_else(|| {
+                        format!(
+                            "error: `Promise.withResolvers` payload `{payload}` is not supported by native code generation"
+                        )
+                    })?;
                     let settle = self.declare_libc_fn(
-                        "tyrus_promise_fulfill_owned",
+                        "tyrus_promise_resolver_fulfill",
                         &[pointer.into(), pointer.into(), pointer.into()],
                         Some(self.context.i32_type().into()),
                     );
@@ -613,7 +592,7 @@ impl<'ctx> Codegen<'ctx> {
                         .build_call(
                             settle,
                             &[
-                                resolve_promise.into(),
+                                resolve_environment.into(),
                                 boxed.into(),
                                 drop_payload.as_global_value().as_pointer_value().into(),
                             ],
@@ -629,21 +608,21 @@ impl<'ctx> Codegen<'ctx> {
                     let reject_fn = self.module.add_function(&reject_name, reject_fn_type, None);
                     let reject_entry = self.context.append_basic_block(reject_fn, "entry");
                     self.builder.position_at_end(reject_entry);
-                    let reject_promise = reject_fn.get_nth_param(0).unwrap().into_pointer_value();
+                    let reject_environment = reject_fn.get_nth_param(0).unwrap();
                     let error = reject_fn.get_nth_param(1).unwrap().into_struct_value();
                     let message = self
                         .builder
                         .build_extract_value(error, 0, "promise.capability.error.message")
                         .unwrap();
                     let reject = self.declare_libc_fn(
-                        "tyrus_promise_reject_pending",
+                        "tyrus_promise_resolver_reject",
                         &[pointer.into(), self.string_abi_type()],
                         Some(self.context.i32_type().into()),
                     );
                     self.builder
                         .build_call(
                             reject,
-                            &[reject_promise.into(), message.into()],
+                            &[reject_environment.into(), message.into()],
                             "promise.capability.reject",
                         )
                         .unwrap();
@@ -670,7 +649,7 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_insert_value(
                             resolve_closure,
-                            promise_pointer,
+                            environment,
                             1,
                             "promise.capability.resolve.environment",
                         )
@@ -692,7 +671,7 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_insert_value(
                             reject_closure,
-                            promise_pointer,
+                            environment,
                             1,
                             "promise.capability.reject.environment",
                         )
@@ -727,6 +706,10 @@ impl<'ctx> Codegen<'ctx> {
                             span: Span::DUMMY,
                         },
                     ]);
+                    // The promise keeps the environment both functions share,
+                    // and each function handed out holds a reference too.
+                    self.emit_closure_retain(resolve_closure.into());
+                    self.emit_closure_retain(reject_closure.into());
                     let mut result = self.llvm_type(&result_type).into_struct_type().const_zero();
                     result = self
                         .builder
@@ -743,7 +726,8 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                         .into_struct_value();
-                    self.builder
+                    let result: BasicValueEnum<'ctx> = self
+                        .builder
                         .build_insert_value(
                             result,
                             reject_closure,
@@ -752,7 +736,9 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                         .into_struct_value()
-                        .into()
+                        .into();
+                    self.record_owned_native_result(result, result_type);
+                    result
                 }
                 _ => {
                     return Err(format!(
@@ -822,6 +808,7 @@ impl<'ctx> Codegen<'ctx> {
                 )?,
                 _ => self.emit_expr_as(callback, &callback_type)?,
             };
+            self.hand_off_closure(closure, callback);
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let closure_type = self.llvm_type(&callback_type).into_struct_type();
             let context = self.heap_alloc(closure_type.into(), "promise.callback.context")?;
@@ -921,32 +908,24 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_pointer_value()
             } else {
-                let mut value = call
+                // Whatever a function returns belongs to its caller, so the
+                // promise takes it as it is.
+                let value = call
                     .try_as_basic_value()
                     .basic()
                     .ok_or("internal: Promise callback lost its return value")?;
-                if matches!(transparent_codegen_type(&callback_return), Type::Str) {
-                    value = self.emit_string_clone(
-                        value.into_struct_value(),
-                        "promise.callback.string.clone",
-                    )?;
-                }
                 let boxed =
                     self.heap_alloc(self.llvm_type(&callback_return), "promise.callback.payload")?;
                 self.builder
                     .build_store(boxed, value)
                     .map_err(|error| error.to_string())?;
-                let drop_symbol = match transparent_codegen_type(&callback_return) {
-                    Type::Str => "tyrus_drop_async_string",
-                    Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
-                    _ if callback_return.is_copy() => "tyrus_drop_async_box",
-                    _ => {
-                        return Err(format!(
-                            "error: Promise callback return `{callback_return}` is not supported by native code generation"
-                        ));
-                    }
-                };
-                let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                let drop_payload =
+                    self.emit_promise_payload_drop(&callback_return)?
+                        .ok_or_else(|| {
+                            format!(
+                                "error: Promise callback return `{callback_return}` is not supported by native code generation"
+                            )
+                        })?;
                 let resolve = self.declare_libc_fn(
                     "tyrus_promise_resolve",
                     &[pointer.into(), pointer.into()],
@@ -1009,7 +988,9 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .unwrap();
-            if self.owned_promise_expression(object) {
+            if self.take_owned_native_result(source.into()).is_some()
+                || self.owned_promise_expression(object)
+            {
                 let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[source.into()], "").unwrap();
             }
@@ -1020,7 +1001,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(crate) fn owned_promise_expression(&self, expression: &Expr) -> bool {
         matches!(
             expression.kind(),
-            ExprKind::FnCall { .. } | ExprKind::MethodCall { .. }
+            ExprKind::FnCall { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. }
         ) && self.expr_type_hint(expression).is_some_and(|ty| {
             matches!(
                 self.resolve_type(&ty),
@@ -1118,7 +1099,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.forget_owned_native_result(clone);
                             clone
                         }
-                        Type::Array(element) if element.is_copy() => {
+                        Type::Array(element) if element.is_plain_data() => {
                             self.emit_async_clone_value_into(boxed, value, &payload_ty)?;
                             self.emit_async_cleanup_source_expression(
                                 value,
@@ -1136,8 +1117,10 @@ impl<'ctx> Codegen<'ctx> {
                     };
                     let drop_symbol = match transparent_codegen_type(&payload_ty) {
                         Type::Str => "tyrus_drop_async_string",
-                        Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
-                        _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                        Type::Array(element) if element.is_plain_data() => {
+                            "tyrus_drop_async_copy_array"
+                        }
+                        _ if payload_ty.is_plain_data() => "tyrus_drop_async_box",
                         _ => {
                             return Err(format!(
                                 "error: stream payload `{payload_ty}` is not supported by native code generation"
@@ -1156,7 +1139,7 @@ impl<'ctx> Codegen<'ctx> {
                                 )
                                 .map_err(|error| error.to_string())?
                         }
-                        Type::Array(element) if element.is_copy() => {
+                        Type::Array(element) if element.is_plain_data() => {
                             let array = value.into_struct_value();
                             let length = self
                                 .builder
@@ -1287,6 +1270,13 @@ impl<'ctx> Codegen<'ctx> {
                             && matches!(field.as_str(), "stdin" | "stdout" | "stderr")
                 )
             }
+            // `reply.status(...).stream()`: the reply keeps the reading end.
+            ExprKind::MethodCall { object, method, .. } if method == "stream" => {
+                self.referent_type_hint(object).is_some_and(|ty| {
+                    matches!(transparent_codegen_type(&ty), Type::Apply { name, .. }
+                        if name == "HttpReply" || name == "__HttpReplyStatus")
+                })
+            }
             ExprKind::FnCall { callee, .. } => matches!(
                 callee.as_str(),
                 "__tyrus_fs_readFileStream"
@@ -1324,14 +1314,16 @@ impl<'ctx> Codegen<'ctx> {
                     .to_string(),
             );
         }
-        let mut captures = closure_captures(params, body)
+        let mut captures = tyrus_core::free_names::closure_free_names(params, body)
             .into_iter()
             .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
+            .filter(|(_, slot, _)| !slot.is_const())
             .collect::<Vec<_>>();
         captures.sort_by(|left, right| left.0.cmp(&right.0));
+        let module_vars = self.module_vars();
         let unsupported = captures
             .iter()
-            .filter(|(_, _, ty)| !ty.is_copy() && !self.async_owned_value_supported(ty))
+            .filter(|(_, _, ty)| !ty.is_plain_data() && !self.async_owned_value_supported(ty))
             .map(|(name, _, _)| name.as_str())
             .collect::<Vec<_>>();
         if !unsupported.is_empty() {
@@ -1357,23 +1349,8 @@ impl<'ctx> Codegen<'ctx> {
             .chain(params.iter().cloned())
             .collect::<Vec<_>>();
         self.forward_declare_fn(&symbol, &all_params, ret_type);
-        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::default()]);
-        let outer_owned_closures =
-            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
-        let outer_owned_closure_drops =
-            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::default()]);
-        let outer_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
-        let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
-        let outer_conditionally_owned_vars =
-            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::default()]);
-        let outer_conditionally_owned_results =
-            std::mem::take(&mut self.pending_conditionally_owned_results);
-        let outer_mutable_string_ownership =
-            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::default()]);
-        let outer_string_array_ownership =
-            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::default()]);
+        let outer_vars = std::mem::replace(&mut self.vars, vec![module_vars]);
+        let outer_ownership = self.suspend_ownership();
         let outer_capture_params =
             std::mem::replace(&mut self.async_capture_param_count, captures.len());
         let outer_try_state = self.take_enclosing_try_state();
@@ -1381,109 +1358,23 @@ impl<'ctx> Codegen<'ctx> {
         self.restore_enclosing_try_state(outer_try_state);
         self.async_capture_param_count = outer_capture_params;
         self.vars = outer_vars;
-        self.owned_closure_vars = outer_owned_closures;
-        self.owned_closure_drop_fns = outer_owned_closure_drops;
-        self.owned_native_vars = outer_owned_native;
-        self.pending_owned_native_results = outer_native_results;
-        self.for_of_iterable_cleanups = outer_for_of_iterables;
-        self.conditionally_owned_vars = outer_conditionally_owned_vars;
-        self.pending_conditionally_owned_results = outer_conditionally_owned_results;
-        self.mutable_string_ownership = outer_mutable_string_ownership;
-        self.string_array_ownership = outer_string_array_ownership;
+        self.resume_ownership(outer_ownership);
         emitted?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
         }
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let environment_type = self.context.struct_type(
-            &captures
-                .iter()
-                .map(|(_, _, ty)| self.llvm_type(ty))
-                .collect::<Vec<_>>(),
-            false,
-        );
-        let environment_drop = if captures.is_empty() {
-            None
+        let (environment_type, environment) = if captures.is_empty() {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            (self.context.struct_type(&[], false), pointer.const_null())
         } else {
-            let drop = self.module.add_function(
-                &format!("{symbol}_environment_drop"),
-                self.context.void_type().fn_type(&[pointer.into()], false),
-                None,
-            );
-            let entry = self.context.append_basic_block(drop, "entry");
-            self.builder.position_at_end(entry);
-            let environment = drop.get_first_param().unwrap().into_pointer_value();
-            for (index, (_, _, ty)) in captures.iter().enumerate() {
-                if ty.is_copy() {
-                    continue;
-                }
-                let field = self
-                    .builder
-                    .build_struct_gep(
-                        environment_type,
-                        environment,
-                        index as u32,
-                        "async.closure.capture.drop",
-                    )
-                    .unwrap();
-                self.emit_async_drop_value_in_place(drop, field, ty)?;
-            }
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder
-                .build_call(free, &[environment.into()], "")
-                .unwrap();
-            self.builder.build_return(None).unwrap();
-            if let Some(block) = outer_block {
-                self.builder.position_at_end(block);
-            }
-            Some(drop)
-        };
-        let environment = if captures.is_empty() {
-            pointer.const_null()
-        } else {
-            let (malloc, size) = self.declare_malloc(environment_type.size_of().unwrap());
-            let environment = self
-                .builder
-                .build_call(malloc, &[size.into()], "async.closure.environment")
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_pointer_value();
-            for (index, (_, slot, ty)) in captures.iter().enumerate() {
-                let field = self
-                    .builder
-                    .build_struct_gep(
-                        environment_type,
-                        environment,
-                        index as u32,
-                        "async.closure.capture",
-                    )
-                    .unwrap();
-                let value = self
-                    .builder
-                    .build_load(self.llvm_type(ty), *slot, "async.closure.capture.value")
-                    .unwrap();
-                if ty.is_copy() {
-                    self.builder.build_store(field, value).unwrap();
-                } else {
-                    self.emit_async_clone_value_into(field, value, ty)?;
-                }
-            }
-            environment
+            self.emit_closure_environment(&symbol, &captures)?
         };
         // A capture's clone can branch on its own failure, so the closure is
         // built in the block the captures ended in, not the one they began in.
         let outer_block = self.builder.get_insert_block();
         let param_types = params
             .iter()
-            .map(|parameter| {
-                if parameter.optional && parameter.default_value.is_none() && !parameter.rest {
-                    Type::Optional(Box::new(parameter.ty.clone()))
-                } else {
-                    parameter.ty.clone()
-                }
-            })
+            .map(|parameter| parameter.received_type())
             .collect::<Vec<_>>();
         let thunk = self.module.add_function(
             &format!("{symbol}_closure"),
@@ -1495,10 +1386,8 @@ impl<'ctx> Codegen<'ctx> {
         let env = thunk.get_first_param().unwrap().into_pointer_value();
         let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(all_params.len());
         for (index, (_, _, ty)) in captures.iter().enumerate() {
-            let field = self
-                .builder
-                .build_struct_gep(environment_type, env, index as u32, "async.closure.capture")
-                .unwrap();
+            let field =
+                self.closure_capture_slot(environment_type, env, index, "async.closure.capture");
             arguments.push(
                 self.builder
                     .build_load(self.llvm_type(ty), field, "async.closure.capture.value")
@@ -1524,12 +1413,11 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
         }
-        let closure_type = self
-            .llvm_type(&Type::Function {
-                params: param_types,
-                ret: Box::new(ret_type.clone()),
-            })
-            .into_struct_type();
+        let closure_ty = Type::Function {
+            params: param_types,
+            ret: Box::new(ret_type.clone()),
+        };
+        let closure_type = self.llvm_type(&closure_ty).into_struct_type();
         let mut closure = closure_type.get_undef();
         closure = self
             .builder
@@ -1546,7 +1434,9 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(closure, environment, 1, "async.closure.env")
             .unwrap()
             .into_struct_value();
-        self.pending_closure_drop_fn = environment_drop;
+        if !captures.is_empty() {
+            self.record_owned_native_result(closure.into(), closure_ty);
+        }
         Ok(closure.into())
     }
 

@@ -25,16 +25,17 @@
 import { createRouter, fetch, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
 
 async function readBoth(noteUrl: string, plainUrl: string): Promise<i32> {
-    try {
-        const note = await fetch.get(noteUrl);
-        const built: string = note.text();
-        const plain = await fetch.get(plainUrl);
-        const fixed: string = plain.text();
-        return built.length as i32 + fixed.length as i32;
-    } catch (error: HttpError) {
-        console.log(`the request failed: ${error.code}`);
+    const note = await fetch.get(noteUrl) onfail {
+        console.log(`the request failed: ${note.code}`);
         return 0;
-    }
+    };
+    const built: string = note.text();
+    const plain = await fetch.get(plainUrl) onfail {
+        console.log(`the request failed: ${plain.code}`);
+        return 0;
+    };
+    const fixed: string = plain.text();
+    return built.length as i32 + fixed.length as i32;
 }
 
 /// A loop of its own, because a loop that awaits cannot sit inside a `try`.

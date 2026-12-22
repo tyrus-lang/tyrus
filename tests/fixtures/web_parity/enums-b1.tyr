@@ -1,0 +1,53 @@
+enum E {
+    A { name: string, tags: string[], note: string? },
+    B(i32),
+    C,
+}
+
+function mk(p: string): E {
+    return E.A({
+        name: p + "1",
+        tags: [p],
+    });
+}
+
+function show(e: E): void {
+    match (e) {
+        E.A { name, tags, note } => {
+            print(name, tags, note ?? "none");
+        }
+        E.B(n) => {
+            print(n);
+        }
+        E.C => {
+            print("c");
+        }
+    }
+}
+
+function main(): void {
+    show(mk("r".repeat(8)));
+    show(E.B(4));
+    show(E.C);
+    const e = E.A({
+        name: "n".repeat(5),
+        tags: ["t".repeat(6)],
+        note: "o".repeat(7),
+    });
+    show(e);
+    show(e);
+
+    let l = [
+        mk("a".repeat(4)),
+        E.B(2),
+    ];
+
+    l.push(E.A({
+        name: "z".repeat(5),
+        tags: [],
+    }));
+
+    for (const x of l) {
+        show(x);
+    }
+}

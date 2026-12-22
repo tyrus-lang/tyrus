@@ -1,0 +1,23 @@
+function log(m: string): void {
+    print("log", m);
+}
+
+function f(n: i32): Result<i32, string> {
+    if (n > 1) {
+        return Err("big");
+    }
+
+    return Ok(n);
+}
+
+function g(n: i32): void {
+    const x = f(n) onfail  {
+        log(x);
+    };
+    print(x);
+}
+
+function main(): void {
+    g(1);
+    g(2);
+}

@@ -29,7 +29,6 @@ pub(super) struct ArrayReceiver<'a, 'ctx> {
     pub(super) array_slot: PointerValue<'ctx>,
     pub(super) element_size: inkwell::values::IntValue<'ctx>,
     pub(super) owns_string_elements: bool,
-    pub(super) appends_owned_string_elements: bool,
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -45,6 +44,27 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(slot, value).unwrap();
         Ok(slot)
     }
+    /// Whether `expr` is an element of an array or a tuple that is stored
+    /// somewhere, as in `rows[0]`: a method that changes it has to work where
+    /// it is, not on a copy that shares its memory.
+    pub(crate) fn is_stored_element(&self, expr: &Expr) -> bool {
+        let ExprKind::IndexAccess { object, .. } = expr.kind() else {
+            return false;
+        };
+        let indexed = self
+            .referent_type_hint(object)
+            .map(|ty| self.resolve_type(&ty));
+        matches!(
+            indexed.as_ref().map(transparent_codegen_type),
+            Some(Type::Array(_) | Type::Tuple(_))
+        ) && match object.kind() {
+            ExprKind::Ident(name) => self.load_var(name).is_some(),
+            ExprKind::FieldAccess { .. } => tyrus_core::ast::place_root_ident(object)
+                .is_some_and(|root| self.load_var(root).is_some()),
+            _ => self.is_stored_element(object),
+        }
+    }
+
     pub(super) fn array_method_changes_length(method: &str) -> bool {
         matches!(method, "push" | "unshift" | "pop" | "shift" | "splice")
     }
@@ -119,15 +139,12 @@ impl<'ctx> Codegen<'ctx> {
         let i32_type = self.context.i32_type();
         let (array_slot, temporary_receiver) = if let Some(slot) = array_slot_borrowed {
             (slot, None)
-        } else if let ExprKind::Ident(name) = object.kind() {
-            (
-                self.load_var(name)
-                    .map(|(slot, _)| slot)
-                    .ok_or_else(|| format!("internal: array `{name}` was not found"))?,
-                None,
-            )
-        } else if matches!(object.kind(), ExprKind::FieldAccess { .. }) {
-            (self.emit_place_ptr(object)?.0, None)
+        } else if matches!(
+            object.kind(),
+            ExprKind::Ident(_) | ExprKind::FieldAccess { .. }
+        ) || self.is_stored_element(object)
+        {
+            (self.emit_present_place_ptr(object)?.0, None)
         } else {
             let value = self.emit_expr(object)?;
             let slot = self
@@ -155,9 +172,6 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 None
             };
-        let owned_object_string_array = matches!(transparent_codegen_type(element), Type::Str)
-            && tyrus_core::ast::place_root_ident(object)
-                .is_some_and(|name| self.async_frame_owns_value(name));
         // The synchronous counterpart of `async_owned_string_array`: a
         // `string[]` local whose ownership mode is tracked at run time by
         // `string_array_ownership`. Mutating one promotes it to mode `2` first,
@@ -183,7 +197,6 @@ impl<'ctx> Codegen<'ctx> {
                 "push" | "unshift" | "fill" | "copyWithin" | "splice" | "pop" | "shift"
             ) && matches!(transparent_codegen_type(element), Type::Str)
                 && async_owned_string_array.is_none()
-                && !owned_object_string_array
             {
                 match object.kind() {
                     ExprKind::Ident(name) => self
@@ -208,11 +221,9 @@ impl<'ctx> Codegen<'ctx> {
                 &array_type,
             )?;
         }
-        let owns_string_elements = async_owned_string_array.is_some()
-            || owned_object_string_array
-            || sync_tracked_string_array.is_some();
-        let appends_owned_string_elements =
-            owns_string_elements || matches!(transparent_codegen_type(element), Type::Str);
+        // The mode of a tracked array was settled above, and any other array
+        // releases the strings it holds: all of them are its own by now.
+        let owns_string_elements = matches!(transparent_codegen_type(element), Type::Str);
         if let Some((name, ownership)) = async_owned_string_array {
             let function = self
                 .builder
@@ -238,7 +249,6 @@ impl<'ctx> Codegen<'ctx> {
             array_slot,
             element_size,
             owns_string_elements,
-            appends_owned_string_elements,
         };
 
         let result = match method {
@@ -261,9 +271,32 @@ impl<'ctx> Codegen<'ctx> {
             "toggle" | "toggleAll" => self.emit_array_toggle_method(method, args, receiver),
             _ => Err(format!("error: unsupported array method `{method}`")),
         };
-        if result.is_ok()
+        if let Ok(answer) = &result
             && let Some(receiver) = temporary_receiver
         {
+            // These methods change the receiver and answer with it, so the
+            // answer is now what has to be released.
+            if matches!(
+                method,
+                "reverse" | "fill" | "copyWithin" | "rotate" | "sortBy"
+            ) {
+                if let Some(plan) = self.take_owned_native_result(receiver) {
+                    self.record_owned_native_result_with(*answer, array_type, plan);
+                }
+                return result;
+            }
+            // Growing or shrinking can move the elements, so what is released
+            // is the array as the method left it.
+            if Self::array_method_changes_length(method)
+                && let Some(plan) = self.take_owned_native_result(receiver)
+            {
+                let remaining = self
+                    .builder
+                    .build_load(llvm_array_type, array_slot, "array_remaining")
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result_with(remaining, array_type, plan);
+                return result;
+            }
             self.emit_async_cleanup_source_expression(receiver, &array_type, object)?;
         }
         result

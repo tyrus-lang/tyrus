@@ -23,12 +23,11 @@ import { createRouter, fetch, HttpError, HttpReply, HttpRouter, HttpServer, Http
 import { cancel, sleep, sleepAsync } from "tyrus:task";
 
 async function downloadOnce(url: string): Promise<void> {
-    try {
-        const response = await fetch.get(url);
-        console.log("the request was not stopped");
-    } catch (error: HttpError) {
+    const response = await fetch.get(url) onfail {
         console.log("the request failed instead of being cancelled");
-    }
+        return;
+    };
+    console.log("the request was not stopped");
 }
 
 async function cancelFourRequests(url: string): Promise<i32> {

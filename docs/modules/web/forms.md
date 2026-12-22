@@ -60,3 +60,13 @@ form("setError", "{\"email\":\"Invalid email address\"}");
 ## Browser form data
 
 `getFormData(selector)` returns JSON for a matching form. Repeated control names become arrays. File controls become metadata objects with `name`, `type`, `size`, and `lastModified`; file bytes are not included. `serializeForm(selector)` returns URL-encoded data and preserves repeated fields.
+
+## Functions
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `createForm` | `(initialValuesJson: string) => (action: string, payload?: string) => string` | Reactive form controller with safe values, errors, touched state, validation status, reset, and submission tracking. |
+| `createFieldValidator` | `(ruleName: string, param?: string) => (val: string) => string` | Composable client validation rule returning an error message or empty string. |
+| `resetForm` | `(selector: string) => void` | Resets form elements matched by the selector. |
+| `getFormData` | `(selector: string) => string` | Returns form entries as JSON, preserving repeated names as arrays and files as metadata objects. |
+| `serializeForm` | `(selector: string) => string` | Serializes form fields into a URL-encoded query string and preserves repeated names. |

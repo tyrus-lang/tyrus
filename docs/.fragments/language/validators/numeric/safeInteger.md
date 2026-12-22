@@ -4,7 +4,7 @@ interface Example {
     largeId: f64;
 }
 
-const valid: Example = { largeId: 9007199254740992 };
+const valid: Example = { largeId: 9007199254740991.0 };
 ```
 
 ::: danger error
@@ -13,7 +13,7 @@ const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
 ```
 
 ```text
-error[E0308]: type mismatch for `largeId`: expected `f64`, found `9007199254740993`
+error[E0308]: type mismatch for `largeId`: expected `f64`, found `integer literal`
 at /src/main.tyr:6:28
 const invalid: Example = { largeId: 9007199254740993 };
                            ^^^^^^^

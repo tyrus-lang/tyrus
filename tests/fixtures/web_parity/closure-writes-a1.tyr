@@ -1,0 +1,7 @@
+function main(): void {
+    let text = "";
+    ["a", "b"].forEach((s) => {
+        text += s.repeat(10);
+    });
+    print(text);
+}

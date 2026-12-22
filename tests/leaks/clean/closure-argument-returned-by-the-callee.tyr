@@ -1,0 +1,4 @@
+// The closure a call receives and hands back has one owner at a time.
+function id(g: () => string): () => string { return g; }
+function use(p: string): () => string { return id(() => p); }
+function main(): void { const g = use("p".repeat(5)); print(g()); }

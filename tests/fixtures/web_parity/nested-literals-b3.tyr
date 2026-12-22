@@ -1,0 +1,4 @@
+function main(): void {
+    const t = [[[1.5]]];
+    print(t);
+}

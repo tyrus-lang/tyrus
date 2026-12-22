@@ -1,0 +1,35 @@
+interface P {
+    a: i32;
+}
+
+interface Q {
+    b: string;
+}
+
+enum E {
+    X,
+    Y,
+}
+
+function go(e: string | i32 | boolean | P | string[]): string {
+    const t = typeof e;
+
+    if (typeof e === "i32") {
+        return `${e + 1}`;
+    }
+
+    if (typeof e === "boolean") {
+        return "b";
+    }
+
+    switch (typeof e) {
+        case "string":
+            return "s";
+        default:
+            return t;
+    }
+}
+
+function main(): void {
+    print(go("r"), go(3), go(true), go({ a: 1 }), go(["a"]));
+}

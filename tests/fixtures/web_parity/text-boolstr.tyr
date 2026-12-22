@@ -1,0 +1,4 @@
+function main(): void {
+    const b: boolean = true;
+    print(b.toString(), (5).toString(), b);
+}

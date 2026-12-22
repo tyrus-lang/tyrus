@@ -12,17 +12,17 @@ impl<'ctx> Codegen<'ctx> {
                 expr,
                 arms,
                 default,
+                ..
             } => {
                 let subject_type = self
                     .expr_type_hint(expr)
                     .ok_or_else(|| "error: cannot infer type for match expression".to_string())?;
-                let is_string_match = subject_type == Type::Str;
 
                 let mut subject = self.emit_expr(expr)?;
                 let mut subject_release = self.take_owned_native_result(subject);
                 if subject_release.is_none()
                     && !self.async_results.is_empty()
-                    && !subject_type.is_copy()
+                    && !subject_type.is_plain_data()
                     && self.async_owned_value_supported(&subject_type)
                 {
                     let slot = self.entry_alloca(
@@ -40,8 +40,7 @@ impl<'ctx> Codegen<'ctx> {
                         .map_err(|error| error.to_string())?;
                     subject_release = Some(ReleasePlan::Deep);
                 }
-                self.discard_owned_native_result();
-                self.push_scope();
+                self.hold_header_temporaries()?;
                 if let Some(plan) = subject_release {
                     const MATCH_SUBJECT: &str = "<match subject>";
                     let subject_slot =
@@ -169,49 +168,12 @@ impl<'ctx> Codegen<'ctx> {
                                         "match.array.rest",
                                     )?;
                                     if !matches!(transparent_codegen_type(&element_type), Type::Str)
-                                        && !self.resolve_type(&element_type).is_copy()
+                                        && !self.resolve_type(&element_type).is_plain_data()
                                     {
-                                        let clone_element =
-                                            self.emit_array_element_clone(&element_type)?;
-                                        let own_elements = self.declare_libc_fn(
-                                            "tyrus_array_own_elements",
-                                            &[
-                                                self.context
-                                                    .ptr_type(inkwell::AddressSpace::default())
-                                                    .into(),
-                                                self.context.i64_type().into(),
-                                                self.context
-                                                    .ptr_type(inkwell::AddressSpace::default())
-                                                    .into(),
-                                            ],
-                                            Some(self.context.i32_type().into()),
-                                        );
-                                        let clone_status = self
-                                            .builder
-                                            .build_call(
-                                                own_elements,
-                                                &[
-                                                    output.into(),
-                                                    self.llvm_type(&element_type)
-                                                        .size_of()
-                                                        .unwrap()
-                                                        .into(),
-                                                    clone_element
-                                                        .as_global_value()
-                                                        .as_pointer_value()
-                                                        .into(),
-                                                ],
-                                                "match_array_rest_own_elements",
-                                            )
-                                            .unwrap()
-                                            .try_as_basic_value()
-                                            .basic()
-                                            .unwrap()
-                                            .into_int_value();
-                                        self.emit_abort_if_negative(
-                                            clone_status,
-                                            "array match rest clone",
-                                            "match.array.rest.clone",
+                                        self.emit_array_own_elements(
+                                            output,
+                                            &element_type,
+                                            "array match rest",
                                         )?;
                                     }
                                     let value = self
@@ -250,26 +212,12 @@ impl<'ctx> Codegen<'ctx> {
                                         "match.array.literal.value",
                                     )
                                     .map_err(|error| error.to_string())?;
-                                let literal_value = self.emit_expr_as(literal, &element_type)?;
-                                let equals =
-                                    if matches!(transparent_codegen_type(&element_type), Type::Str)
-                                    {
-                                        self.emit_string_equality(
-                                            value.into_struct_value(),
-                                            literal_value.into_struct_value(),
-                                            true,
-                                        )?
-                                        .into_int_value()
-                                    } else {
-                                        self.emit_comparison(
-                                            value,
-                                            literal_value,
-                                            IntPredicate::EQ,
-                                            inkwell::FloatPredicate::OEQ,
-                                            &format!("match.array.{i}.literal.{element_index}"),
-                                        )?
-                                        .into_int_value()
-                                    };
+                                let equals = self.emit_literal_match(
+                                    value,
+                                    &element_type,
+                                    literal,
+                                    &format!("match.array.{i}.literal.{element_index}"),
+                                )?;
                                 literals_match = self
                                     .builder
                                     .build_and(literals_match, equals, "match.array.literals")
@@ -295,7 +243,7 @@ impl<'ctx> Codegen<'ctx> {
                             .map_err(|error| error.to_string())?;
                         self.builder.position_at_end(guard_block);
                         let guard_matches = if let Some(guard) = &arm.guard {
-                            self.emit_expr(guard)?.into_int_value()
+                            self.emit_condition_value(guard)?
                         } else {
                             self.context.bool_type().const_all_ones()
                         };
@@ -341,20 +289,17 @@ impl<'ctx> Codegen<'ctx> {
                     }
 
                     self.match_result_bindings.push(HashSet::default());
-                    let condition = self.emit_match_condition(
-                        &arm.pattern,
-                        &arm.guard,
-                        expr,
-                        subject,
-                        is_string_match,
-                        i,
-                    )?;
+                    self.push_scope();
+                    let mut condition =
+                        self.emit_match_condition(&arm.pattern, expr, subject, i)?;
+                    if let Some(guard) = &arm.guard {
+                        condition = self.emit_guarded_match(condition, guard, i)?;
+                    }
                     self.builder
                         .build_conditional_branch(condition, body_block, next_block)
                         .unwrap();
 
                     self.builder.position_at_end(body_block);
-                    self.push_scope();
                     for stmt in &arm.body {
                         if self.current_block_terminated() {
                             break;

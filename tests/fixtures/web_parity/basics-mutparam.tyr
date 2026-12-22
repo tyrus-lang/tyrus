@@ -1,0 +1,21 @@
+interface P {
+    x: i32;
+}
+
+function bump(p: &mut P): void {
+    p.x += 1;
+}
+
+function fill(a: &mut i32[]): void {
+    a.push(4);
+}
+
+function main(): void {
+    let p: P = { x: 1 };
+    bump(&mut p);
+    bump(&mut p);
+    print(p.x);
+    let a: i32[] = [1];
+    fill(&mut a);
+    print(a.length, a[1]);
+}

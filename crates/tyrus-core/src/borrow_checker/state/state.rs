@@ -1,5 +1,4 @@
 use super::BorrowChecker;
-use super::liveness::closure_capture_names;
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 
@@ -16,6 +15,22 @@ pub(crate) struct VarState {
     pub(super) dead: bool,
     pub(super) moved_fields: Vec<String>,
     pub(super) captured_by: Option<crate::span::Span>,
+    /// The copy a closure that is kept works on.
+    pub(super) copied_into_closure: bool,
+    /// The value of a signal or a store: every read takes the current one, so
+    /// no read moves it.
+    pub(super) reactive: bool,
+    /// The outer bindings a closure kept in this one writes to.
+    pub(super) writes: Vec<OuterWrite>,
+}
+
+/// A binding a closure writes to, by the scope that declares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OuterWrite {
+    pub(super) scope: usize,
+    pub(super) name: String,
+    /// The fields that lead to what is written, empty for the whole value.
+    pub(super) path: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +100,7 @@ impl BorrowChecker {
             .last_mut()
             .expect("the root lexical finalizer scope is always present")
             .push(ScheduledFinalizer {
-                captures: closure_capture_names(&[], body),
+                captures: crate::free_names::closure_free_names(&[], body),
                 consumes,
             });
     }
@@ -236,10 +251,17 @@ impl BorrowChecker {
                     dead: false,
                     moved_fields: Vec::new(),
                     captured_by: None,
+                    copied_into_closure: false,
+                    writes: Vec::new(),
+                    reactive: false,
                 },
             );
         }
         self.refresh_persistent_borrows();
+    }
+
+    pub(super) fn is_reactive(&self, name: &str) -> bool {
+        self.lookup(name).is_some_and(|var| var.reactive)
     }
 
     pub(super) fn current_scope_level(&self) -> usize {
@@ -294,6 +316,15 @@ impl BorrowChecker {
         None
     }
 
+    /// A binding of the module lives as long as the program, so a closure reads
+    /// it where it is, as a function does, instead of taking it along.
+    pub(super) fn is_module_binding(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+            == Some(0)
+    }
+
     pub(super) fn lookup_mut(&mut self, name: &str) -> Option<&mut VarState> {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(var) = scope.get_mut(name) {
@@ -316,9 +347,126 @@ impl BorrowChecker {
         self.error(message);
     }
 
+    /// Checks what `span` covers, so an error found there is reported there.
+    /// Code the compiler wrote has no position and stays within its parent.
+    pub(super) fn at_site(&mut self, span: crate::span::Span, check: impl FnOnce(&mut Self)) {
+        let outer = self.current_site;
+        if span.end > span.start {
+            self.current_site = Some(span);
+        }
+        check(self);
+        self.current_site = outer;
+    }
+
+    /// Remembers that the closures being checked write to `name`, when it
+    /// belongs to the code around them.
+    pub(super) fn note_write(&mut self, name: &str) {
+        self.note_write_to(name, Vec::new(), None);
+    }
+
+    /// The fields that lead from a binding to `field` of `place`, up to the
+    /// first index.
+    pub(super) fn place_fields(place: &Expr, field: Option<&str>) -> Vec<String> {
+        let mut fields = field.map(str::to_string).into_iter().collect::<Vec<_>>();
+        let mut current = place;
+        loop {
+            match current.kind() {
+                ExprKind::FieldAccess { object, field } => {
+                    fields.push(field.clone());
+                    current = object;
+                }
+                ExprKind::IndexAccess { object, .. } => {
+                    fields.clear();
+                    current = object;
+                }
+                _ => break,
+            }
+        }
+        fields.reverse();
+        fields
+    }
+
+    /// Same for part of `name`, written by the closure `by` when it is called.
+    pub(super) fn note_write_to(&mut self, name: &str, path: Vec<String>, by: Option<&str>) {
+        let Some(scope) = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+        else {
+            return;
+        };
+        let write = OuterWrite {
+            scope,
+            name: name.to_string(),
+            path,
+        };
+        if let Some((_, method)) = self.visited.iter().find(|(visited, _)| {
+            visited.scope == write.scope
+                && visited.name == write.name
+                && (visited.path.starts_with(&write.path) || write.path.starts_with(&visited.path))
+        }) {
+            let changed = std::iter::once(name)
+                .chain(write.path.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(".");
+            let message = match by {
+                Some(closure) => format!(
+                    "error: cannot call `{closure}`: it changes `{changed}` while `{method}` goes over its elements"
+                ),
+                None => {
+                    format!(
+                        "error: cannot change `{changed}` while `{method}` goes over its elements"
+                    )
+                }
+            };
+            self.error(message);
+        }
+        for (enclosing, writes) in &mut self.closure_writes {
+            if scope < *enclosing && !writes.contains(&write) {
+                writes.push(write.clone());
+            }
+        }
+    }
+
+    /// Calling a closure, or handing it to someone who may, performs its
+    /// writes, which must not reach a value that is borrowed.
+    pub(super) fn check_closure_writes(&mut self, closure: &str) {
+        let Some(variable) = self.lookup(closure) else {
+            return;
+        };
+        for write in variable.writes.clone() {
+            self.note_write_to(&write.name, write.path.clone(), Some(closure));
+            let borrowed = self
+                .scopes
+                .get(write.scope)
+                .and_then(|scope| scope.get(&write.name))
+                .is_some_and(|variable| variable.borrow != BorrowState::None);
+            if borrowed {
+                self.error(format!(
+                    "error: cannot call `{closure}`: it changes `{}` while it is borrowed",
+                    write.name
+                ));
+            }
+        }
+    }
+
+    /// Refuses a write to `name`, which the program may not change.
+    pub(super) fn immutable_write_error(&mut self, name: &str, copied: bool, verb: &str) {
+        self.error(if copied {
+            format!(
+                "error: cannot assign to `{name}` from inside a closure that outlives its scope"
+            )
+        } else {
+            format!("error: cannot assign {verb} `{name}` (declared with `const`)")
+        });
+    }
+
     pub(super) fn error(&mut self, msg: impl Into<String>) {
         let rendered = msg.into();
         if !self.errors.contains(&rendered) {
+            if let Some(site) = self.current_site {
+                self.error_sites.insert(rendered.clone(), site);
+            }
             self.errors.push(rendered);
         }
     }
@@ -343,7 +491,7 @@ pub(super) fn transparent_borrow_type(ty: &Type) -> &Type {
     }
 }
 
-pub(super) fn is_sync_array_method(method: &str) -> bool {
+pub(crate) fn is_sync_array_method(method: &str) -> bool {
     matches!(
         method,
         "map"

@@ -1,0 +1,53 @@
+interface Q {
+    x: i32;
+}
+
+function main(): void {
+    const a: i32[] = [];
+    print(a.sum());
+    const v = a.avg();
+
+    if (v) {
+        print(v);
+    } else {
+        print("none");
+    }
+
+    const b: Q[] = [
+        { x: 2 },
+        { x: 1 },
+        { x: 3 },
+    ];
+
+    const s = b.sortedBy("x", "desc");
+    print(s[0].x, s[2].x);
+    print(b.sumBy("x"));
+    const w = b.avgBy("x");
+
+    if (w) {
+        print(w);
+    }
+
+    print([1, 2, 3].count());
+    print([1, 2, 1].count(1));
+    const cc: i32[] = [1, 2, 3];
+    const [l, r] = [1, 2, 3].splitAt(1);
+    print(l, r);
+    let t: i32[] = [1, 2, 3, 4];
+    t.rotate(1);
+    print(t);
+    t.rotate(-2);
+    print(t);
+    print(["b", "a"].toSorted());
+    print([10, 9, 1].toSorted());
+    print([1.5, 0.5].toSorted());
+    print([1, 2, 2].toggle(2));
+    print([1, 2].toggleAll([2, 3]));
+
+    for (const __tyrus_forof_item_367 of ["p", "q"].entries()) {
+        const [i, x] = __tyrus_forof_item_367;
+        print(i, x);
+    }
+
+    print([1, 2, 1].unique());
+}

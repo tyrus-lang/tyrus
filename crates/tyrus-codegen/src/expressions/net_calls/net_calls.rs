@@ -38,6 +38,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                if args.len() == 2 {
+                    self.release_borrowed_optional_argument(&args[1], timeout);
+                }
                 self.emit_native_string_argument_release(host, &args[0])?;
                 return Ok(Some(promise));
             }
@@ -75,6 +78,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                if args.len() == 2 {
+                    self.release_borrowed_optional_argument(&args[1], timeout);
+                }
                 self.emit_native_string_argument_release(address, &args[0])?;
                 return Ok(Some(promise));
             }
@@ -280,6 +286,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                if args.len() == 2 {
+                    self.release_borrowed_optional_argument(&args[1], timeout);
+                }
                 self.emit_native_string_argument_release(address, &args[0])?;
                 return Ok(Some(promise));
             }

@@ -1915,10 +1915,10 @@ fn glob_pattern_segments(pattern: &str) -> (std::path::PathBuf, Vec<&str>) {
     for (index, component) in components.iter().enumerate() {
         if index < segment_start {
             start.push(component.as_os_str());
-        } else if let std::path::Component::Normal(value) = component {
-            if let Some(value) = value.to_str() {
-                segments.push(value);
-            }
+        } else if let std::path::Component::Normal(value) = component
+            && let Some(value) = value.to_str()
+        {
+            segments.push(value);
         }
     }
     (start, segments)

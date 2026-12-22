@@ -1,0 +1,59 @@
+// What an arm of a ternary allocated may be its value or only a part of it, as
+// the string inside a union, an optional or an object literal is. Both arms own
+// what they yield, so the receiver has one way to release it whichever arm ran.
+
+interface Part {
+    name: string;
+}
+
+const text = (index: i32): string => `text ${index}`;
+
+const pause = async (): Promise<void> => {};
+
+const size = (value: Part | string | i32): i32 => {
+    if (typeof value === "string") {
+        return value.length as i32;
+    }
+    if (typeof value === "i32") {
+        return value;
+    }
+    return value.name.length as i32;
+};
+
+const sizeLater = async (value: Part | string): Promise<i32> => {
+    if (typeof value === "string") {
+        await pause();
+        return value.length as i32;
+    }
+    await pause();
+    return value.name.length as i32;
+};
+
+const chosen = (index: i32): i32 => {
+    const first = index % 2 === 0;
+    let value: string | i32 = 1;
+    value = first ? text(index) : 1;
+    const part: Part = first ? { name: text(index) } : { name: "x" };
+    const either: Part | string | i32 = first ? { name: text(index) } : "x";
+    const maybe: string? = first ? text(index) : "x";
+    const words: string[] = first ? ["a", text(index)] : ["b"];
+    const numbers: i32[] = first ? [1, 2] : [3].map((item) => item + 1);
+    return size(value) + size(part) + size(either) + ((maybe ?? "").length as i32) + (words.length as i32) + (numbers.length as i32);
+};
+
+const main = async (): Promise<void> => {
+    let total = 0;
+    for (let index = 0; index < 6; index += 1) {
+        total += chosen(index);
+        const first = index % 2 === 0;
+        const either: Part | string = first ? { name: text(index) } : text(index);
+        let label = "a";
+        label = first ? text(index) : "b";
+        await pause();
+        total += size(either) + (label.length as i32);
+        total += await sizeLater(text(index));
+        total += await sizeLater({ name: text(index) });
+    }
+    print(total); // 231
+    console.log("assert:", 231);
+};
